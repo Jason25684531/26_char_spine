@@ -15,6 +15,35 @@ SETUP_POSE_MAX_MAE = 0.02
 HAPPY_MIN_SECONDS = 2.0
 
 
+FOOT_SINK_MAX = 0.2   # 腳低於初始位置的上限（角色高度的 %）
+LOOP_JUMP_MAX = 0.5   # 循環最後一格到第一格，任何骨頭的位置跳動上限（角色高度的 %）
+
+
+def stress(wd):
+    """Layer 3 動畫壓力量測，直接讀交付的 spine/character.json（30 fps）。"""
+    from .animation_builder import duration
+    from .preview import world_matrices
+    skel = load_json(Path(wd) / "spine" / "character.json")
+    h = skel["skeleton"]["height"] or 1
+    setup = world_matrices(skel)
+    legs = [b["name"] for b in skel["bones"] if b["name"].startswith("leg_")]
+    out = {"foot_sink_pct": 0.0, "foot_sink_at": None, "loop_jump_pct": 0.0, "loop_jump_at": None}
+    for an, anim in skel["animations"].items():
+        end = duration(anim)
+        for t in [i / 30 for i in range(int(end * 30) + 1)]:
+            w = world_matrices(skel, an, t)
+            for leg in legs:
+                sink = 100 * (setup[leg][1, 2] - w[leg][1, 2]) / h
+                if sink > out["foot_sink_pct"]:
+                    out.update(foot_sink_pct=round(sink, 3), foot_sink_at=f"{an} t={t:.2f}s {leg}")
+        a, b = world_matrices(skel, an, end), world_matrices(skel, an, 0)
+        for name in a:
+            jump = 100 * float(((a[name][:2, 2] - b[name][:2, 2]) ** 2).sum() ** 0.5) / h
+            if jump > out["loop_jump_pct"]:
+                out.update(loop_jump_pct=round(jump, 3), loop_jump_at=f"{an} {name}")
+    return out
+
+
 def validate(workdir):
     wd = Path(workdir)
     json_path = wd / "spine" / "character.json"
@@ -114,11 +143,17 @@ def validate(workdir):
                        "detail": "畫面上看不到、沒有骨頭也沒有動畫的必要部件：" + ", ".join(meta["absent"]) + "（可選擇補畫，見 repair_tasks.md）"})
 
     qpath = wd / "quality" / "quality_report.json"
+    st = stress(wd) if (wd / "spine" / "character.json").exists() else None
+    bad = []
+    if st and st["foot_sink_pct"] > FOOT_SINK_MAX:
+        bad.append(f"腳沉進地面 {st['foot_sink_pct']}% 角色高度（{st['foot_sink_at']}，門檻 {FOOT_SINK_MAX}%）")
+    if st and st["loop_jump_pct"] > LOOP_JUMP_MAX:
+        bad.append(f"循環接縫跳動 {st['loop_jump_pct']}% 角色高度（{st['loop_jump_at']}，門檻 {LOOP_JUMP_MAX}%）")
     if not qpath.exists():
-        checks.append({"check": "animation_quality", "status": "NOT_TESTED", "detail": "沒有品質報告，請執行 c2s refine"})
+        status, detail, tuning = "NOT_TESTED", "沒有品質報告，請執行 c2s refine", {}
     else:
         q = load_json(qpath)
-        left = q["unresolved"]
+        left, tuning = q["unresolved"], q.get("tuning", {})
         detail = ("自我修正後仍有異常（需人工在 Spine 調整）：" + "；".join(
             f"{a['kind']}:{a['subject']}={a['value']}（門檻 {a['threshold']}，{a['anim']} t={a['t']}s，{a['frame']}）" for a in left)
                   if left else f"{q['fps']} fps＋所有關鍵影格逐格檢查：破洞、關節縫隙、接觸分離、穿插皆在門檻內（採用第 {q['chosen_round']} 輪）")
@@ -127,7 +162,12 @@ def validate(workdir):
         if q.get("unreliable_exposed_within_threshold"):
             detail += "；注意：不可靠的補圖在動畫中有少量露出（門檻內，建議目視）：" + "、".join(
                 f"{n} {v:.1%}" for n, v in q["unreliable_exposed_within_threshold"].items())
-        checks.append({"check": "animation_quality", "status": "BLOCKED" if left else "PASS", "detail": detail})
+        status = "BLOCKED" if left else "PASS"
+    if st:
+        detail += (f"；壓力量測：腳下沉 {st['foot_sink_pct']}%、循環接縫跳動 {st['loop_jump_pct']}%、"
+                   f"自動縮小動作的最低係數 ×{min([1.0] + [v for a in tuning.values() for v in a.values()])}")
+    checks.append({"check": "animation_quality", "status": "FAIL" if bad else status, "stress": st,
+                   "detail": ("；".join(bad) + "；" if bad else "") + detail})
 
     report_path = wd / "export_report.json"
     imp = load_json(report_path)["spine_import"] if report_path.exists() else {"status": "NOT_TESTED", "detail": "沒有 export_report.json"}

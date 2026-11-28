@@ -73,7 +73,9 @@ if (-not $whl) {
 $venv = Join-Path $RuntimeRoot '.venv'
 $vpy = Join-Path $venv 'Scripts\python.exe'
 $stamp = Join-Path $venv 'c2s-installed.txt'
-if ((Test-Path -LiteralPath $vpy) -and (Test-Path -LiteralPath $stamp) -and (Get-Content -Raw -LiteralPath $stamp).Trim() -eq $whl.Name) {
+# 戳記＝檔名＋內容雜湊前 16 碼（與啟動器 wheel_id 相同）：同版本號重新打包也會更新
+$wid = "$($whl.Name) $((Get-FileHash -Algorithm SHA256 -LiteralPath $whl.FullName).Hash.ToLower().Substring(0, 16))"
+if ((Test-Path -LiteralPath $vpy) -and (Test-Path -LiteralPath $stamp) -and (Get-Content -Raw -LiteralPath $stamp).Trim() -eq $wid) {
     Write-Host "執行環境已是最新（$($whl.Name)）：$venv"
 } else {
     Write-Host "建立執行環境 $venv（約 1～3 分鐘，需要網路下載 numpy、Pillow、OpenCV）"
@@ -85,7 +87,7 @@ if ((Test-Path -LiteralPath $vpy) -and (Test-Path -LiteralPath $stamp) -and (Get
         & $vpy -m pip install --disable-pip-version-check -q $whl.FullName
         if ($LASTEXITCODE) { Write-Host '套件安裝失敗：請確認網路連線（或 pip 的 proxy 設定）後重新執行本指令。'; exit 1 }
     }
-    [IO.File]::WriteAllText($stamp, $whl.Name)  # 不帶 BOM：啟動器以 UTF-8 讀取並比對 wheel 檔名
+    [IO.File]::WriteAllText($stamp, $wid)  # 不帶 BOM：啟動器以 UTF-8 讀取並比對
 }
 
 $default = Join-Path $env:LOCALAPPDATA 'character-to-spine\runtime'

@@ -107,3 +107,55 @@ def test_no_gap_nothing_reported():
     rgba, truth = scene()
     parts, masks = parts_and_masks(truth)
     assert find_underlay_gaps(parts, masks, rgba[..., 3] > 0) == []
+
+
+def test_upper_part_cannot_swallow_a_lower_parts_visible_pixels(monkeypatch):
+    """预中奖：裙子貼齊時只多吃了 5% 的面積，卻正好是 leg_r 僅剩的全部可見像素，leg_r 沒有圖層、骨架綁不起來。
+    上層貼齊不能讓下層部件失去大部分可見像素。"""
+    h, w = 200, 200
+    rgba = np.zeros((h, w, 4), np.uint8)
+    rgba[20:180, 20:180] = (200, 40, 40, 255)
+    masks = {"leg": np.zeros((h, w), bool), "skirt": np.zeros((h, w), bool)}
+    masks["skirt"][20:170, 20:180] = True     # 大的上層
+    masks["leg"][150:180, 90:110] = True      # 小的下層：只有 170~180 這一條看得見
+    parts = [{"name": "leg", "z": 1, "polygon": []}, {"name": "skirt", "z": 2, "polygon": []}]
+    before = masks["skirt"].copy()
+    leg_strip = masks["leg"] & ~masks["skirt"]
+    monkeypatch.setattr(refine_mask, "_grabcut", lambda rgb, mask, fg, locked, band: mask | leg_strip)
+    steps = iter(range(100))
+    monkeypatch.setattr(refine_mask, "_edge_strength", lambda m, g, z: float(next(steps)))  # 每次量都更好
+    report = refine_masks(rgba, parts, masks)
+    assert (masks["leg"] & ~masks["skirt"]).sum() == leg_strip.sum()  # 腿看得見的部分還在
+    assert np.array_equal(masks["skirt"], before) and not report["skirt"]["applied"]
+
+
+def test_cumulative_change_is_capped(monkeypatch):
+    """每一輪只動一點、累積起來卻超過上限（预中奖 arm_r 可見像素少了 57%）：停在累積變化還在上限內的那一輪。"""
+    rgba, truth = scene()
+    parts, masks = parts_and_masks(truth)
+    area = masks["arm"].sum()
+
+    def shrink(rgb, mask, fg, locked, band):  # 每輪從右邊削掉 6 欄（約 15%）
+        ys, xs = np.nonzero(mask)
+        out = mask.copy()
+        out[:, xs.max() - 5:] = False
+        return out
+    monkeypatch.setattr(refine_mask, "_grabcut", shrink)
+    steps = iter(range(100))
+    monkeypatch.setattr(refine_mask, "_edge_strength", lambda m, g, z: float(next(steps)))  # 每次量都更好
+    refine_masks(rgba, parts, masks)
+    assert 0 < (masks["arm"] ^ truth["arm"]).sum() <= refine_mask.MAX_CHANGE * area
+
+
+def test_joint_overlap_with_structural_parent_is_kept():
+    """转场2：手臂在肩膀處刻意和身體重疊，貼齊把它削掉後，轉動時關節出現縫（gap 0.101 > 0.1）。
+    和結構上的父部件（手臂→身體）重疊的像素不能被貼齊拿掉；框進非父部件（吉他）的照樣拉回。"""
+    rgba, truth = scene()
+    parts, masks = parts_and_masks(truth)
+    parts = [{**p, "name": {"arm": "arm_l"}.get(p["name"], p["name"])} for p in parts]
+    masks["arm_l"] = masks.pop("arm")
+    masks["arm_l"][110:150, 90:100] = True  # 肩膀：往身體裡多畫 10px，刻意重疊
+    shoulder = masks["arm_l"] & masks["body"]
+    assert shoulder.sum() >= 400
+    refine_masks(rgba, parts, masks)
+    assert (masks["arm_l"] & shoulder).sum() == shoulder.sum()

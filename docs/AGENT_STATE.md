@@ -2,6 +2,16 @@
 
 新的 session 先讀這份，再看 `git log`、`docs/SKILL_V1_REPORT.md`、`docs/KNOWN_ISSUES.md`。不要重新規劃整個專案。
 
+## 最後更新：2026-11-28（Skill v1.2.1 候選版本）
+
+**OpenSpec change `skill-v1-2-1-quality-bridge`**（`openspec/` 被 .gitignore 排除；可交付快照在 `output/snapshots/v1.2.1-specs-and-acceptance.zip`）。發佈關卡 `python scripts/release_gate.py`：8 PASS、2 FAIL（補圖品質）、1 BLOCKED（Spine 授權）。
+
+- 先讀 `docs/acceptance/v1.2.1/ACCEPTANCE_REPORT.md`。測試用 `python scripts/run_tests.py --name <名稱> [--resume]`，不要一次跑完整 pytest（這台機器可用記憶體常低於 1 GB）。
+- Claude Code 的背景作業常因記憶體不足被系統停止，但 `codex exec` 子程序會繼續跑完：先查程序是否還在，不要重啟。
+- 補圖狀態在 `examples/real/<圖名>.overrides/provenance.json`：E1 body、预中奖 arm_r 都已用盡（各重開過），再試需要使用者要求並附理由。
+- 已安裝到使用者層級：`~/.agents/skills`、`~/.claude/skills`、`%LOCALAPPDATA%\character-to-spine\runtime`（`install.ps1 -Uninstall` 移除）。
+- 下一步：K-50（遮擋物邊緣殘影）、K-52（生成工具重畫遮擋物）；Ref_pic 許可；完整版 Spine。
+
 ## 最後更新：2026-11-27（Skill v1.2.0，Codex-first）
 
 **OpenSpec change `skill-v1-2-quality-first`**（`openspec/` 被使用者的 .gitignore 排除，只存在本機）。tasks.md 已標實際狀態；未勾的是 3.4、4.3、4.6、4.7、5.3、5.7、6.2～6.4、6.6、6.7。

@@ -70,18 +70,25 @@ Agent 看 `grid_overlay.png`（原圖加座標格線）寫出 `parts.json`，`c2
 
 PARTIAL 表示分層、骨架、動畫都產生了，但仍有部件要人工補畫或有小瑕疵。完整結果見[測試](#泛化測試陌生角色)。
 
-## 快速開始：Codex（v1.2）
+## 快速開始：Codex（v1.2.1）
 
-1. 把 `character-to-spine-skill-v1.2.0.zip` 解壓到專案的 `.agents/skills/`：
+1. 解壓 `character-to-spine-skill-v1.2.1.zip`，在解壓出的 `character-to-spine` 資料夾裡執行一次安裝（不需要系統管理員權限）：
 
    ```powershell
-   Expand-Archive character-to-spine-skill-v1.2.0.zip -DestinationPath .agents\skills
+   Expand-Archive character-to-spine-skill-v1.2.1.zip -DestinationPath $env:TEMP\c2s
+   powershell -ExecutionPolicy Bypass -File $env:TEMP\c2s\character-to-spine\install.ps1
    ```
+
+   安裝程式會檢查 Python、Codex、內建 image_gen 與 Spine，把 Skill 放到 `~/.agents/skills`（Codex）與 `~/.claude/skills`（有 Claude Code 時），並在 `%LOCALAPPDATA%\character-to-spine\runtime` 建立執行環境。最後印出 `c2s doctor` 的中文檢查結果。重複執行就是更新；`install.ps1 -Uninstall` 只移除它建立的東西，不會動你的專案與圖片。
 2. 把角色圖片放進專案資料夾，在 Codex 輸入一句話：
 
-   > $character-to-spine 請將 hero.png 自動拆補圖、建立骨架，製作 Idle／Happy 動畫並輸出 Spine。
+   > $character-to-spine 請將 hero.png 自動拆補圖並製作 Happy 動畫，輸出 Spine。
 
-   不開互動介面時：`codex exec -s workspace-write -c sandbox_workspace_write.network_access=true '$character-to-spine 請將 hero.png 自動拆補圖、建立骨架，製作 Idle／Happy 動畫並輸出 Spine。我同意把這張角色圖交給 Codex 內建 image_gen 補畫被遮住的部分。'`（用單引號，PowerShell 才不會把 `$character` 當成變數；第一次使用需要網路安裝執行環境）。
+   不開互動介面時（PowerShell 要用單引號，`$character` 才不會被當成變數）：
+
+   ```powershell
+   codex exec -s workspace-write '$character-to-spine 請將 hero.png 自動拆補圖並製作 Happy 動畫，輸出 Spine。我同意把這張角色圖交給 Codex 內建 image_gen 補畫被遮住的部分。'
+   ```
 3. Codex 會先問你一次：是否同意把角色圖交給內建 `image_gen`（雲端）補畫被遮住的部位。不同意也能完成，只是大面積遮擋的部件會列入人工補畫清單。不需要 API Key，也不需要選模型。
 
 之後可以用一句話修改：
@@ -89,11 +96,14 @@ PARTIAL 表示分層、骨架、動畫都產生了，但仍有部件要人工補
 | 你說 | 會發生什麼 |
 |---|---|
 | 「請將 hero.png 自動拆補圖」 | 只拆圖、補圖，不做骨架與動畫 |
-| 「請重新補齊吉他後方的身體，其他部件保持不變」 | 只重做 body，其他圖層檔案不變 |
-| 「請讓角色的 Happy 動作更活潑，並增加頭髮自然擺動」 | 寫入 `motion_overrides` 後重跑，回報倍率 |
-| 「請輸出 Spine 動畫專案」 | 匯出 Spine JSON 並驗證；沒有完整版 Spine 時 `.spine` 為 BLOCKED |
+| 「請修正右手的補圖，其他部件保持不變」 | 只重做該部件（換策略、生成、數值判定、目視判定），其他圖層檔案不變 |
+| 「請讓角色的動作更活潑」 | 寫入 `motion_overrides` 後重跑，回報倍率 |
+| 「請輸出 Spine 動畫專案」 | `c2s spine import` 另存新版本；沒有完整版 Spine 時為 BLOCKED，只交付 Spine JSON |
+| 「請開啟 Spine 預覽」 | `c2s spine open` 開最新版本；沒有專案時改給 GIF 預覽並說明原因 |
 
-生成式補圖的原理與限制見 `skills/character-to-spine/references/generative-repair.md`，驗收結果見 `docs/acceptance/v1.2.0/ACCEPTANCE_REPORT.md`。
+中途被中斷（關掉視窗、記憶體不足）時，再說一次同一句話即可：流程用 `c2s run --resume` 跳過已完成的階段，生成式補圖的次數也不會歸零。
+
+生成式補圖的原理與限制見 `skills/character-to-spine/references/generative-repair.md`，驗收結果見 `docs/acceptance/v1.2.1/`。
 
 ## 快速開始：安裝 Claude Skill
 

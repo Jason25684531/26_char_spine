@@ -111,3 +111,34 @@ def test_motion_overrides_validated(synth, tmp_path, bad, expect):
     path.write_text(json.dumps(doc), encoding="utf-8")
     r = analyze(img, tmp_path / "w", str(path))
     assert r["status"] == "needs_parts" and any(expect in e for e in r["parts_errors"]), r["parts_errors"]
+
+
+def _animation_check(wd):
+    from character_to_spine.validator import validate
+    return next(c for c in validate(wd)["checks"] if c["check"] == "animation_quality")
+
+
+def test_stress_metrics_reported_and_feet_sinking_is_not_pass(workcopy):
+    """Layer 3：量的是實際交付的 Spine JSON。正常輸出腳不沉、接縫不跳；拿掉腳的地面鎖定後，動畫品質不能是 PASS。"""
+    from character_to_spine.spine_exporter import export
+    wd = workcopy("synth_a")
+    c = _animation_check(wd)
+    assert c["status"] == "PASS" and c["stress"]["foot_sink_pct"] <= 0.2 and c["stress"]["loop_jump_pct"] <= 0.5
+    anims = load_json(wd / "animations.json")
+    for an in anims.values():
+        for leg in ("leg_l", "leg_r"):
+            an["bones"].get(leg, {}).pop("translate", None)
+    (wd / "animations.json").write_text(json.dumps(anims), encoding="utf-8")
+    export(wd)
+    c = _animation_check(wd)
+    assert c["status"] == "FAIL" and c["stress"]["foot_sink_pct"] > 0.2 and "腳" in c["detail"]
+
+
+def test_new_default_prop_pivot_keeps_flag_out_of_head(built):
+    """v1.2 把 test_detects_interpenetration 改成指定舊樞軸；這裡補上它原本守住的另一半：
+    預設樞軸（拿著的地方）下，舉旗的手不會把旗子揮進頭裡。"""
+    q = load_json(built("synth_b") / "quality" / "quality_report.json")
+    assert not [a for a in q["rounds"][0]["anomalies"] if a["kind"] == "intrude" and "flag" in a["subject"]]
+    meta = {e["name"]: e for e in load_json(built("synth_b") / "metadata.json")["parts"]}
+    arm = meta["arm_r"]
+    assert arm["x"] <= meta["flag"]["pivot"][0] <= arm["x"] + arm["w"] + 3  # 樞軸在手上，不在旗面中央

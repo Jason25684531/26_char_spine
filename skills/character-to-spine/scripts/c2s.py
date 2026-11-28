@@ -6,6 +6,7 @@ python scripts/c2s.py <c2s 參數...>      例：python scripts/c2s.py run hero.
 之後直接把參數轉給 c2s。換新版的 core/*.whl 時會自動重裝。不使用、也不需要任何其他專案的虛擬環境。
 """
 import os
+import hashlib
 import subprocess
 import sys
 import venv
@@ -35,6 +36,11 @@ def venv_dir(skill, wheel):
         return candidates[2]
 
 
+def wheel_id(wheel):
+    """執行環境的戳記：檔名＋內容雜湊。同版本號重新打包時內容不同，要重新安裝（install.ps1 用相同格式）。"""
+    return f"{Path(wheel).name} {hashlib.sha256(Path(wheel).read_bytes()).hexdigest()[:16]}"
+
+
 def python_in(venv_path):
     return venv_path / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
 
@@ -45,9 +51,10 @@ def ensure_runtime():
     wheels = sorted((SKILL / "core").glob("*.whl"))
     if not wheels:
         sys.exit(f"{SKILL / 'core'} 裡沒有 c2s 的 .whl，Skill 套件不完整，請重新解壓安裝")
-    target = venv_dir(SKILL, wheels[-1].name)
+    wid = wheel_id(wheels[-1])
+    target = venv_dir(SKILL, wid)
     stamp = target / "c2s-installed.txt"
-    if stamp.exists() and stamp.read_text(encoding="utf-8").strip() == wheels[-1].name:
+    if stamp.exists() and stamp.read_text(encoding="utf-8").strip() == wid:
         return python_in(target)
     print(f"第一次使用：安裝執行環境到 {target}（約 1～3 分鐘）", file=sys.stderr, flush=True)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -56,7 +63,7 @@ def ensure_runtime():
     if subprocess.run([*pip, "-c", str(SKILL / "core" / "constraints.txt"), str(wheels[-1])]).returncode:
         print("釘選版本安裝失敗，改裝與這個 Python 相容的最新版本", file=sys.stderr, flush=True)
         subprocess.run([*pip, str(wheels[-1])], check=True)
-    stamp.write_text(wheels[-1].name, encoding="utf-8")
+    stamp.write_text(wid, encoding="utf-8")
     return python_in(target)
 
 

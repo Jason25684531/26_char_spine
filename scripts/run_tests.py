@@ -3,7 +3,7 @@
 python scripts/run_tests.py --name v1.2.1            從頭跑
 python scripts/run_tests.py --name v1.2.1 --resume   只跑還沒通過的批次
 結束碼：0 全部通過、1 有失敗、75 因記憶體不足停止（進度已存，之後用 --resume 接續）。
-檢查點：output/test_runs/<名稱>.json（每批的通過數、失敗清單、秒數、pytest 程序的記憶體峰值）。
+檢查點：output/test_runs/<名稱>.json（每批的通過數、失敗清單、秒數、開始與結束時的系統可用記憶體）。
 """
 import argparse
 import ctypes
@@ -30,29 +30,15 @@ def free_mb():
     return m.ullAvailPhys // (1 << 20)
 
 
-def peak_mb(proc):
-    """已結束的子程序的工作集峰值（只含 pytest 本身，不含它再啟動的子程序）。"""
-    if sys.platform != "win32":
-        return None
-    class Counters(ctypes.Structure):
-        _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong)] + [
-            (n, ctypes.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
-                                           "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
-    c = Counters()
-    c.cb = ctypes.sizeof(c)
-    get = ctypes.windll.psapi.GetProcessMemoryInfo
-    get.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
-    return c.PeakWorkingSetSize // (1 << 20) if get(int(proc._handle), ctypes.byref(c), c.cb) else None
-
-
 def run_batch(root, rel):
     with tempfile.TemporaryDirectory() as tmp:
         xml = Path(tmp) / "r.xml"
-        t0 = time.time()
+        t0, free0 = time.time(), free_mb()
         proc = subprocess.Popen([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", rel, f"--junitxml={xml}"],
                                 cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
         tail = proc.communicate()[0][-1500:]
-        rec = {"seconds": round(time.time() - t0, 1), "peak_mb": peak_mb(proc), "exit_code": proc.returncode}
+        # venv 的 python.exe 在 Windows 只是轉接程式，量不到真正的 pytest 程序；改記錄系統可用記憶體的前後變化
+        rec = {"seconds": round(time.time() - t0, 1), "free_mb_before": free0, "free_mb_after": free_mb(), "exit_code": proc.returncode}
         if not xml.exists():  # pytest 沒跑完（收集錯誤、被終止）
             return rec | {"status": "failed", "passed": 0, "failed": [f"{rel}（pytest 沒有產生結果）"], "tail": tail}
         cases = list(ET.parse(xml).getroot().iter("testcase"))
@@ -95,7 +81,7 @@ def main():
         state["batches"][rel] = run_batch(root, rel)
         save()
         b = state["batches"][rel]
-        print(f"{rel}: {b['status']} {b['passed']} passed, {len(b['failed'])} failed, {b['seconds']}s, peak {b['peak_mb']} MB", flush=True)
+        print(f"{rel}: {b['status']} {b['passed']} passed, {len(b['failed'])} failed, {b['seconds']}s, free {b['free_mb_before']}→{b['free_mb_after']} MB", flush=True)
     passed = sum(b.get("passed", 0) for b in state["batches"].values())
     failed = [t for b in state["batches"].values() for t in b.get("failed", [])]
     state["summary"] = {"passed": passed, "failed": len(failed), "skipped": sum(b.get("skipped", 0) for b in state["batches"].values())}

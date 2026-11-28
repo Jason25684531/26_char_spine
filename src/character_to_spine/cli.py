@@ -91,6 +91,7 @@ def _parser():
     s.add_argument("--preset", default="humanoid-chibi", choices=list(PRESETS))
     s.add_argument("--spine-version", default=DEFAULT_SPINE_VERSION)
     s.add_argument("--spine-exe")
+    s.add_argument("--resume", action="store_true", help="中斷後接續：跳過輸入沒變、輸出還在的階段（run_state.json）")
     return p
 
 
@@ -139,7 +140,7 @@ def _dispatch(a, wd):
         if not a.part:
             raise C2SError("c2s spine sync 需要 --part <部件名稱>")
         return spine_bridge.sync_image(wd, a.part, a.restore)
-    return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, a.spine_version, a.spine_exe)
+    return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, a.spine_version, a.spine_exe, a.resume)
 
 
 def main(argv=None):

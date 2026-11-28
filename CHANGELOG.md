@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.2.1（2026-11-28）— Quality Fix + 自主修正 + Spine Bridge 預研
+
+### 新增
+- **自主修正循環寫進程式**：`c2s prepare --begin`（生成前登記，中斷也算一次）、`--reopen <部件> --reason`（用盡後需附理由才能重開）、`--rollback`（回到上一個通過的成果）、`--strategy`；未通過時回傳下一個策略（`mask` → `mask-local` → `reference`），同一部件不重複建議。
+- **目視判定是狀態的一部分**：`c2s review <部件> --verdict pass|fail|unsure --note --by`；`prepare` 為每個生成式補圖輸出 `visual_review/<部件>.png`；`validate` 新增 `visual_review`（未判定 NOT_TESTED、不確定 BLOCKED）；`fail` 會撤回補圖並計次。
+- **來源指紋**：每次匯入記錄 SHA-256，並在 `$CODEX_HOME/generated_images` 找相同檔案；找不到標「來源未驗證」。同一檔案重複匯入只算一次。
+- **退步保護**：新的通過結果比目前採用的差時不取代。
+- **部件邊界貼齊**（`refine_mask.py`，D-65）與下層縫隙偵測（`underlay_gaps`，D-66）。
+- **中斷續跑**：`c2s run --resume`（D-67）；`scripts/run_tests.py` 分批測試、檢查點、續跑、記憶體下限。
+- **動畫壓力量測**（Layer 3）：`validate` 直接量交付的 Spine JSON 的腳下沉與循環接縫跳動，超過門檻為 FAIL。
+- **Spine Bridge 原型**：`c2s doctor`、`c2s spine import|open|sync`（匯入另存新版本、單一部件 PNG 原子替換並保留上一版）。Spine 偵測加入 Windows 安裝登錄。
+- **安裝**：`install.ps1`（檢查依賴、安裝 Skill 到 `~/.agents/skills`／`~/.claude/skills`、在 `%LOCALAPPDATA%\character-to-spine\runtime` 建共用執行環境、重複安裝、更新、`-Uninstall`）；啟動器優先使用共用執行環境。
+- `scripts/release_gate.py`：11 項發佈關卡彙整，沒有證據不得為 PASS。
+
+### 變更
+- 融合對齊改為雙錨點：部件自己看得見的像素太少時，用被遮區周圍的整個畫面對齊與查核。
+- 生成式補圖的紀錄與狀態搬到 `gen_repair.py`；`image_processor` 保留相容的匯入位置。
+
+### 未採用
+- 遮擋物殘留的數值指標：校準後沒有鑑別力（D-64），改由目視判定把關。
+
+### 實測中發現並修正
+- 邊界貼齊：累積面積變化上限、不得吃掉下層部件一半以上可見像素、鎖住與結構父部件的關節重疊。
+- 目視判定保留全部紀錄：每位判定者取最新一筆、不同判定者取最嚴（D-70）。
+- 安裝戳記與續跑指紋改用內容雜湊：同版本重新打包或程式改變時會更新、會重做。
+- 圖層改變時刪除過期的驗證報告。
+
+### 驗收
+- 發佈關卡：候選版本（8 PASS、2 FAIL、1 BLOCKED），見 `docs/acceptance/v1.2.1/RELEASE_GATE.md`。
+
 ## 1.2.0（2026-11-27）— Codex-first / Quality First
 
 ### 新增

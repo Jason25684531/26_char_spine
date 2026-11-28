@@ -113,8 +113,8 @@ def test_real_runtime_then_launcher_uses_it(tmp_path):
     out = install(src / "install.ps1", *flat(r)).stdout.decode("utf-8", "replace")
     assert "[PASS] Python" in out and "[PASS] 套件" in out
     venv = r["-RuntimeRoot"] / ".venv"
-    whl = sorted((src / "core").glob("*.whl"))[-1].name
-    assert (venv / "c2s-installed.txt").read_bytes() == whl.encode("ascii")
+    whl = sorted((src / "core").glob("*.whl"))[-1]
+    assert (venv / "c2s-installed.txt").read_text(encoding="utf-8") == load_launcher().wheel_id(whl)
     second = install(src / "install.ps1", *flat(r)).stdout.decode("utf-8", "replace")
     assert "已是最新" in second
     # Skill 資料夾唯讀時（Codex 沙盒）啟動器直接用共用環境，不再安裝
@@ -122,3 +122,14 @@ def test_real_runtime_then_launcher_uses_it(tmp_path):
     run = subprocess.run([sys.executable, str(r["-SkillRoot"] / "character-to-spine" / "scripts" / "c2s.py"), "--version"],
                          capture_output=True, text=True, encoding="utf-8", env=env, cwd=tmp_path, timeout=120)
     assert run.returncode == 0 and "第一次使用" not in run.stderr and not (r["-SkillRoot"] / "character-to-spine" / ".venv").exists()
+
+
+def test_rebuilt_wheel_with_same_version_is_not_up_to_date(tmp_path):
+    """同版本號重新打包（內容變了）時，戳記要不同：只比檔名會讓更新安裝回報「已是最新」而繼續用舊程式。"""
+    launcher = load_launcher()
+    a, b = tmp_path / "a" / "c2s-1.2.1.whl", tmp_path / "b" / "c2s-1.2.1.whl"
+    for p, body in ((a, b"old"), (b, b"new")):
+        p.parent.mkdir()
+        p.write_bytes(body)
+    assert launcher.wheel_id(a) != launcher.wheel_id(b)
+    assert launcher.wheel_id(a).startswith("c2s-1.2.1.whl ")

@@ -84,13 +84,16 @@ def test_begin_refused_when_exhausted_until_reopened_with_reason(wd, synth, tmp_
 
 
 def test_rejection_names_a_different_next_strategy(wd, synth, tmp_path):
-    seen = []
+    """照建議換策略再失敗，下一個建議不會回到已用過的策略。"""
+    seen, strategy = [], None
     for n in range(2):
         with pytest.raises(NeedsInput) as e:
-            prepare(wd, generated=("body", bad(synth, tmp_path, n), "p", ))
-        seen.append(prov(wd)["attempts"][-1]["next_strategy"])
-        assert seen[-1] in str(e.value)
-    assert seen[0] != seen[1] and "mask" not in seen[:1]  # 第一次用的是 mask，下一次不再建議它
+            prepare(wd, generated=("body", bad(synth, tmp_path, n), "p"), strategy=strategy)
+        strategy = prov(wd)["attempts"][-1]["next_strategy"]
+        seen.append(strategy)
+        assert strategy in str(e.value)
+    used = [a["strategy"] for a in prov(wd)["attempts"]]
+    assert used == ["mask", seen[0]] and seen[1] not in used
 
 
 def test_sha256_and_raw_source(wd, tmp_path, monkeypatch):
@@ -181,3 +184,34 @@ def test_local_input_is_cropped_to_the_part(wd):
     assert local.width < full.width and local.height < full.height
     box = load_json(wd / "gen_inputs" / "body_local.json")["box"]
     assert np.array_equal(np.array(full.crop(box)), np.array(local))
+
+
+def test_review_leaves_no_stale_validation_report(wd, tmp_path):
+    """目視判定改變了採用的圖層：舊的驗證報告不再有效，不能留著讓人誤讀。"""
+    prepare(wd, generated=("body", good(tmp_path), "p"))
+    validate(wd)
+    assert (wd / "validation_report.json").exists()
+    review(wd, "body", "pass", "形狀與顏色自然", "tester")
+    prepare(wd)
+    assert not (wd / "validation_report.json").exists()
+
+
+def test_v12_records_without_strategy_count_as_mask(wd, tmp_path):
+    """v1.2 的紀錄沒有 strategy 欄位，但當時用的就是洋紅標記（mask）：目視不通過後要建議下一個策略，不能又是 mask。"""
+    prepare(wd, generated=("body", good(tmp_path), "p"))
+    rec_path = overrides_dir(wd, load_json(wd / "parts.json")) / "provenance.json"
+    data = load_json(rec_path)
+    data["parts"]["body"]["attempts"][0].pop("strategy")
+    rec_path.write_text(__import__("json").dumps(data), encoding="utf-8")
+    assert review(wd, "body", "fail", "殘留", "tester")["next_strategy"] == "mask-local"
+
+
+def test_second_reviewer_cannot_loosen_a_stricter_verdict(wd, tmp_path):
+    """兩個判定者意見不一致時取較嚴：先有 unsure，後來的 pass 不能把它蓋掉；兩筆都留在紀錄裡。"""
+    prepare(wd, generated=("body", good(tmp_path), "p"))
+    review(wd, "body", "unsure", "邊緣看不清楚", "reviewer-a")
+    review(wd, "body", "pass", "看起來沒問題", "reviewer-b")
+    prepare(wd)
+    a = prov(wd)["attempts"][0]
+    assert a["review"]["verdict"] == "unsure" and [r["by"] for r in a["reviews"]] == ["reviewer-a", "reviewer-b"]
+    assert checks(wd)["visual_review"]["status"] == "BLOCKED"

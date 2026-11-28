@@ -75,7 +75,7 @@ def remaining(rec):
 
 
 def next_strategy(rec):
-    used = [a.get("strategy") for a in rec["attempts"][_window(rec):]]
+    used = [a.get("strategy") or "mask" for a in rec["attempts"][_window(rec):]]  # v1.2 的紀錄沒有這個欄位，當時用的就是 mask
     return next((s for s in STRATEGIES if s not in used), list(STRATEGIES)[-1])
 
 
@@ -177,9 +177,14 @@ def review(workdir, name, verdict, note, by):
     if not rec or rec["accepted"] is None:
         raise C2SError(f"{name} 目前沒有採用任何生成式補圖，沒有可以判定的對象")
     att = rec["attempts"][rec["accepted"]]
-    att["review"] = {"verdict": verdict, "note": note.strip(), "by": (by or "agent").strip(), "date": date.today().isoformat()}
+    entry = {"verdict": verdict, "note": note.strip(), "by": (by or "agent").strip(), "date": date.today().isoformat()}
+    att["reviews"] = att.get("reviews", ([att["review"]] if att.get("review") else [])) + [entry]
+    # 每位判定者以自己最新的一筆為準（看清楚後可以改判）；不同判定者意見不一致時取最嚴的一筆
+    latest = {r["by"]: r for r in att["reviews"]}
+    att["review"] = max(latest.values(), key=lambda r: ("pass", "unsure", "fail").index(r["verdict"]))
+    verdict = att["review"]["verdict"]
     if verdict == "fail":
-        att.setdefault("reasons", []).append(f"目視不通過：{note.strip()}")
+        att.setdefault("reasons", []).append(f"目視不通過：{att['review']['note']}")
         att["next_strategy"] = next_strategy(rec)
         _adopt(odir, rec, name, _earlier_pass(odir, rec, rec["accepted"]))
     _save(odir, prov, rec)

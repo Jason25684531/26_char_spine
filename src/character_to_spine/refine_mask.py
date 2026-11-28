@@ -11,7 +11,8 @@ from .analyzer import ALPHA_MIN
 BAND = 0.012        # 窄帶寬度：角色高度的比例（下限 4px）。每一輪邊界最多移動這麼多
 MAX_ITERS = 3       # 最多連續貼齊幾輪（多邊形常常差 20px 以上，一輪不夠）
 MIN_GAIN = 1.02     # 邊界邊緣強度至少提高這個倍數才採用
-MAX_CHANGE = 0.25   # 單輪面積變化超過部件面積的這個比例就不採用（GrabCut 把多色部件切碎了）
+MAX_CHANGE = 0.25   # 和原多邊形相比的累積面積變化上限（GrabCut 把多色部件切碎了，或一輪一輪慢慢削掉一大塊）
+MAX_STOLEN = 0.5    # 貼齊不能讓任何一個下層部件失去超過這個比例的可見像素（裙子吃掉 leg_r 剩下的全部可見像素）
 MIN_CHANGE = 0.002  # 變化小於這個比例視為已經準確，不動
 GAP_REACH = 0.03     # 下層部件之間的縫寬在角色高度的 2×這個比例以內，才算「夾在中間」
 GAP_MIN_AREA = 0.001  # 小於角色面積這個比例的縫不處理（多邊形轉角的幾個像素）
@@ -62,27 +63,48 @@ def refine_masks(rgba, parts, masks):
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
     grad = cv2.magnitude(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3))
     report = {}
+    z_of = {p["name"]: p["z"] for p in parts}
     above = np.zeros(fg.shape, bool)
     for p in sorted(parts, key=lambda p: -p["z"]):  # 由前到後：下層看得見的範圍取決於上層貼齊後的結果
         name = p["name"]
         if "polygon" in p and "mask" not in p and p.get("role") != "ground" and (masks[name] & fg & ~above).any():
-            report[name] = _refine_one(rgb, grad, fg, masks, name, above, band)
+            parent = {"hip": "body", "root": None}.get(p.get("parent") or JOINTS.get(name), p.get("parent") or JOINTS.get(name))
+            joint = masks[name] & masks[parent] if parent in masks and parent != name else np.zeros(fg.shape, bool)
+            report[name] = _refine_one(rgb, grad, fg, masks, name, above | joint, band, z_of)
         above |= masks[name]
     return report
 
 
-def _refine_one(rgb, grad, fg, masks, name, above, band):
+# 必要部件的結構父部件（與 rig_builder 的 preset 骨架一致，hip 視為 body）。和父部件重疊的像素是刻意畫的關節重疊：
+# 削掉它，轉動時肩膀、髖部會出現縫。其他部件用 parts.json 的 parent
+JOINTS = {"head": "body", "arm_l": "body", "arm_r": "body", "leg_l": "body", "leg_r": "body"}
+
+
+def _visible(masks, name, fg, z_of):
+    cover = np.zeros(fg.shape, bool)
+    for n, m in masks.items():
+        if z_of[n] > z_of[name]:
+            cover |= m
+    return int((masks[name] & fg & ~cover).sum())
+
+
+def _refine_one(rgb, grad, fg, masks, name, above, band, z_of):
     original = masks[name].copy()
     current = original & fg
+    base = max(1, int(current.sum()))
+    seen_before = {q: _visible(masks, q, fg, z_of) for q in masks if z_of.get(q, 0) < z_of[name]}
     zone = fg & ~above  # 這個部件看得見的範圍；以外的邊界不量、不動
     rec = {"applied": False, "edge_before": round(_edge_strength(current, grad, zone), 2), "iterations": 0}
     for _ in range(MAX_ITERS):
         new = _grabcut(rgb, current, fg, above, band)
         new = (new & zone) | (current & above)
-        change = float((new ^ current).sum() / max(1, current.sum()))
+        step = float((new ^ current).sum() / base)
+        total = float((new ^ (original & fg)).sum() / base)
         before, after = _edge_strength(current, grad, zone), _edge_strength(new, grad, zone)
-        if change < MIN_CHANGE or change > MAX_CHANGE or after < before * MIN_GAIN:
-            break  # 已經準確、切碎了、或沒有更貼近邊緣：保留目前的結果（第一輪就是原多邊形）
+        trial = {**masks, name: new | (original & ~zone)}
+        stolen = any(_visible(trial, q, fg, z_of) < (1 - MAX_STOLEN) * v for q, v in seen_before.items() if v)
+        if step < MIN_CHANGE or total > MAX_CHANGE or stolen or after < before * MIN_GAIN:
+            break  # 已經準確、改太多、吃掉下層部件、或沒有更貼近邊緣：保留目前的結果（第一輪就是原多邊形）
         current, rec["iterations"] = new, rec["iterations"] + 1
     rec["edge_after"] = round(_edge_strength(current, grad, zone), 2)
     if rec["iterations"]:

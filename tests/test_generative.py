@@ -1,5 +1,6 @@
 """生成式補圖：對齊、原始可見像素不變、拒絕重繪與只複製遮擋者、許可、來源紀錄、重做上限。"""
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -177,3 +178,25 @@ def test_prepare_writes_marked_inputs_for_image_gen(workcopy):
     assert is_marker.sum() > 1000
     assert np.array_equal(marked[~is_marker], src[~is_marker])
     assert not (wd / "gen_inputs" / "head.png").exists()  # 沒被遮住的部件不需要
+
+
+REAL = Path(__file__).parents[1] / "examples" / "real"
+
+
+@pytest.mark.skipif(not (REAL / "人.overrides" / "generated" / "leg_r_1.png").exists(), reason="需要面試角色的 E3 生成素材（不在版控內）")
+def test_e3_leg_under_skirt_still_passes():
+    """E3（人.png 裙下的右腿）是 v1.2 唯一乾淨通過的實驗：之後改融合或邊界貼齊都不能讓它退步。"""
+    from character_to_spine.image_processor import part_mask
+    from character_to_spine.refine_mask import refine_masks
+    src = np.array(Image.open(REAL / "人.png").convert("RGBA"))
+    parts = load_json(REAL / "人.parts.json")["parts"]
+    masks = {p["name"]: part_mask(p, src.shape[:2]) for p in parts}
+    refine_masks(src, parts, masks)
+    z = {p["name"]: p["z"] for p in parts}
+    above = np.any([m for n, m in masks.items() if z[n] > z["leg_r"]], axis=0)
+    gen = np.array(Image.open(REAL / "人.overrides" / "generated" / "leg_r_1.png").convert("RGBA"))
+    out, m = fuse(src, masks["leg_r"], above, gen)
+    assert judge(m) == [], m
+    visible = masks["leg_r"] & ~above & (src[..., 3] > 0)
+    assert np.array_equal(out[visible], src[visible])
+    assert m["visible_mae"] < 0.05 and m["seam_delta"] < 0.08

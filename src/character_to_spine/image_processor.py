@@ -293,6 +293,7 @@ def prepare(workdir, only=None, replace=None, generated=None, reference=None, st
         parts = [{"name": FX, "z": parts[0]["z"] - 1, "parent": "hip", "role": "effect"}] + parts
         masks[FX] = fx
     (wd / "quality" / "quality_report.json").unlink(missing_ok=True)  # 圖層變了，舊的品質報告不再有效
+    (wd / "validation_report.json").unlink(missing_ok=True)  # 驗證報告也一樣；之後要重新 c2s run --resume
     if generated:
         gen_repair.import_generated(generated, reference, strategy, rgba, parts, masks, odir, prov)
     repair = REPAIR_PROVIDERS["opencv"]
