@@ -497,19 +497,25 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
     if fx is not None:  # 放在最後面、掛在 hip：跟著角色跳，不擋住角色
         parts = [{"name": FX, "z": parts[0]["z"] - 1, "parent": "hip", "role": "effect"}] + parts
         masks[FX] = fx
+    generation_masks = masks.copy()
+    if own:
+        for n, fallback in own["fallback"].items():
+            base = own["masks"][n]
+            # 採用補圖前後用同一個待補範圍，保留後續調整的影子和零碎邊緣。
+            generation_masks[n] = (fallback | (masks[n] & ~base)) & ~(base & ~masks[n])
     (wd / "quality" / "quality_report.json").unlink(missing_ok=True)  # 圖層變了，舊的品質報告不再有效
     (wd / "validation_report.json").unlink(missing_ok=True)  # 驗證報告也一樣；之後要重新 c2s run --resume
     if generated:
-        gen_repair.import_generated(generated, reference, strategy, rgba, parts, masks, odir, prov)
+        gen_repair.import_generated(generated, reference, strategy, rgba, parts, masks, odir, prov,
+                                    generation_masks=generation_masks)
     if layers:
         _seethrough_repairs(wd, rgba, parts, masks, odir, prov, engine, only, layers, st_log, own)
     ref_log = _reference_repairs(wd, rgba, parts, masks, odir, prov, list(references), only, {}) \
         if references and engine != "legacy" else None
     if own:  # 沒有採用任何補圖的部件，由原有引擎在 v1.2.1 的範圍內補（不比 v1.2.1 差）
-        for n, m in own["fallback"].items():
+        for n in own["fallback"]:
             if not (odir / f"{n}.png").exists() and n not in replace:
-                base = own["masks"][n]  # 只換掉歸屬給的範圍；影子歸屬、零碎邊緣歸屬加上或拿走的像素保留
-                masks[n] = (m | (masks[n] & ~base)) & ~(base & ~masks[n])
+                masks[n] = generation_masks[n]
     repair = REPAIR_PROVIDERS["opencv"]
     results = []  # (entry, layer 或 None, 補圖遮罩或 None)
     for p in parts:
@@ -537,7 +543,7 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
 
     (wd / "layers").mkdir(exist_ok=True)
     shutil.rmtree(wd / "repair_masks", ignore_errors=True)
-    gen_repair.write_gen_inputs(wd, rgba, parts, masks)
+    gen_repair.write_gen_inputs(wd, rgba, parts, generation_masks)
     written = []
     for entry, layer, filled in results:
         if filled is not None and layer is not None:  # 補上的像素：品質檢查用來量測動畫中是否露出

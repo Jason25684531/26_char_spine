@@ -247,6 +247,35 @@ def test_fallback_keeps_edge_pixels_outside_the_polygon(scene, monkeypatch):
     assert (_canvas(wd, "arm_r")[70:150, 166:170, 3] > 0).all()  # 外側邊緣仍在手臂圖層上
 
 
+def test_cloud_import_uses_the_region_shown_in_its_input(scene, monkeypatch, tmp_path):
+    from character_to_spine import image_processor
+    from character_to_spine.fusion import MARKER
+
+    img, wd = scene
+    layer = _layer(BODY, _stripes(22, 238))
+    ImageDraw.Draw(layer).rectangle((60, 93, 140, 165), fill=(0, 0, 0, 0))
+    layer.save(tmp_path / "st" / "topwear.png")
+    monkeypatch.setattr(image_processor, "_seethrough_repairs", lambda *args: None)
+    prepare(wd)
+    gen_repair.grant_consent(wd)
+    request = gen_repair.begin(wd, "body", "完整身體", "mask-local")
+    marked = np.array(Image.open(request["input"]))
+    hidden = (marked[..., :3] == MARKER).all(axis=-1)
+    x0, y0, x1, y1 = load_json(wd / "gen_inputs" / "body_local.json")["box"]
+    assert hidden.sum() > 4000
+
+    path = tmp_path / "output.png"
+    truth = _layer(BODY, _stripes(22, 238)).crop((x0, y0, x1, y1))
+    truth.resize((truth.width * 2, truth.height * 2), Image.NEAREST).save(path)
+    prepare(wd, generated=("body", path, None))
+
+    record = gen_repair.load_provenance(img.with_name("g.overrides"))["parts"]["body"]
+    attempt = record["attempts"][0]
+    assert attempt["metrics"]["hidden_px"] == hidden.sum()
+    assert (np.array(Image.open(request["input"])) == marked).all()
+    assert _status(wd)["body"] == "ai_repaired"
+
+
 def test_reference_that_does_not_align_leaves_no_trace(scene, tmp_path):
     """參考圖對不上：不算一次嘗試，也不能重開補圖次數（雲端生成的上限不能被悄悄重設）。"""
     _, wd = scene

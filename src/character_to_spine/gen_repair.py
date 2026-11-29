@@ -257,7 +257,7 @@ def _score(metrics):
     return metrics.get("visible_mae", 1) + metrics.get("seam_delta", 1)
 
 
-def import_generated(generated, reference, strategy, rgba, parts, masks, odir, prov):
+def import_generated(generated, reference, strategy, rgba, parts, masks, odir, prov, *, generation_masks=None):
     """融合一張生成圖並記錄。通過且不比現有成果差：採用。不通過：還能重試就要求重試（NeedsInput），用完就標記人工。
     同一個檔案（雜湊相同）再匯入一次只會重新融合，不會多算一次。"""
     name, path, prompt = generated
@@ -281,6 +281,8 @@ def import_generated(generated, reference, strategy, rgba, parts, masks, odir, p
         raise C2SError(f"{name} 第 {index + 1} 次的結果已被目視判定不通過或已還原，不再採用")
     strategy = strategy or a.get("strategy") or "mask"
     source = "seethrough" if strategy in LOCAL else "reference" if reference else "generated"
+    if source == "generated" and generation_masks is not None:
+        masks = generation_masks
     z = next(p["z"] for p in parts if p["name"] == name)
     above = np.zeros(masks[name].shape, bool)
     for p in parts:
