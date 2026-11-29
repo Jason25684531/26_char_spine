@@ -52,6 +52,8 @@ def _parser():
     s.add_argument("--reason", help="--reopen 的理由，會寫入來源紀錄")
     s.add_argument("--rollback", metavar="NAME", help="這個部件回到上一個通過的生成成果")
     s.add_argument("--engine", default="auto", choices=list(ENGINES), help="拆補圖引擎（見 c2s run --help）")
+    s.add_argument("--reference", action="append", default=[], metavar="WORKDIR",
+                   help="同角色、已處理過的工作目錄（可重複）：被遮住的部件以它看得見的像素對位補上，只在本機處理")
 
     s = cmd("review", "記錄生成式補圖的目視判定（看過 visual_review/<部件>.png 之後）")
     s.add_argument("part")
@@ -97,6 +99,8 @@ def _parser():
     s.add_argument("--spine-version", default=DEFAULT_SPINE_VERSION)
     s.add_argument("--spine-exe")
     s.add_argument("--resume", action="store_true", help="中斷後接續：跳過輸入沒變、輸出還在的階段（run_state.json）")
+    s.add_argument("--reference", action="append", default=[], metavar="WORKDIR",
+                   help="同角色、已處理過的工作目錄（可重複）：被遮住的部件以它看得見的像素對位補上，只在本機處理")
     return p
 
 
@@ -116,7 +120,8 @@ def _dispatch(a, wd):
             gen_repair.reopen(wd, a.reopen, a.reason)
         if a.rollback:
             gen_repair.rollback(wd, a.rollback)
-        return prepare(wd, a.part, dict(r.split("=", 1) for r in a.replace), gen, a.from_reference, a.strategy, a.engine)
+        return prepare(wd, a.part, dict(r.split("=", 1) for r in a.replace), gen, a.from_reference, a.strategy, a.engine,
+                       a.reference)
     if a.command == "review":
         out = gen_repair.review(wd, a.part, a.verdict, a.note, a.by)
         prepare(wd)
@@ -145,7 +150,8 @@ def _dispatch(a, wd):
         if not a.part:
             raise C2SError("c2s spine sync 需要 --part <部件名稱>")
         return spine_bridge.sync_image(wd, a.part, a.restore)
-    return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, a.spine_version, a.spine_exe, a.resume, a.engine)
+    return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, a.spine_version, a.spine_exe, a.resume, a.engine,
+                        a.reference)
 
 
 def main(argv=None):

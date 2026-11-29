@@ -178,13 +178,21 @@ def test_manual_repairs_blocked(built):
 
 
 def test_no_character_specific_code():
-    src = Path(__file__).parents[1] / "src" / "character_to_spine"
+    root = Path(__file__).parents[1]
+    src = root / "src" / "character_to_spine"
     text = "".join(p.read_text(encoding="utf-8") for p in src.rglob("*.py"))
     test_set = ("generalization", "gen_a", "gen_b", "gen_c", "gen_d", "gen_e", "gen_h", "Wikipe", "Konqi", "Monfer",
                 "Commons-tan", "Wikidata", "Wiktionary", "Wikinews", "Ares_", "staff", "camera", "antler", "clipboard")
-    refpic = ("magician", "cat_girl", "cyber_gambler", "jester", "05_.png", "06_.png", "人物 拷贝")
-    for marker in ("人.png", "转场", "预中奖", "synth_", "guitar", "hair_back", *test_set, *refpic):
+    # 十張驗收圖的檔名主幹。「人」「05_」「06_」太短，單獨比對會誤判，帶副檔名比對
+    ten = ("人.png", "人物 拷贝", "转场", "预中奖", "magician", "cat_girl", "cyber_gambler", "jester", "05_.png", "06_.png")
+    for marker in ("synth_", "guitar", "hair_back", *test_set, *ten):
         assert marker not in text, marker
+    # Skill 文件會用 hair_back 等部件名當範例，只掃十張圖的檔名
+    skill = root / "skills" / "character-to-spine"
+    for p in (p for p in skill.rglob("*") if p.suffix in (".md", ".py", ".ps1")):
+        body = p.read_text(encoding="utf-8")
+        for marker in ten:
+            assert marker not in body, f"{p.relative_to(root)}: {marker}"
 
 
 def test_validate_catches_wrong_image_content(workcopy):

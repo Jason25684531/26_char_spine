@@ -163,7 +163,27 @@ def test_engine_seethrough_without_result_is_an_error(tmp_path):
         prepare(wd, engine="seethrough")
 
 
-def test_review_does_not_carry_over_when_the_part_range_changes(scene):
+def test_review_follows_the_fused_layer_not_the_polygon(scene):
+    """新路徑（像素歸屬）：部件範圍由圖層證據決定，只改多邊形、融合出來的圖層沒變，判定沿用。"""
+    _, wd = scene
+    prepare(wd)
+    gen_repair.review(wd, "body", "pass", "條紋接得上，沒有吉他殘留", "test")
+    doc = load_json(wd / "parts.json")
+    b = next(p for p in doc["parts"] if p["name"] == "body")
+    before = (wd / "layers" / "body.png").read_bytes()
+    b["polygon"] = rect(60, 60, 140, 150)
+    save_json(wd / "parts.json", doc)
+    prepare(wd)
+    body = next(e for e in load_json(wd / "metadata.json")["parts"] if e["name"] == "body")
+    if (wd / "layers" / "body.png").read_bytes() == before:
+        assert body["status"] == "st_repaired" and body["review"]["verdict"] == "pass"
+    else:
+        assert body.get("review") is None
+
+
+def test_review_does_not_carry_over_when_the_part_range_changes(scene, monkeypatch):
+    """舊路徑（v1.3.0 的多邊形分界校正）：多邊形決定範圍，範圍變了、融合出不同的圖，先前的判定不沿用。"""
+    monkeypatch.setenv("C2S_OWNERSHIP", "0")
     _, wd = scene
     prepare(wd)
     gen_repair.review(wd, "body", "pass", "條紋接得上，沒有吉他殘留", "test")
@@ -205,3 +225,41 @@ def test_failed_local_attempts_never_make_a_part_worse_than_legacy(tmp_path):
         prepare(wd, engine="seethrough")
         assert _status(wd)["body"] == legacy
     assert load_json(wd / "metadata.json")["seethrough"]["parts"]["body"]["result"] != "pass"
+
+
+def test_fallback_keeps_edge_pixels_outside_the_polygon(scene, monkeypatch):
+    """沒採用圖層候選、退回 v1.2.1 範圍時，零碎邊緣歸屬（多邊形外貼著部件的像素）不能被蓋掉，否則邊緣從圖層消失。"""
+    from character_to_spine import image_processor
+    monkeypatch.setattr(image_processor, "refine_masks", lambda rgba, parts, masks: {})  # 不貼齊：讓多邊形外留下邊緣像素
+    _, wd = scene
+    doc = load_json(wd / "parts.json")
+    arm = next(p for p in doc["parts"] if p["name"] == "arm_r")
+    arm["polygon"] = rect(138, 70, 166, 150)  # 多邊形比手臂窄 4px（外側，不和其他部件重疊）
+    save_json(wd / "parts.json", doc)
+    prepare(wd)
+    meta = load_json(wd / "metadata.json")
+    assert meta["unassigned_ratio"] == 0
+    src = np.array(Image.open(wd / "source_rgba.png"))
+    union = np.zeros(src.shape[:2], bool)
+    for e in meta["parts"]:
+        union |= _canvas(wd, e["name"])[..., 3] > 0
+    assert union[src[..., 3] > 8].all()  # 沒有任何前景像素從所有圖層中消失
+    assert (_canvas(wd, "arm_r")[70:150, 166:170, 3] > 0).all()  # 外側邊緣仍在手臂圖層上
+
+
+def test_reference_that_does_not_align_leaves_no_trace(scene, tmp_path):
+    """參考圖對不上：不算一次嘗試，也不能重開補圖次數（雲端生成的上限不能被悄悄重設）。"""
+    _, wd = scene
+    prepare(wd)
+    ref = tmp_path / "ref"
+    (ref / "masks").mkdir(parents=True)
+    Image.new("RGBA", SIZE, (9, 9, 9, 255)).save(ref / "source_rgba.png")  # 完全不同的圖：對不上
+    Image.new("L", SIZE, 255).save(ref / "masks" / "body.visible.png")
+    before = load_json(wd / "parts.json")
+    from character_to_spine.gen_repair import load_provenance, overrides_dir
+    prov0 = load_provenance(overrides_dir(wd, before))
+    prepare(wd, references=[ref])
+    prov = load_provenance(overrides_dir(wd, before))
+    assert prov == prov0
+    log = load_json(wd / "metadata.json")["reference"]["parts"]
+    assert all(a["result"] != "pass" for p in log.values() for a in p["attempts"])

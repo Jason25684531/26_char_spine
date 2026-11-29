@@ -28,8 +28,11 @@ STRATEGIES = {
     # 本機 See-through 圖層（不經過雲端、不需要許可）；由 prepare 自動執行，不由 Agent 手動匯入
     "seethrough": "See-through 圖層中，在部件看得見的像素上與原圖相符的全部圖層，由遠到近疊合",
     "seethrough-best": "只用最相符的一個 See-through 圖層：避免其他圖層把遮擋物帶進被遮區",
+    "seethrough-material": "See-through 圖層給輪廓；被遮區裡不是這個部件材質的地方（例如後髮圖層在臉的位置畫的膚色）改用部件看得見的紋理合成",
+    # 本機同角色參考圖（c2s run/prepare --reference）：由 prepare 自動執行
+    "reference-align": "同角色參考圖中這個部件看得見的原圖像素，以相似變換對位到這張圖",
 }
-LOCAL = ("seethrough", "seethrough-best")
+LOCAL = ("seethrough", "seethrough-best", "seethrough-material")
 VERDICTS = ("pass", "fail", "unsure")
 
 
@@ -284,7 +287,7 @@ def import_generated(generated, reference, strategy, rgba, parts, masks, odir, p
         if p["z"] > z:
             above |= masks[p["name"]]
     gen = np.array(Image.open(path).convert("RGBA"))
-    if strategy == "mask" or source == "seethrough":  # See-through 圖層已還原到原圖座標，整張畫布融合
+    if strategy in ("mask", "reference-align") or source == "seethrough":  # 已在原圖座標（See-through 圖層、對位後的參考圖）：整張畫布融合
         layer, metrics = fuse(rgba, masks[name], above, gen)
     else:  # 生成圖只涵蓋局部：在同一個裁切範圍內融合，再放回整張畫布
         x0, y0, x1, y1 = local_box(masks[name] & (rgba[..., 3] > 0))
@@ -292,7 +295,7 @@ def import_generated(generated, reference, strategy, rgba, parts, masks, odir, p
         layer = np.zeros(rgba.shape, np.uint8)
         layer[y0:y1, x0:x1] = part_layer
     # 本機分解的圖層本來就和畫布同尺寸、同座標，「已貼回原圖」的檢查不適用
-    reasons = judge(metrics, precomposite_check=source != "seethrough")
+    reasons = judge(metrics, precomposite_check=source == "generated")
     if again and reasons:
         a["refused_metrics"] = metrics  # 以目前範圍重新融合的量測（原始紀錄不動），供診斷
         _save(odir, prov, rec)

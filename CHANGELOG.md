@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.3.1（2026-11-29）— 拆補圖品質：像素歸屬（候選版本）
+
+### 新增
+- **像素歸屬（Ownership Map）**（`ownership.py`）：每個前景像素歸一個部件或 Unknown、帶可信度；Visible／Amodal／Repair 三張遮罩保留 alpha，寫在 `masks/`。多邊形只當提示，不影響完整輪廓。左右成對部件共用圖層、依位置分（K-59）。
+- **材質檢查**（`material.py`）：改判像素與補圖候選都要符合部件材質；新策略 `seethrough-material`（只換抄自遮擋物的顏色）。
+- **同角色參考圖對位**（`reference.py`、`--reference`）：相似變換，原貌／輪廓／材質三項驗收，不連網。
+- **人工補畫素材包**（`manual_kit.py`、`manual/<部件>/`）。
+- **快取診斷**（`scripts/diagnose_candidates.py`）：顏色、結構、材質、輪廓四類證據。
+- **資源檢查與單 seed 優先**：記憶體不足不啟動分解（`ResourceShort`）；`scripts/v131_batch.py` 依試點結論啟動各類別、延後重試、三次 BLOCKED、可續跑。
+- **工項清單**（`scripts/checklist.py`）與保護測試（`tests/test_guardrails.py`：凍結門檻、動畫幅度、角色專用規則）。
+- `docs/ROADMAP.md`：拆補圖品質最優先；暫停 Web UI 與新動畫。
+
+### 變更
+- 沒採用圖層候選的部件，補圖範圍退回 v1.2.1 的定義（D-84）。
+- v1.3.0 的 `reassign`／`owners`／`extend` 保留（取代證明只部分成立），`C2S_OWNERSHIP=0` 回到舊路徑。
+
+### 驗收
+- 面試四張人工補畫部件合計 ≤ 6：**FAIL**（見 `docs/acceptance/v1.3.1/ACCEPTANCE_REPORT.md`）。
+
 ## 1.2.1（2026-11-28）— Quality Fix + 自主修正 + Spine Bridge 預研
 
 ### 新增

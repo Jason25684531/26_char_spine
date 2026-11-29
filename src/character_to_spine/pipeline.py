@@ -69,7 +69,7 @@ def _files(*paths):
 
 
 def run(image, motion="happy", workdir=None, parts=None, preset=None,
-        spine_version=DEFAULT_SPINE_VERSION, spine_exe=None, resume=False, engine="auto"):
+        spine_version=DEFAULT_SPINE_VERSION, spine_exe=None, resume=False, engine="auto", references=()):
     """analyze → prepare → rig → animate → refine（含 export）→ validate → preview → report。缺資料時停在那一步並回報接續方式。
     resume：讀 run_state.json，跳過指紋相同（輸入與參數都沒變）而且輸出還在的階段；中斷後接續用。
     每個階段的指紋＝前一階段的指紋＋它自己的外部輸入，所以上游改了，下游一定重做。"""
@@ -81,7 +81,8 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
     extra = {  # 各階段在前一階段之外，還會讀到的外部輸入。輪到該階段時才計算（前面的階段會寫出它們）
         # 工作目錄的 parts.json 是 analyze 寫出的正規化複本；只有沒有其他來源時它才是輸入
         "analyze": lambda: [__version__, CODE_ID, preset, engine, *_files(image, parts or (sidecar if sidecar.exists() else wd / "parts.json"))],
-        "prepare": lambda: _files(wd / "parts.json", sidecar.with_name(image.stem + ".overrides"), wd / "overrides"),
+        "prepare": lambda: _files(wd / "parts.json", sidecar.with_name(image.stem + ".overrides"), wd / "overrides",
+                                  *[Path(r) / "masks" for r in references]),
         "rig": lambda: [preset], "animate": lambda: [motion], "refine": lambda: [motion, spine_version, spine_exe or ""],
     }
     steps, skipped, fp = {}, [], ""
@@ -109,7 +110,7 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
             save_json(state_path, state)
             reasons = a["parts_errors"] or [f"缺少必要部件：{', '.join(a['missing_required'])}"]
             raise NeedsInput("parts.json 尚未就緒：" + "；".join(reasons) + "。" + " → ".join(a["next_steps"]))
-        stage("prepare", "metadata.json", lambda: prepare(wd, engine=engine))
+        stage("prepare", "metadata.json", lambda: prepare(wd, engine=engine, references=references))
         stage("rig", "rig.json", lambda: build_rig(wd, preset))
         stage("animate", "animations.json", lambda: build_animations(wd, motion))
         stage("refine", "quality/quality_report.json", lambda: refine(wd, motion, spine_version, spine_exe))  # 品質檢查與自我修正，結束時 export

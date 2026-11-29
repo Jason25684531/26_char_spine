@@ -191,7 +191,25 @@ def resolve_preset(preset, doc, composition):
     return DEFAULT_PRESET
 
 
-def _seethrough(wd, fg, engine):
+def _parts_without_layers(rgba, layers, parts):
+    """沒有任何圖層代表的部件（影子、特效除外）。parts：check_parts 驗證並正規化過的部件；沒有時沒有依據，回傳空清單。"""
+    from .image_processor import part_mask
+    from .ownership import _pairs, tag_owners
+    from .rig_builder import default_role
+    if not parts:
+        return []
+    parts = sorted(parts, key=lambda p: p["z"])
+    fg = rgba[..., 3] > ALPHA_MIN
+    top = np.full(fg.shape, -1, np.int32)
+    for i, p in enumerate(parts):
+        top[part_mask(p, fg.shape) & fg] = i
+    tags = tag_owners(rgba, layers, {p["name"]: top == i for i, p in enumerate(parts)})
+    for a, b in _pairs([p["name"] for p in parts]):  # 成對的 _l／_r 共用圖層（prepare 依位置分左右）
+        tags[a] = tags[b] = tags[a] + tags[b]
+    return [p["name"] for p in parts if not tags[p["name"]] and (p.get("role") or default_role(p["name"])) not in ("ground", "effect")]
+
+
+def _seethrough(wd, fg, engine, parts=None):
     """在本機執行 See-through 分解（有快取），回傳 (紀錄, 構圖)。auto 時沒有安裝或硬體不足只記錄原因，流程照常。"""
     from . import seethrough
     if engine == "legacy":
@@ -199,9 +217,15 @@ def _seethrough(wd, fg, engine):
     h, w = fg.shape
     rgba = np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))
     runs, errors = [], []
+    second = None
     for seed in seethrough.SEEDS:  # 一次一個子程序，跑完才換下一個
         try:
             r = seethrough.decompose(wd / "source_rgba.png", seethrough.home() / "cache", seed=seed)
+        except seethrough.ResourceShort as e:
+            if not runs:
+                raise  # 暫時的：不能當成「沒有 See-through」繼續，否則這張圖會被當成做完了
+            errors.append(f"seed {seed}：{str(e)[:200]}")  # 第一個 seed 已有結果：照用，不讓整張圖失敗
+            break
         except seethrough.Blocked as e:
             if engine == "seethrough":
                 raise
@@ -218,6 +242,10 @@ def _seethrough(wd, fg, engine):
         runs.append({"seed": seed, "dir": str(r["dir"]), "cached": r["cached"], "config": r["config"], "commit": run.get("commit"),
                      "stats": run.get("stats", {}), "attempts": run.get("attempts", []),
                      "recompose_mae": seethrough.recompose_mae(rgba, layers), "_layers": layers})
+        missing = _parts_without_layers(rgba, layers, parts)
+        if not missing:  # 這個 seed 已涵蓋所有部件：不跑下一個（省約 10 分鐘 GPU 與記憶體）
+            break
+        second = {"after_seed": seed, "parts_without_layers": missing}
     if not runs:
         if engine == "seethrough":
             raise C2SError("See-through 分解失敗：" + "；".join(errors))
@@ -227,7 +255,7 @@ def _seethrough(wd, fg, engine):
     for x in runs:
         x.pop("_layers")
     return {"status": "ok", "dir": runs[0]["dir"], "config": runs[0]["config"], "runs": runs, "errors": errors,
-            "composition_basis": basis}, kind
+            "composition_basis": basis, "next_seed_reason": second}, kind
 
 
 def analyze(image, workdir, parts_path=None, preset=None, composition=None, engine="legacy"):
@@ -247,8 +275,6 @@ def analyze(image, workdir, parts_path=None, preset=None, composition=None, engi
     _grid_overlay(rgba).save(wd / "grid_overlay.png")
     ys, xs = np.nonzero(fg)
     h, w = fg.shape
-    st, kind = _seethrough(wd, fg, engine)
-    composition = composition or kind
     sidecar = image.with_suffix(".parts.json")
     candidates = [Path(parts_path)] if parts_path else [sidecar, wd / "parts.json"]
     if parts_path and not Path(parts_path).exists():
@@ -260,6 +286,9 @@ def analyze(image, workdir, parts_path=None, preset=None, composition=None, engi
         doc, doc_error = None, f"{found.name} 不是合法的 JSON：{e}"
     else:
         doc_error = None
+    pre = check_parts(doc, (w, h), found.parent) if isinstance(doc, dict) else ([], ["no parts"])
+    st, kind = _seethrough(wd, fg, engine, pre[0] if not pre[1] else None)  # 驗證過的部件才拿來決定要不要跑第二個 seed
+    composition = composition or kind
     preset = resolve_preset(preset, doc, composition)
     required = PRESETS[preset]["required"]
     result = {

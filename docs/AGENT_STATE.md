@@ -2,6 +2,14 @@
 
 新的 session 先讀這份，再看 `git log`、`docs/SKILL_V1_REPORT.md`、`docs/KNOWN_ISSUES.md`。不要重新規劃整個專案。
 
+## 最後更新：2026-11-29（Skill v1.3.1 候選版本）
+
+**OpenSpec change `skill-v1-3-1-ownership-decomposition`**，分支 `feat/v1-3-1-ownership`，改動前的原始碼在 git tag `v1.3.1-pre-ownership`。先讀 `docs/acceptance/v1.3.1/ACCEPTANCE_REPORT.md` 與 `checklist.json`（`python scripts/checklist.py report --out ...` 重新產生）。
+
+- 成品工作目錄：`output/v131/new/<角色>`（3D、2D 全身，新路徑）、`output/v131/bust_legacy/<角色>`（半身類依批次規則用原有引擎）；`output/v131/rejected/01_magician_newpath` 是不交付的新路徑版本。補圖紀錄在 `output/v131/new_src/<圖名>.overrides/provenance.json`（兩位審查者：`claude-opus-5.5`、`second-reviewer-opus`）。
+- 未完成：06_ 的 See-through 分解（GPU，兩次被系統記憶體保護終止，依規定等使用者指示再跑：`python scripts/v131_batch.py --config docs/acceptance/v1.3.1/batch.json --out output/v131/new` 會從中斷處續跑）。
+- 未實作：`--draft-from seethrough`、物品拆分、OpenCV／SAM 拆圖備援、完整部件重建、鏡射（K-67）。`C2S_OWNERSHIP=0` 回到 v1.3.0 的分界校正。
+
 ## 最後更新：2026-11-28（Skill v1.2.1 候選版本）
 
 **OpenSpec change `skill-v1-2-1-quality-bridge`**（`openspec/` 被 .gitignore 排除；可交付快照在 `output/snapshots/v1.2.1-specs-and-acceptance.zip`）。發佈關卡 `python scripts/release_gate.py`：8 PASS、2 FAIL（補圖品質）、1 BLOCKED（Spine 授權）。

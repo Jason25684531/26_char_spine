@@ -26,7 +26,14 @@ src = np.array(Image.open(a.srcp))
 Path(__file__).with_name("last_input.npy").write_bytes(src.tobytes())
 out = Path(a.save_dir) / Path(a.srcp).stem
 out.mkdir(parents=True, exist_ok=True)
-layer = np.zeros((a.resolution, a.resolution, 4), np.uint8); layer[10:20, 10:20] = 255
+# 和官方一樣先補成正方形再縮放；圖層＝輸入本身（每個部件都認得）。FAKE_BLANK_SEED 指定的 seed 只輸出一小塊白色（誰都不認得）
+im = Image.open(a.srcp).convert("RGBA")
+sz = max(im.size)
+sq = Image.new("RGBA", (sz, sz))
+sq.paste(im, ((sz - im.width) // 2, (sz - im.height) // 2))
+layer = np.array(sq.resize((a.resolution, a.resolution)))
+if os.environ.get("FAKE_BLANK_SEED") == str(a.seed):
+    layer = np.zeros((a.resolution, a.resolution, 4), np.uint8); layer[10:20, 10:20] = 255
 for tag in ("front hair", "topwear"):
     Image.fromarray(layer).save(out / f"{tag}.png")
     Image.fromarray(np.full((a.resolution, a.resolution), 128, np.uint8)).save(out / f"{tag}_depth.png")
@@ -48,6 +55,7 @@ def fake_repo(tmp_path, monkeypatch):
     monkeypatch.setenv("C2S_SEETHROUGH", str(tmp_path / "st"))
     monkeypatch.setattr(seethrough, "python_exe", lambda home: sys.executable)
     monkeypatch.setattr(seethrough, "repo_commit", lambda home: "fakecommit")
+    monkeypatch.setattr(seethrough, "free_memory_mb", lambda: (16000, 32000))
     return scripts
 
 
@@ -325,18 +333,49 @@ def test_missing_install_says_how_to_install(tmp_path, monkeypatch):
         seethrough.decompose(src_png(tmp_path / "a.png"), tmp_path / "cache", hw=GPU8)
 
 
-def test_analyze_decomposes_with_each_seed_and_keeps_both(fake_repo, tmp_path, monkeypatch):
+def _with_parts(img):
+    parts = {"parts": [{"name": "body", "z": 1, "polygon": [[10, 10], [30, 10], [30, 30], [10, 30]]},
+                       {"name": "leg_l", "z": 2, "polygon": [[10, 30], [30, 30], [30, 50], [10, 50]]}]}
+    img.with_suffix(".parts.json").write_text(json.dumps(parts), encoding="utf-8")
+    return img
+
+
+def seeds_run(fake_repo):
+    return [c["argv"][c["argv"].index("--seed") + 1] for c in calls(fake_repo)]
+
+
+def test_one_seed_is_enough_when_it_covers_every_part(fake_repo, tmp_path, monkeypatch):
     from character_to_spine.analyzer import analyze
     monkeypatch.setattr(seethrough, "hardware", lambda: GPU8)
-    img = src_png(tmp_path / "a.png")
+    img = _with_parts(src_png(tmp_path / "a.png"))
     analyze(img, tmp_path / "w", engine="auto")
     st = json.loads((tmp_path / "w" / "analysis.json").read_text(encoding="utf-8"))["seethrough"]
-    seeds = [c["argv"][c["argv"].index("--seed") + 1] for c in calls(fake_repo)]
-    assert seeds == [str(s) for s in seethrough.SEEDS]
-    assert st["status"] == "ok" and sorted(r["seed"] for r in st["runs"]) == sorted(seethrough.SEEDS)
-    assert st["dir"] == st["runs"][0]["dir"] and st["runs"][0]["recompose_mae"] <= st["runs"][1]["recompose_mae"]
-    analyze(img, tmp_path / "w", engine="auto")  # 第二次全部走快取
-    assert len(calls(fake_repo)) == len(seethrough.SEEDS)
+    assert seeds_run(fake_repo) == [str(seethrough.SEEDS[0])]
+    assert st["status"] == "ok" and [r["seed"] for r in st["runs"]] == [seethrough.SEEDS[0]] and st["next_seed_reason"] is None
+    analyze(img, tmp_path / "w", engine="auto")  # 第二次走快取
+    assert len(calls(fake_repo)) == 1
+
+
+def test_second_seed_runs_only_when_the_first_misses_a_part(fake_repo, tmp_path, monkeypatch):
+    from character_to_spine.analyzer import analyze
+    monkeypatch.setattr(seethrough, "hardware", lambda: GPU8)
+    monkeypatch.setenv("FAKE_BLANK_SEED", str(seethrough.SEEDS[0]))  # 第一個 seed 的圖層誰都不認得
+    img = _with_parts(src_png(tmp_path / "a.png"))
+    analyze(img, tmp_path / "w", engine="auto")
+    st = json.loads((tmp_path / "w" / "analysis.json").read_text(encoding="utf-8"))["seethrough"]
+    assert seeds_run(fake_repo) == [str(s) for s in seethrough.SEEDS]
+    assert sorted(st["next_seed_reason"]["parts_without_layers"]) == ["body", "leg_l"]
+    assert st["runs"][0]["recompose_mae"] <= st["runs"][1]["recompose_mae"]
+
+
+def test_decomposition_is_not_started_when_memory_is_short(fake_repo, tmp_path, monkeypatch):
+    """可用記憶體不足：不啟動（不會被系統記憶體保護終止在半途），而且 analyze 不能把它當成「沒有 See-through」繼續。"""
+    from character_to_spine.analyzer import analyze
+    monkeypatch.setattr(seethrough, "hardware", lambda: GPU8)
+    monkeypatch.setattr(seethrough, "free_memory_mb", lambda: (1500, 9000))
+    with pytest.raises(seethrough.ResourceShort, match="可用記憶體不足"):
+        analyze(_with_parts(src_png(tmp_path / "a.png")), tmp_path / "w", engine="auto")
+    assert calls(fake_repo) == []
 
 
 def test_host_memory_error_also_steps_down(fake_repo, tmp_path, monkeypatch):

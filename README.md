@@ -4,6 +4,10 @@
 
 使用方式是 Claude Code Skill：使用者給一張圖和一句話，Agent 看圖判斷部件，Python Core（`c2s`）完成切圖、補圖、綁骨架、做動畫、逐格品質檢查與輸出。支援範圍是人形／Q 版角色（頭、身體、兩手、兩腳，可拿或抱道具）。
 
+版本狀態與目前的優先順序見 [docs/ROADMAP.md](docs/ROADMAP.md)。
+
+**v1.3.1（候選版本）**：拆補圖改以像素歸屬（`masks/`）為基礎；新增 `--reference`（同角色參考圖對位）與人工補畫素材包（`manual/<部件>/`）；記憶體不足時不啟動 See-through 分解。驗收結果見 `docs/acceptance/v1.3.1/ACCEPTANCE_REPORT.md`（面試四張人工補畫部件 18→16，目標 ≤6 未達成）。
+
 <p align="center">
   <img src="docs/generalization/ren/layer_preview.png" width="640" alt="人.png：原圖、圖層重組、部件外框與 pivot">
   <img src="docs/generalization/rq/happy_python_simulation_preview.gif" width="200" alt="Happy 動畫的 Python Simulation Preview">

@@ -50,6 +50,28 @@ WORK_MB = 1000      # 已有權重時，一張圖的輸出與暫存
 OOM_MARKERS = ("out of memory", "outofmemoryerror", "cudaerrormemoryallocation", "cublas_status_alloc_failed", "memoryerror")
 
 
+MIN_RAM_FREE_MB = 4000     # 啟動分解前至少要有的可用實體記憶體：載入模型約需 4 GB（v1.3.0 兩次在載入時被系統記憶體保護終止）
+MIN_COMMIT_FREE_MB = 6000  # 可用 commit（實體＋分頁檔）：v1.3.0 被終止時只剩 1.5 GB
+
+
+class ResourceShort(C2SError):
+    """可用記憶體不足，不啟動分解（避免被系統的記憶體保護終止）。不是永久失敗：稍後資源足夠時再試。"""
+
+
+def free_memory_mb():
+    """(可用實體記憶體, 可用 commit)，MB。非 Windows 回傳 None（不檢查）。"""
+    if sys.platform != "win32":
+        return None
+
+    class Mem(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+            (n, ctypes.c_ulonglong) for n in ("total", "avail", "tpf", "apf", "tv", "av", "aev")]
+    m = Mem()
+    m.dwLength = ctypes.sizeof(m)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    return m.avail >> 20, m.apf >> 20
+
+
 class Blocked(C2SError):
     """硬體或環境不足，無法執行任何官方配置。流程改用原有引擎。"""
 
@@ -382,6 +404,10 @@ def _decompose(src, cache_root, hw, seed, resolution):
     if hw.get("disk_free_mb", need) < need:
         raise Blocked(f"磁碟空間不足：需要約 {need} MB，目前只有 {hw['disk_free_mb']} MB。"
                       f"可設定 C2S_SEETHROUGH 把 See-through 放到其他磁碟")
+    mem = free_memory_mb()
+    if mem and (mem[0] < MIN_RAM_FREE_MB or mem[1] < MIN_COMMIT_FREE_MB):
+        raise ResourceShort(f"可用記憶體不足：實體 {mem[0]} MB、commit {mem[1]} MB（需要 {MIN_RAM_FREE_MB}／{MIN_COMMIT_FREE_MB} MB），"
+                            "不啟動 See-through 分解，避免被系統記憶體保護終止。請稍後重試，或先關閉其他程式")
     shutil.rmtree(keydir, ignore_errors=True)
     (keydir / "input").mkdir(parents=True)
     (keydir / "input" / "src.png").write_bytes(data)  # ASCII 檔名：官方腳本以檔名當輸出資料夾名稱
