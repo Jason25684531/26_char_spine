@@ -49,7 +49,7 @@ def summary(wd):
     q = load_json(wd / "quality" / "quality_report.json") if (wd / "quality" / "quality_report.json").exists() else {}
     tuning = [v for an in q.get("tuning", {}).values() for v in an.values()]
     by = lambda st: sorted(e["name"] for e in meta["parts"] if e["status"] == st)  # noqa: E731
-    return {"needs_manual": by("needs_manual"), "ai_repaired": by("ai_repaired"),
+    return {"needs_manual": by("needs_manual"), "ai_repaired": by("ai_repaired") + by("ref_repaired") + by("st_repaired"),
             "unresolved": sorted({f"{a['kind']}:{a['subject']}" for a in q.get("unresolved", [])}),
             "min_tuning": min(tuning) if tuning else 1.0,
             "idle": motion(wd, "idle"), "happy": motion(wd, "happy")}
@@ -59,12 +59,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("pairs", nargs="+")
     ap.add_argument("--out")
+    ap.add_argument("--versions", nargs=2, default=["v1.1", "v1.2"], help="兩個工作目錄的版本標籤（例如 v1.2.1 v1.3.0）")
     a = ap.parse_args()
     rows, data = [], {}
     for pair in a.pairs:
         label, dirs = pair.split("=", 1)
         old, new = (summary(d) for d in dirs.split(","))
-        data[label] = {"v1.1": old, "v1.2": new}
+        data[label] = dict(zip(a.versions, (old, new)))
         f = lambda s, an, k: (s[an] or {}).get(k, "—")  # noqa: E731
         rows.append(f"| {label} | {len(old['needs_manual'])} → {len(new['needs_manual'])} | {', '.join(new['ai_repaired']) or '—'} "
                     f"| {len(old['unresolved'])} → {len(new['unresolved'])} | ×{old['min_tuning']} → ×{new['min_tuning']} "
@@ -72,7 +73,8 @@ def main():
                     f"| {f(old, 'idle', 'head_bob_pct')} → {f(new, 'idle', 'head_bob_pct')} "
                     f"| {f(old, 'happy', 'hand_vs_body_pct')} → {f(new, 'happy', 'hand_vs_body_pct')} "
                     f"| {f(old, 'happy', 'foot_sink_pct')} → {f(new, 'happy', 'foot_sink_pct')} |")
-    table = ("| 角色 | 人工補畫部件 | AI 補圖通過 | 品質未解決 | 自動縮幅最小係數 | Idle 週期 | Idle 頭部起伏 % | Happy 手相對身體 % | Happy 腳下沉 % |\n"
+    table = (f"{a.versions[0]} → {a.versions[1]}\n\n"
+             "| 角色 | 人工補畫部件 | 補圖採用（AI／參考圖／See-through） | 品質未解決 | 自動縮幅最小係數 | Idle 週期 | Idle 頭部起伏 % | Happy 手相對身體 % | Happy 腳下沉 % |\n"
              "|---|---|---|---|---|---|---|---|---|\n" + "\n".join(rows))
     print(table)
     if a.out:

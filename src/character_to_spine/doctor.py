@@ -26,6 +26,26 @@ def shared_runtime():
     return Path(os.environ.get("C2S_RUNTIME") or Path(os.environ.get("LOCALAPPDATA", Path.home())) / "character-to-spine" / "runtime")
 
 
+def seethrough_checks(hw=None):
+    """See-through（本機圖層分解）：沒有也能跑，只是被遮住的部件改由原有引擎處理。"""
+    from . import seethrough
+    hw = hw or seethrough.hardware()
+    h = seethrough.home()
+    gpu = (f"{hw['gpu']}，VRAM {hw['vram_mb']} MB（可用 {hw['vram_free_mb']}），RAM {hw.get('ram_mb', '?')} MB"
+           f"（可用 {hw.get('ram_free_mb', '?')}），磁碟可用 {hw['disk_free_mb']} MB")
+    ladder = seethrough.pick_configs(hw)
+    out = [_check("GPU", "PASS" if ladder else "BLOCKED",
+                  (gpu + "；配置順序：" + " → ".join(f"{c['name']} {c['resolution']}" for c in ladder)) if ladder else
+                  f"沒有可用的 CUDA GPU 或 VRAM 不足（{hw.get('gpu')}）：See-through 無法執行，拆補圖使用原有引擎",
+                  "" if ladder else "需要 NVIDIA GPU（VRAM 8 GB 以上）")]
+    if not (h / "repo" / "inference" / "scripts").is_dir() or not seethrough.python_exe(h).exists():
+        out.append(_check("See-through", "NOT_TESTED", f"未安裝（{h}）：拆補圖使用原有引擎",
+                          "執行 Skill 資料夾內的 install.ps1 -SeeThrough（約 14 GB：環境 8 GB、模型 5.4 GB）"))
+    else:
+        out.append(_check("See-through", "PASS", f"{h}（commit {seethrough.repo_commit(h)[:10]}）"))
+    return out
+
+
 def doctor(run=_run, which=shutil.which, spine=None):
     checks = []
     v = sys.version.split()[0]
@@ -77,6 +97,8 @@ def doctor(run=_run, which=shutil.which, spine=None):
     checks.append(_check("Skill 安裝位置", "PASS", "；".join(found)) if found else
                   _check("Skill 安裝位置", "FAIL", "Codex（.agents/skills）與 Claude Code（.claude/skills）的搜尋位置都沒有 character-to-spine",
                          "執行 Skill 資料夾內的 install.ps1"))
+
+    checks += seethrough_checks()
 
     shared = shared_runtime() / ".venv"
     here = Path(sys.prefix)

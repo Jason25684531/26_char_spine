@@ -182,7 +182,8 @@ def test_no_character_specific_code():
     text = "".join(p.read_text(encoding="utf-8") for p in src.rglob("*.py"))
     test_set = ("generalization", "gen_a", "gen_b", "gen_c", "gen_d", "gen_e", "gen_h", "Wikipe", "Konqi", "Monfer",
                 "Commons-tan", "Wikidata", "Wiktionary", "Wikinews", "Ares_", "staff", "camera", "antler", "clipboard")
-    for marker in ("人.png", "转场", "预中奖", "synth_", "guitar", "hair_back", *test_set):
+    refpic = ("magician", "cat_girl", "cyber_gambler", "jester", "05_.png", "06_.png", "人物 拷贝")
+    for marker in ("人.png", "转场", "预中奖", "synth_", "guitar", "hair_back", *test_set, *refpic):
         assert marker not in text, marker
 
 

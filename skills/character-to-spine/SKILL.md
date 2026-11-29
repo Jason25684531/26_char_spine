@@ -2,7 +2,7 @@
 name: character-to-spine
 description: 把一張人形／Q 版 2D 角色圖片（PNG/JPG）自動做成 Spine 骨架動畫：分析角色、拆成透明分層 PNG、補被遮住的部分、建立骨架、產生 Idle 與 Happy 動畫、逐格品質檢查，輸出 Spine JSON、動畫預覽與人工補畫清單。Use when the user wants to 拆圖、拆補圖、分層、綁骨架、做 Spine 動畫或 Idle／Happy 動畫 for a character image, or mentions Character-to-Spine, c2s, parts.json.
 metadata:
-  version: "1.2.1"
+  version: "1.3.0"
 ---
 
 # Character-to-Spine
@@ -27,7 +27,7 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
 
 ## 規則
 
-- 角色圖片只在本機與目前的對話中使用，不要上傳到其他服務。唯一例外：使用者明確同意後，交給 Codex 內建 `image_gen` 補畫被遮住的部件（見「生成式補圖」）。原圖不可修改。
+- 角色圖片只在本機與目前的對話中使用，不要上傳到其他服務。See-through 在本機執行，不算上傳。唯一例外：使用者**主動要求**並明確同意後，交給 Codex 內建 `image_gen` 補畫被遮住的部件（見「生成式補圖」）。原圖不可修改。
 - 永久素材放在圖片旁：`<圖名>.parts.json`、遮罩、人工修補圖 `<圖名>.overrides/`。`output/<圖名>/` 只放可重建的產物。
 - 回報狀態只用 PASS／FAIL／BLOCKED／NOT_TESTED，以 `validation_report.json` 的每一項為準，不要看結束碼就說成功。
 - `BLOCKED`、`NOT_TESTED` 不是完成。`.spine` 專案需要完整版 Spine，沒有就照實回報 BLOCKED，其餘輸出照常交付。
@@ -41,6 +41,7 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
 2. **寫 parts.json**：先讀 `references/parts-format.md`，再開 `grid_overlay.png` 看圖，寫出圖片旁的 `<圖名>.parts.json`。超出支援範圍時照該文件宣告 `unsupported`。
 3. **跑完整流程**：`c2s run <圖片> --resume`（預設產生 Idle 與 Happy）。`--resume` 會跳過輸入沒變、輸出還在的階段，被中斷後用同一條指令接續，不必從頭來。依序執行切圖、補圖、骨架、動畫、逐格品質檢查與自動修正（最多 3 輪）、Spine JSON 匯出、驗證、預覽、報告。
    - 結束碼：0 完成（仍要看驗證報告）、1 失敗（看 `c2s_error.log`）、2 還缺資料（照 `message` 補上再跑）、3 宣告超出範圍（回報原因，不要宣稱成功）。
+   - 預設 `--engine auto`：本機裝了 See-through（`c2s doctor` 的 See-through 為 PASS）時，第一次處理一張圖會先做圖層分解（8 GB 顯卡約 10 分鐘，之後有快取），並依圖層內容判定構圖（全身、截切式、半身）。詳見下一節。
 4. **檢查切圖**：開 `layer_preview.png`，三欄是原圖、圖層重組（洋紅＝不屬於任何角色部件、已自動收進 `fx` 圖層的像素）、部件外框與 pivot。
    - 貼著部件的細碎邊緣（髮絲、蕾絲、描邊光暈）會自動併入最近的部件，多邊形不必畫到像素級。
    - 散落的特效是洋紅是正確的：它們在 `fx` 圖層，跟著角色跳但不轉動，可在 Spine 內單獨編修。
@@ -62,9 +63,26 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
    - 修好後的匯回方式：把修好的 PNG 給你，你執行 `c2s prepare --replace <部件>=<修好的.png>` 再 `c2s run <圖片>`。
    - 你在第 5 步看到、但自動檢查沒抓到的問題。
 
-## 生成式補圖（有內建 image_gen 時）
+## 本機拆補圖（See-through）
 
-被大面積遮住的部件（`missing_parts.json` 的 `needs_manual`，例如吉他後面的身體、裙子下的腿）可以用 Codex 內建的 `image_gen` 補畫。只有你的工具清單裡真的有內建 `image_gen` 時才做；沒有（例如在 Claude Code）就跳過這一節，照上面的流程回報人工補畫清單。不要改用 CLI、API Key、付費 API 或其他模型，也不要叫使用者選模型。
+`c2s run` 的 auto 引擎做三件事，全部以凍結的門檻判定，結果比 v1.2.1 原有引擎差時自動保留原有結果：
+
+- **構圖**：看得到鞋＝全身；只有腿沒有鞋＝截切式；兩者都沒有＝半身。截切式與半身用 `humanoid-bust`（不建腿、不跳躍、被切斷的下緣不會往上露出）。parts.json 寫了 `preset` 時以它為準。
+- **分界校正**：多邊形畫在別的部件身上的像素（垂下的蕾絲、樂器木邊、頭的多邊形包住的後髮），依圖層歸回正確的部件。結果在 `metadata.json` 的 `seethrough.reassigned_px`。
+- **補圖**：原有引擎只能列人工或補不可靠的部件，用在該部件看得見的像素上與原圖相符的圖層補被遮住的區域，狀態為 `st_repaired`。原圖看得見的像素不變。
+
+`st_repaired` 和生成式補圖一樣**必須目視判定**：開 `visual_review/<部件>.png` 放大檢查遮擋物殘留、碎片、色塊、輪廓，再 `c2s review <部件> --verdict pass|fail|unsure --note "<看到什麼>" --by <你的模型名>`。沒判定的部件驗證報告是 NOT_TESTED。判 fail 會撤回並退回原有引擎的結果。
+
+某個部件補不起來時，依序查（`metadata.json` 的 `seethrough.parts.<部件>` 與 overrides 的 `provenance.json`）：
+1. **圖層分類**：`picks` 是空的＝沒有任何圖層畫出這個部件（3D 算圖風常見，例如頭髮）。
+2. **遮罩**：`visible_uncovered` 高＝多邊形包進了別的部件，改 parts.json 的範圍；`coverage` 低＝多邊形畫的被遮範圍大於圖層實際有內容的範圍。
+3. **座標**：`visible_mae_covered` 高＝圖層把這個部件重畫了（紋理不同），不是對位問題。
+4. **Alpha、前後處理**：看 `seethrough_candidates/<部件>_*.png` 是否乾淨；乾淨但融合結果有殘留，問題在分界，改 parts.json。
+最多三輪不同的修正，仍不行就照實列為人工修補。不要放寬門檻、不要縮小動作。
+
+## 生成式補圖（使用者主動要求時，且有內建 image_gen）
+
+v1.3.0 起預設不使用。只有使用者主動要求用雲端生成補某個部件時才做。被大面積遮住的部件（`missing_parts.json` 的 `needs_manual`，例如吉他後面的身體、裙子下的腿）可以用 Codex 內建的 `image_gen` 補畫。只有你的工具清單裡真的有內建 `image_gen` 時才做；沒有（例如在 Claude Code）就跳過這一節，照上面的流程回報人工補畫清單。不要改用 CLI、API Key、付費 API 或其他模型，也不要叫使用者選模型。
 
 每個部件都照這個循環做：**觀察 → 診斷 → 換策略 → 生成 → 驗證 → 撤回或採用**。次數由 c2s 記在 `provenance.json`，中斷也算一次，不會因為重開對話而歸零。
 

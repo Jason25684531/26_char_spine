@@ -249,7 +249,9 @@ def _save_frame(ctx, skel, a, out_dir):
         for n in s.split("+"):
             m = (f["alphas"][n] > 0.5).astype(np.uint8)
             mark |= (m - cv2.erode(m, np.ones((3, 3), np.uint8))).astype(bool)
-    else:
+    elif kind == "occluded":  # 與量測相同：部件的像素被前後順序較高的部件蓋住
+        mark = (f["alphas"][s] > 0.5) & (f["vis"][s] < 0.5)
+    else:  # exposure：補上的草稿在動畫中露出
         mark = f["masks"][s] * f["vis"][s] > 0.3
     rgb[mark] = rgb[mark] * 0.3 + np.array([255, 0, 0]) * 0.7
     img = Image.fromarray(rgb.clip(0, 255).astype(np.uint8))

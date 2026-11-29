@@ -18,13 +18,18 @@ from .fusion import MARKER, fuse, judge
 
 MAX_ATTEMPTS = 3  # 同一部件連續未通過（含中斷、目視不通過）的上限，用完就列人工修補
 IMAGE_GEN_TOOL = "codex image_gen (built-in)"
-STATUS = {"generated": "ai_repaired", "reference": "ref_repaired"}
+STATUS = {"generated": "ai_repaired", "reference": "ref_repaired", "seethrough": "st_repaired"}
+SEETHROUGH_TOOL = "See-through（本機，shitagaki-lab/see-through）"
 # 每次重試換一個策略；同一個部件不會被建議重複用過的策略
 STRATEGIES = {
     "mask": "整張圖，被遮住的區域塗成洋紅色（gen_inputs/<部件>.png）",
     "mask-local": "只給部件附近的局部圖（gen_inputs/<部件>_local.png）：生成工具看得更清楚、比較不會重畫整個角色；匯入時加 --strategy mask-local",
     "reference": "局部圖之外，另外附上同一角色、這個部件看得見的參考圖，要求照參考圖的設計補畫",
+    # 本機 See-through 圖層（不經過雲端、不需要許可）；由 prepare 自動執行，不由 Agent 手動匯入
+    "seethrough": "See-through 圖層中，在部件看得見的像素上與原圖相符的全部圖層，由遠到近疊合",
+    "seethrough-best": "只用最相符的一個 See-through 圖層：避免其他圖層把遮擋物帶進被遮區",
 }
+LOCAL = ("seethrough", "seethrough-best")
 VERDICTS = ("pass", "fail", "unsure")
 
 
@@ -130,10 +135,14 @@ def reopen(workdir, name, reason):
     rec = prov["parts"][name]
     if rec["attempts"] and rec["attempts"][-1]["verdict"] == "pending":
         rec["attempts"][-1]["verdict"] = "interrupted"
-    rec.setdefault("reopened", []).append({"after_attempt": len(rec["attempts"]), "reason": reason.strip(),
-                                           "date": date.today().isoformat(), "c2s_version": __version__})
+    reopen_record(rec, reason)
     _save(odir, prov, rec)
     return {"status": "ok", "part": name, "remaining": remaining(rec)}
+
+
+def reopen_record(rec, reason):
+    rec.setdefault("reopened", []).append({"after_attempt": len(rec["attempts"]), "reason": reason.strip(),
+                                           "date": date.today().isoformat(), "c2s_version": __version__})
 
 
 def _adopt(odir, rec, name, index):
@@ -264,36 +273,48 @@ def import_generated(generated, reference, strategy, rgba, parts, masks, odir, p
             att.append({"date": date.today().isoformat(), "c2s_version": __version__})
             index = len(att) - 1
     a = att[index]
+    if again and (a.get("review", {}).get("verdict") == "fail" or a.get("rolled_back")):
+        # 目視判定不通過或已還原的結果，重新匯入同一個檔案也不能讓它復活
+        raise C2SError(f"{name} 第 {index + 1} 次的結果已被目視判定不通過或已還原，不再採用")
     strategy = strategy or a.get("strategy") or "mask"
+    source = "seethrough" if strategy in LOCAL else "reference" if reference else "generated"
     z = next(p["z"] for p in parts if p["name"] == name)
     above = np.zeros(masks[name].shape, bool)
     for p in parts:
         if p["z"] > z:
             above |= masks[p["name"]]
     gen = np.array(Image.open(path).convert("RGBA"))
-    if strategy == "mask":
+    if strategy == "mask" or source == "seethrough":  # See-through 圖層已還原到原圖座標，整張畫布融合
         layer, metrics = fuse(rgba, masks[name], above, gen)
     else:  # 生成圖只涵蓋局部：在同一個裁切範圍內融合，再放回整張畫布
         x0, y0, x1, y1 = local_box(masks[name] & (rgba[..., 3] > 0))
         part_layer, metrics = fuse(rgba[y0:y1, x0:x1], masks[name][y0:y1, x0:x1], above[y0:y1, x0:x1], gen)
         layer = np.zeros(rgba.shape, np.uint8)
         layer[y0:y1, x0:x1] = part_layer
-    reasons = judge(metrics)
+    # 本機分解的圖層本來就和畫布同尺寸、同座標，「已貼回原圖」的檢查不適用
+    reasons = judge(metrics, precomposite_check=source != "seethrough")
     if again and reasons:
+        a["refused_metrics"] = metrics  # 以目前範圍重新融合的量測（原始紀錄不動），供診斷
+        _save(odir, prov, rec)
         raise C2SError(f"{name} 第 {index + 1} 次的生成圖以目前的部件範圍重新融合未通過（{'；'.join(reasons)}），保留原本的成果")
     keep = odir / "generated" / f"{name}_{index + 1}.png"
     keep.parent.mkdir(parents=True, exist_ok=True)
     if not again:
         shutil.copyfile(path, keep)  # 生成結果不可重現，永久保存；重跑不再需要生成
     fused = keep.with_name(f"{keep.stem}_fused.png")  # 每次的融合結果都留著：供還原，以及未通過時讓人工判斷
+    old = np.array(Image.open(fused)) if again and fused.exists() else None
     Image.fromarray(layer).save(fused)
+    if old is not None and not np.array_equal(old, layer) and a.get("reviews"):
+        # 部件範圍改了、重新融合出不同的圖：先前的目視判定看的是舊圖，不能沿用
+        a["stale_reviews"] = a.get("stale_reviews", []) + a.pop("reviews")
+        a.pop("review", None)
     a.update(file=keep.relative_to(odir).as_posix(), fused_candidate=fused.relative_to(odir).as_posix(), sha256=sha,
-             source="reference" if reference else "generated", tool="reference image" if reference else IMAGE_GEN_TOOL,
+             source=source, tool={"reference": "reference image", "seethrough": SEETHROUGH_TOOL}.get(source, IMAGE_GEN_TOOL),
              reference_image=str(reference) if reference else None, strategy=strategy, metrics=metrics,
              verdict="reject" if reasons else "pass", reasons=reasons)
     if not again:
         a.update(prompt=prompt or a.get("prompt"), original_file=str(Path(path).resolve()),
-                 raw_source=None if reference else find_raw(path, sha))
+                 raw_source=None if source != "generated" else find_raw(path, sha))
     if not reasons:
         current = rec["accepted"]
         better = current is None or current == index or _score(metrics) <= _score(att[current]["metrics"])

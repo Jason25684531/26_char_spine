@@ -18,7 +18,15 @@ PRESETS = {
         "anchors": {"body": (0.5, 0.95), "head": (0.5, 0.9), "arm_l": (0.8, 0.12), "arm_r": (0.2, 0.12),
                     "leg_l": (0.5, 0.08), "leg_r": (0.5, 0.08)},
     },
+    # 半身與截切式構圖（腰或大腿以下不在畫面內）：不建腿、不跳躍。畫面上看得到的腿（截切式）是一般部件，跟著身體
+    "humanoid-bust": {
+        "bones": {"hip": "root", "body": "hip", "head": "body", "arm_l": "body", "arm_r": "body"},
+        "required": ["head", "body", "arm_l", "arm_r"],
+        "anchors": {"body": (0.5, 0.95), "head": (0.5, 0.9), "arm_l": (0.8, 0.12), "arm_r": (0.2, 0.12)},
+    },
 }
+DEFAULT_PRESET = "humanoid-chibi"
+BUST = "humanoid-bust"
 # 動畫依 role 決定套用哪一組動作；必要部件的 role 由名稱推得，其餘部件預設 accessory
 # ground 是地面影子：掛在 root、不跟著跳，也不算角色身體（品質檢查的破洞、縫隙、穿插都排除）
 # effect 是 prepare 自動產生的 fx 圖層（散落的特效）：掛在 hip，跟著跳但不轉動，同樣不算角色身體

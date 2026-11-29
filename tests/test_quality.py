@@ -2,6 +2,7 @@
 import json
 import math
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -465,3 +466,26 @@ def test_refine_does_not_shrink_to_hide_occlusion(tmp_path):
     for rd in load_json(wd / "quality" / "quality_report.json")["rounds"]:
         for fix in rd.get("fixes", []):
             assert any(a.get("attributed_to") == fix["bone"] and a["kind"] != "occluded" for a in rd["anomalies"]), rd
+
+
+def test_occluded_frame_is_drawn_for_a_limb_without_repair_mask(tmp_path):
+    """v1.3.0 實跑 03_cyber_gambler 崩潰：occluded 的手臂沒有補圖遮罩時，標記影格去讀了不存在的遮罩。"""
+    img = make_custom(tmp_path, "lockfree", (300, 420), [
+        ("leg_l", rect(115, 280, 143, 390), (60, 80, 160), 1, {}),
+        ("leg_r", rect(157, 280, 185, 390), (70, 90, 175), 2, {}),
+        ("body", rect(105, 175, 195, 300), (220, 80, 80), 3, {}),
+        ("head", rect(95, 60, 205, 172), (250, 220, 190), 4, {}),
+        ("arm_l", rect(70, 180, 104, 280), (235, 185, 145), 5, {}),
+        ("arm_r", rect(196, 180, 230, 280), (240, 195, 155), 6, {}),
+        ("hair_front", rect(20, 90, 92, 176), (90, 50, 30), 9, {"parent": "head", "role": "hair"}),  # 與手臂不重疊
+    ])
+    wd = tmp_path / "w"
+    analyze(img, wd)
+    prepare(wd)
+    assert not (wd / "repair_masks" / "arm_l.png").exists()
+    build_rig(wd)
+    r = quality.refine(wd, "happy")
+    assert "occluded:arm_l" in r["unresolved"]
+    frames = [a["frame"] for rd in load_json(wd / "quality" / "quality_report.json")["rounds"] for a in rd["anomalies"]
+              if a["kind"] == "occluded"]
+    assert frames and all((wd / f).exists() or Path(f).exists() for f in frames)

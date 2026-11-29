@@ -63,6 +63,18 @@ HAPPY = {  # 週期 1.2 秒，2 次（左右交替）：蹲 0.13s（H1）→ 起
 
 TEMPLATES = {"idle": (IDLE, 1.3, 1), "happy": (HAPPY, 1.2, 2)}  # 模板、週期秒數、循環次數
 
+# 半身（humanoid-bust）：被畫面切斷的下緣不能往上露出來。跳躍改成同節奏往下彈（一半幅度：整段往下 11.5% 會把半個角色
+# 移出畫面），身體不旋轉（任何旋轉都會讓下緣一角翹起），沒有腿與地面影子。頭、手、頭髮、裙擺、道具的動作與全身相同。
+# Idle 的 hip 本來就只往下沉，直接沿用。
+HAPPY_BUST = {**{k: v for k, v in HAPPY.items() if k not in ("leg", "ground")},
+              "hip": {"translate": lambda s, a, h: [(t, x, -abs(y) / 2) for t, x, y in HAPPY["hip"]["translate"](s, a, h)]},
+              "body": {"scale": HAPPY["body"]["scale"]}}
+BUST_TEMPLATES = {"idle": TEMPLATES["idle"], "happy": (HAPPY_BUST, 1.2, 2)}
+
+
+def template_for(rig, motion):
+    return (BUST_TEMPLATES if rig.get("preset") == "humanoid-bust" else TEMPLATES)[motion]
+
 
 def _slopes(times, values):
     """每個關鍵格的切線斜率（Fritsch-Carlson 單調插值）：數值穿越關鍵格時保留速度，極值處為 0，不會衝過頭。
@@ -124,7 +136,7 @@ def _template_role(rig, bone, template):
 
 def contact_limits(rig, motion):
     """attach 約束：讓「模板最大轉角 × 關節到接觸點的距離 ≤ 容許位移」的幅度上限。{骨頭: 上限}"""
-    template = TEMPLATES[motion][0]
+    template = template_for(rig, motion)[0]
     world = {b["name"]: b["world"] for b in rig["bones"] if "world" in b}
     h = rig["height"]
     parent = {b["name"]: b.get("parent") for b in rig["bones"]}
@@ -175,7 +187,7 @@ def _bottom_drop(rig, bone):
 
 
 def _animation(rig, motion, tuning=None, overrides=None):
-    template, period, count = TEMPLATES[motion]
+    template, period, count = template_for(rig, motion)
     world = {b["name"]: b["world"] for b in rig["bones"] if "world" in b}
     parent_of = {b["name"]: b.get("parent") for b in rig["bones"]}
     body_x = world["body"][0]

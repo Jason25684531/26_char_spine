@@ -70,6 +70,24 @@ Agent 看 `grid_overlay.png`（原圖加座標格線）寫出 `parts.json`，`c2
 
 PARTIAL 表示分層、骨架、動畫都產生了，但仍有部件要人工補畫或有小瑕疵。完整結果見[測試](#泛化測試陌生角色)。
 
+## v1.3.0：本機 See-through 拆補圖
+
+v1.3.0 在 Prepare 加入 [See-through](https://github.com/shitagaki-lab/see-through)（SIGGRAPH 2026，單張動漫角色分解成 23 個已補完的語意圖層）。全部在本機執行，不上傳素材；預設不再自動使用雲端 image_gen。
+
+```powershell
+# 另外安裝 See-through（NVIDIA GPU 8 GB 以上；約 14 GB：環境 8 GB、模型 5.4 GB 於第一次執行時下載）
+powershell -ExecutionPolicy Bypass -File $env:TEMP\c2s\character-to-spine\install.ps1 -SeeThrough
+```
+
+- `c2s run <圖片>`（預設 `--engine auto`）：第一次處理一張圖會分解兩次（seed 42、7，8 GB 顯卡約 21 分鐘，之後有快取），依圖層內容判定全身、截切式或半身，以圖層校正部件分界，並只在原有引擎補不好的部件嘗試用圖層補圖。結果不比 v1.2.1 差，不好就自動保留原有結果。
+- `--engine legacy` 等同 v1.2.1；`--engine seethrough` 強制對所有被遮部件試（A/B 用）。
+- 補圖狀態 `st_repaired` 必須經目視判定（`c2s review`），未判定的驗證項目為 NOT_TESTED。
+- 半身與截切式角色（腰或大腿以下不在畫面內）改用 `humanoid-bust`：不建腿、Happy 不跳躍、被切斷的下緣不會往上露出。
+- 硬體與配置：`c2s doctor` 列出 GPU、VRAM 與配置順序（8 GB：NF4 1024 全 GPU → NF4 offload 1024 → NF4 896）。
+- 授權：程式 Apache-2.0；權重繼承 Open RAIL++-M 的使用限制，允許商用，散佈權重或提供服務時須轉告限制。權重不放在安裝包內。詳見 `skills/character-to-spine/references/seethrough-licenses.md`。
+
+驗收結果見 `docs/acceptance/v1.3.0/`。
+
 ## 快速開始：Codex（v1.2.1）
 
 1. 解壓 `character-to-spine-skill-v1.2.1.zip`，在解壓出的 `character-to-spine` 資料夾裡執行一次安裝（不需要系統管理員權限）：

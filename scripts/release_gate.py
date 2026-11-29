@@ -20,7 +20,12 @@ from character_to_spine import __version__  # noqa: E402
 GATES = [
     ("openspec", "OpenSpec strict validate"),
     ("pytest", "完整 pytest 回歸測試"),
-    ("imagegen", "實際 Codex ImageGen 補圖驗收"),
+    ("seethrough_env", "See-through 本機環境、低顯存配置與資源紀錄"),
+    ("pilots_ab", "三張試點 A/B 與目視判定"),
+    ("per_character", "十張角色逐張驗收（不取平均）"),
+    ("manual_parts", "面試四張人工補畫部件 ≤ 6"),
+    ("half_body", "半身與截切式構圖"),
+    ("licenses", "See-through 程式與權重授權揭露"),
     ("self_correction", "AI 自主修正失敗案例驗收"),
     ("resume", "任務中斷續跑驗收"),
     ("single_part", "指定部件修正、其他部件不變"),
@@ -65,6 +70,9 @@ def check_package(zip_path):
         problems += [f"缺少 {n}" for n in need if n not in names]
         if not any(n.startswith("character-to-spine/core/") and n.endswith(".whl") for n in names):
             problems.append("缺少 core/*.whl")
+        if "character-to-spine/references/seethrough-licenses.md" not in names:
+            problems.append("缺少 See-through 授權說明 references/seethrough-licenses.md")
+        problems += [f"安裝包不得包含模型權重：{n}" for n in names if n.endswith((".safetensors", ".ckpt", ".bin", ".gguf"))]
         skill = z.read("character-to-spine/SKILL.md").decode("utf-8") if "character-to-spine/SKILL.md" in names else ""
         problems += [f"SKILL.md 引用了不存在的 {r}" for r in sorted(set(re.findall(r"references/[\w.-]+\.md", skill)))
                      if f"character-to-spine/{r}" not in names]
@@ -82,7 +90,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gates", default=f"docs/acceptance/v{__version__}/gates.json")
     ap.add_argument("--out", default=f"docs/acceptance/v{__version__}/RELEASE_GATE.md")
-    ap.add_argument("--change", default="skill-v1-2-1-quality-bridge")
+    ap.add_argument("--change", default="skill-v1-3-0-seethrough-prepare")
     a = ap.parse_args()
     recorded = json.loads((ROOT / a.gates).read_text(encoding="utf-8")) if (ROOT / a.gates).exists() else {}
     rows = []

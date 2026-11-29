@@ -1,7 +1,13 @@
 import json
+import os
 import shutil
+import tempfile
+from pathlib import Path
 
 import pytest
+
+# 測試一律不呼叫真實的 See-through（需要 GPU、十幾分鐘）：指向不存在的位置，等同未安裝。需要時以假腳本覆寫（test_seethrough）
+os.environ["C2S_SEETHROUGH"] = str(Path(tempfile.gettempdir()) / "c2s-no-seethrough-in-tests")
 
 from character_to_spine import pipeline
 from synthetic import make

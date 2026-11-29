@@ -68,3 +68,20 @@ def test_cli_doctor_prints_lines(capsys):
     code = cli.main(["doctor"])
     out = capsys.readouterr().out
     assert code in (0, 1) and "[PASS] Python" in out and "Spine" in out
+
+
+def test_seethrough_checks_without_gpu_or_install(tmp_path, monkeypatch):
+    from character_to_spine.doctor import seethrough_checks
+    monkeypatch.setenv("C2S_SEETHROUGH", str(tmp_path / "none"))
+    hw = {"gpu": None, "cuda": False, "vram_mb": 0, "vram_free_mb": 0, "ram_mb": 16000, "ram_free_mb": 3000, "disk_free_mb": 9000}
+    c = by_name(seethrough_checks(hw))
+    assert c["GPU"]["status"] == "BLOCKED" and "原有引擎" in c["GPU"]["detail"]
+    assert c["See-through"]["status"] == "NOT_TESTED" and "install.ps1 -SeeThrough" in c["See-through"]["fix"]
+
+
+def test_seethrough_checks_list_the_config_ladder_for_8gb(tmp_path, monkeypatch):
+    from character_to_spine.doctor import seethrough_checks
+    monkeypatch.setenv("C2S_SEETHROUGH", str(tmp_path / "none"))
+    hw = {"gpu": "RTX 8GB", "cuda": True, "vram_mb": 8188, "vram_free_mb": 7900, "ram_mb": 16000, "ram_free_mb": 3000, "disk_free_mb": 9000}
+    c = by_name(seethrough_checks(hw))
+    assert c["GPU"]["status"] == "PASS" and "nf4 1024" in c["GPU"]["detail"]

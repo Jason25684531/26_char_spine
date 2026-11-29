@@ -1,4 +1,5 @@
 """依 parts.json 把角色切成透明分層 PNG，並誠實回報被遮擋／需要人工修補的部分。"""
+import hashlib
 import shutil
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from . import C2SError, NeedsInput, load_json, save_json
+from . import C2SError, NeedsInput, exclusive, load_json, save_json
 from .analyzer import ALPHA_MIN
 from . import gen_repair
 from .gen_repair import grant_consent, load_provenance, overrides_dir  # noqa: F401  （沿用舊的匯入位置）
@@ -255,7 +256,117 @@ def _same_png(path, arr):
     return path.exists() and np.array_equal(np.array(Image.open(path).convert("RGBA")), arr)
 
 
-def prepare(workdir, only=None, replace=None, generated=None, reference=None, strategy=None):
+ENGINES = ("auto", "legacy", "seethrough")
+SEETHROUGH_REOPEN = "v1.3.0：改用本機 See-through 圖層分解，方法實質改變（不經雲端）"
+
+
+def _seethrough_layers(wd, rgba, engine):
+    """analyze 階段的 See-through 結果 → (圖層, 紀錄)。沒有結果時 auto 回傳 (None, 原因)，seethrough 引擎則報錯。"""
+    from . import seethrough
+    a = load_json(wd / "analysis.json") if (wd / "analysis.json").exists() else {}
+    st = a.get("seethrough") or {}
+    if st.get("status") != "ok":
+        if engine == "seethrough":
+            raise C2SError(f"沒有可用的 See-through 分解結果：{st.get('reason') or '未執行'}（c2s run 會自動執行）")
+        return None, {"status": st.get("status", "not_run"), "reason": st.get("reason")}
+    h, w = rgba.shape[:2]
+    runs = st.get("runs") or [{"dir": st["dir"], "seed": None}]
+    sets = [(r.get("seed"), seethrough.load_layers(r["dir"], (w, h))) for r in runs]  # 第一組是主圖層
+    return sets, {"status": "ok", "config": st.get("config"), "seeds": [s for s, _ in sets]}
+
+
+def _seethrough_repairs(wd, rgba, parts, masks, odir, prov, engine, only, sets, out):
+    """用 See-through 圖層補被遮住的區域，走與生成圖相同的融合、數值判定、來源紀錄與目視關卡。
+    auto：只補原有引擎列為人工或補圖不可靠的部件；seethrough：所有被遮住的部件（A/B 用）。人工修補圖一律不動。
+    每個部件的紀錄寫進 out["parts"]（metadata）。"""
+    from . import seethrough
+    fg = rgba[..., 3] > ALPHA_MIN
+    z = {p["name"]: p["z"] for p in parts}
+    out["parts"] = {}
+    above_of = {}
+    for p in parts:
+        above_of[p["name"]] = np.zeros(fg.shape, bool)
+        for o in parts:
+            if o["z"] > z[p["name"]]:
+                above_of[p["name"]] |= masks[o["name"]]
+    # 每組圖層各自判定「哪些圖層屬於哪個部件」（與分界校正同一個規則），補圖候選只從屬於這個部件的圖層挑
+    allowed = {seed: seethrough.owners(rgba, layers, {n: masks[n] & fg & ~above_of[n] for n in above_of}) for seed, layers in sets}
+    cand_dir = wd / "seethrough_candidates"
+    for p in parts:
+        name = p["name"]
+        if p.get("role") in ("ground", "effect") or (only and name != only):
+            continue
+        above = np.zeros(fg.shape, bool)
+        for o in parts:
+            if o["z"] > z[name]:
+                above |= masks[o["name"]]
+        visible, hidden = masks[name] & fg & ~above, masks[name] & fg & above
+        if not hidden.any() or not visible.any():
+            continue
+        rec = prov["parts"].get(name, {})
+        manual = (odir / f"{name}.png").exists() and rec.get("accepted") is None
+        local = rec.get("accepted") is not None and rec["attempts"][rec["accepted"]].get("source") == "seethrough"
+        if manual or (engine == "auto" and (odir / f"{name}.png").exists() and not local):
+            continue  # 人工修補圖、已採用的雲端生成成果不動
+        if local:  # See-through 的成果可重現：以目前的部件範圍重新融合，不沿用以舊範圍算出的圖
+            gen_repair._adopt(odir, rec, name, None)
+        if engine == "auto":
+            _, legacy, _ = _cut(p, rgba, masks, parts, REPAIR_PROVIDERS["opencv"])
+            if legacy["status"] != "needs_manual" and legacy.get("repair_reliable", True):
+                continue
+        found = {seed: (layers, [x for x in seethrough.picks(rgba, layers, visible) if x[0] in allowed[seed].get(name, ())])
+                 for seed, layers in sets}
+        log = out["parts"][name] = {"picks": {str(s): f for s, (_, f) in found.items()}, "attempts": []}
+        if not any(f for _, f in found.values()):
+            log["result"] = "沒有任何圖層畫出這個部件看得見的像素"
+            continue
+        # 候選順序：每組圖層的「全部相符圖層」，再來是主圖層「最相符的一個圖層」。次數上限照舊（三次）
+        plan = [("seethrough", seed, [t for t, _, _ in f]) for seed, (_, f) in found.items() if f]
+        primary = next(iter(found))
+        if found[primary][1]:
+            plan.append(("seethrough-best", primary, [found[primary][1][0][0]]))
+        rec = gen_repair._record(prov, name)
+        if gen_repair.remaining(rec) <= 0 and not any(x.get("strategy") in gen_repair.LOCAL for x in rec["attempts"]):
+            gen_repair.reopen_record(rec, SEETHROUGH_REOPEN)
+        tried = set()
+        for strategy, seed, tags in plan:
+            if (seed, tuple(tags)) in tried:
+                continue
+            tried.add((seed, tuple(tags)))
+            cand = seethrough.candidate(found[seed][0], tags)
+            ext = seethrough.extend(rgba, masks[name], above, cand)
+            cand_dir.mkdir(exist_ok=True)
+            path = cand_dir / f"{name}_{strategy}_seed{seed}.png"
+            Image.fromarray(cand).save(path)
+            try:
+                gen_repair.import_generated((name, path, f"{strategy} seed {seed}：{', '.join(tags)}"), None, strategy, rgba, parts,
+                                            {**masks, name: ext}, odir, prov)
+            except C2SError as e:  # 未通過（NeedsInput）、次數用盡，或同一張候選以目前範圍重新融合未通過：換下一個策略
+                log["attempts"].append({"strategy": strategy, "seed": seed, "tags": tags, "result": str(e)[:300]})
+                continue
+            att = rec["attempts"][-1] if rec["attempts"] else {}
+            sha = hashlib.sha256(path.read_bytes()).hexdigest()
+            if rec.get("accepted") is not None and rec["attempts"][rec["accepted"]].get("sha256") == sha:
+                log["attempts"].append({"strategy": strategy, "seed": seed, "tags": tags, "result": "pass",
+                                        "extended_px": int((ext & ~masks[name]).sum())})
+                break
+            log["attempts"].append({"strategy": strategy, "seed": seed, "tags": tags,
+                                    "result": "；".join(att.get("reasons") or ["未採用"])[:300]})
+        log["result"] = log["attempts"][-1]["result"] if log["attempts"] else "已用盡"
+    return out
+
+
+def prepare(workdir, only=None, replace=None, generated=None, reference=None, strategy=None, engine="auto"):
+    """overrides 資料夾與 provenance.json 由同一張圖的所有工作目錄共用（例如 legacy 與 auto 的 A/B）：同時只讓一個程序寫。"""
+    wd = Path(workdir)
+    if not (wd / "parts.json").exists():
+        return _prepare(workdir, only, replace, generated, reference, strategy, engine)
+    odir = overrides_dir(wd, load_json(wd / "parts.json"))
+    with exclusive(odir.with_name(odir.name + ".lock"), "這張圖的 overrides（補圖紀錄）"):  # 放在旁邊：被拒絕的操作不建立資料夾
+        return _prepare(workdir, only, replace, generated, reference, strategy, engine)
+
+
+def _prepare(workdir, only=None, replace=None, generated=None, reference=None, strategy=None, engine="auto"):
     """切圖。每次都重算全部部件（部件之間的遮擋互相影響），但只寫入內容有變的圖層檔。
     only：強制重寫這個部件的圖層；replace：{部件名: 人工修好的 PNG}，驗證通過才保存到永久的 overrides 目錄。
     generated：(部件名, 生成圖 PNG, 生成 Prompt)，只取被遮住的像素融合進該部件（見 fusion.py）；
@@ -286,6 +397,12 @@ def prepare(workdir, only=None, replace=None, generated=None, reference=None, st
 
     masks = {p["name"]: part_mask(p, (h, w)) for p in parts}
     mask_refine = refine_masks(rgba, parts, masks)  # 多邊形的可見邊界貼齊影像邊緣；沒有改善的部件維持原樣
+    if engine not in ENGINES:
+        raise C2SError(f"未知的引擎：{engine}（可用：{', '.join(ENGINES)}）")
+    layers, st_log = (None, None) if engine == "legacy" else _seethrough_layers(wd, rgba, engine)
+    if layers:  # 圖層說「這個像素是上層部件的」：修正多邊形分界，遮擋物的邊緣不再被當成下層部件看得見的像素
+        from .seethrough import reassign
+        st_log["reassigned_px"] = reassign(rgba, parts, masks, layers[0][1])
     _ground_keeps_shadow(parts, masks, rgba)
     fx = _settle_unassigned(parts, masks, rgba)
     underlay = find_underlay_gaps(parts, masks, rgba[..., 3] > ALPHA_MIN)  # 要在零碎邊緣歸屬之後：那些像素也算下層
@@ -296,21 +413,26 @@ def prepare(workdir, only=None, replace=None, generated=None, reference=None, st
     (wd / "validation_report.json").unlink(missing_ok=True)  # 驗證報告也一樣；之後要重新 c2s run --resume
     if generated:
         gen_repair.import_generated(generated, reference, strategy, rgba, parts, masks, odir, prov)
+    if layers:
+        _seethrough_repairs(wd, rgba, parts, masks, odir, prov, engine, only, layers, st_log)
     repair = REPAIR_PROVIDERS["opencv"]
     results = []  # (entry, layer 或 None, 補圖遮罩或 None)
     for p in parts:
         name = p["name"]
         layer, entry, filled = _cut(p, rgba, masks, parts, repair)
         override = replace.get(name) or odir / f"{name}.png"
-        if override.exists():
+        rec = prov["parts"].get(name, {})
+        local = rec.get("accepted") is not None and rec["attempts"][rec["accepted"]].get("source") == "seethrough"
+        if override.exists() and not (engine == "legacy" and local and name not in replace):  # legacy＝v1.2.1，不用 See-through 的成果
             layer = _apply_override(override, entry, (w, h))  # 尺寸不對會在寫入任何檔案前就失敗
             filled = None  # 人工修補圖沒有「自動補的像素」
             rec = None if name in replace else prov["parts"].get(name, {})
             if rec and rec.get("accepted") is not None:
                 att = rec["attempts"][rec["accepted"]]
                 entry.update(status=gen_repair.STATUS[att["source"]], repair_source=att["file"], review=att.get("review"),
-                             raw_verified=att["source"] == "reference" or bool(att.get("raw_source")))
-        elif prov["parts"].get(name, {}).get("exhausted"):
+                             raw_verified=att["source"] in ("reference", "seethrough") or bool(att.get("raw_source")))
+        elif rec.get("exhausted") and any(a.get("source") != "seethrough" for a in rec["attempts"]):
+            # 只有雲端生成用盡才強制轉人工；本機 See-through 試不出來時維持原有引擎的結果（不比 v1.2.1 差）
             entry.update(status="needs_manual", reason=f"生成式補圖連續 {gen_repair.MAX_ATTEMPTS} 次未通過品質判定"
                          "（量測值見 provenance.json），需要人工修補")
         if layer is not None:
@@ -369,7 +491,8 @@ def prepare(workdir, only=None, replace=None, generated=None, reference=None, st
         "unassigned_ratio": round(float(loose.sum() / fg.sum()), 4),
         "recompose_mae": round(masked_mae(recomposed, source), 5),
         "unassigned_regions": _unassigned_regions(loose, {k: m for k, m in masks.items() if k != FX}),
-        "mask_refine": mask_refine, "underlay_gaps": underlay,
+        "mask_refine": mask_refine, "underlay_gaps": underlay, "engine": engine,
+        **({"seethrough": st_log} if st_log is not None else {}),
         "parts": entries,
     }
     save_json(wd / "metadata.json", meta)

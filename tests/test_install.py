@@ -133,3 +133,28 @@ def test_rebuilt_wheel_with_same_version_is_not_up_to_date(tmp_path):
         p.write_bytes(body)
     assert launcher.wheel_id(a) != launcher.wheel_id(b)
     assert launcher.wheel_id(a).startswith("c2s-1.2.1.whl ")
+
+
+def _fake_seethrough(root):
+    """已安裝且戳記與目前清單相同的 See-through（不需要網路與 GPU）。"""
+    import hashlib
+    req = (SKILL / "seethrough-requirements.txt").read_bytes()
+    vpy = root / "venv" / "Scripts" / "python.exe"
+    vpy.parent.mkdir(parents=True)
+    vpy.write_bytes(b"")
+    commit = next(l for l in (SKILL / "install.ps1").read_text(encoding="utf-8-sig").splitlines() if l.startswith("$SeeThroughCommit"))
+    commit = commit.split("'")[1]
+    (root / "venv" / "c2s-seethrough.txt").write_text(f"{commit} {hashlib.sha256(req).hexdigest()[:16]}", encoding="utf-8")
+    for d in ("repo", "hf_cache", "cache"):
+        (root / d).mkdir()
+    (root / "keep.txt").write_text("不是 See-through 建立的檔案", encoding="utf-8")
+
+
+def test_seethrough_install_is_skipped_when_up_to_date_and_uninstall_removes_only_its_folders(tmp_path):
+    r = roots(tmp_path)
+    st = tmp_path / "st"
+    _fake_seethrough(st)
+    out = install(SKILL / "install.ps1", *flat(r), "-SkipRuntime", "-SeeThrough", "-SeeThroughRoot", st).stdout.decode("utf-8", "replace")
+    assert "See-through 已是最新" in out
+    install(SKILL / "install.ps1", *flat(r), "-Uninstall", "-SeeThrough", "-SeeThroughRoot", st)
+    assert sorted(p.name for p in st.iterdir()) == ["keep.txt"]

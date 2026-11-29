@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import NeedsInput, load_json, save_json
+from . import NeedsInput, gen_repair, load_json, save_json
 from .animation_builder import CHANNELS, duration
 from .image_processor import composite, masked_mae
 from .preview import render_setup_pose
@@ -26,7 +26,10 @@ def stress(wd):
     skel = load_json(Path(wd) / "spine" / "character.json")
     h = skel["skeleton"]["height"] or 1
     setup = world_matrices(skel)
-    legs = [b["name"] for b in skel["bones"] if b["name"].startswith("leg_")]
+    rig = Path(wd) / "rig.json"
+    bust = rig.exists() and load_json(rig).get("preset") == "humanoid-bust"
+    # 半身沒有地面：截切式畫面上的腿只是跟著身體往下彈，不是腳踩在地上
+    legs = [] if bust else [b["name"] for b in skel["bones"] if b["name"].startswith("leg_")]
     out = {"foot_sink_pct": 0.0, "foot_sink_at": None, "loop_jump_pct": 0.0, "loop_jump_at": None}
     for an, anim in skel["animations"].items():
         end = duration(anim)
@@ -129,7 +132,7 @@ def validate(workdir):
                    "detail": ("等待人工修補：" + ", ".join(manual) + "（見 repair_tasks.md）") if manual else "沒有待人工修補的圖層"})
 
     # 生成式補圖：數值通過不算數，每個部件都要有目視判定（c2s review）。沒看過＝NOT_TESTED，看不出來＝BLOCKED
-    seen = {e["name"]: (e.get("review") or {}).get("verdict") for e in meta["parts"] if e["status"] in ("ai_repaired", "ref_repaired")}
+    seen = {e["name"]: (e.get("review") or {}).get("verdict") for e in meta["parts"] if e["status"] in gen_repair.STATUS.values()}
     waiting, unsure = [n for n, v in seen.items() if v is None], [n for n, v in seen.items() if v == "unsure"]
     checks.append({"check": "visual_review",
                    "status": "BLOCKED" if unsure else "NOT_TESTED" if waiting else "PASS",

@@ -140,6 +140,10 @@ def fuse(src_rgba, part, above, gen_rgba):
     m["same_canvas"] = gen_rgba.shape[:2] == (H, W)
     m.update(aligned_by=label, scale=round(float(s), 4), offset=[round(float(ox), 1), round(float(oy), 1)],
              color_shift=round(float(np.abs(shift).mean() / 255), 4), visible_mae=round(float(err[check].mean()), 4))
+    # 只供診斷（不進判定）：visible_mae 有多少來自生成圖沒蓋到的可見像素（記為 1.0），多少是蓋到的地方真的不一樣
+    covered = check & opaque
+    m["visible_uncovered"] = round(float(1 - covered.sum() / check.sum()), 4)
+    m["visible_mae_covered"] = round(float(err[covered].mean()), 4) if covered.any() else None
     same = np.abs(rgb - src).mean(-1) / 255 < 0.06
     m["occluder_copy"] = round(float(same[hidden & opaque].mean()), 4) if (hidden & opaque).any() else 0.0
     marker = np.abs(gen[..., :3].astype(np.float32) - MARKER).max(-1) < 40
@@ -161,14 +165,14 @@ def fuse(src_rgba, part, above, gen_rgba):
     return out, m
 
 
-def judge(m):
-    """回傳不通過的原因（空清單＝通過）。"""
+def judge(m, precomposite_check=True):
+    """回傳不通過的原因（空清單＝通過）。precomposite_check：與畫布同尺寸時檢查是否已貼回原圖（雲端生成圖才需要）。"""
     if m.get("hidden_px", 0) == 0:
         return ["這個部件沒有被遮住的區域，不需要補圖"]
     if "visible_mae" not in m:
         return [f"部件看得見的像素只有 {m['visible_px']}，被遮區周圍也沒有足夠的畫面可以對齊"]
     reasons = []
-    if m.get("same_canvas") and m["visible_mae"] < PRECOMPOSITED_MAE:
+    if precomposite_check and m.get("same_canvas") and m["visible_mae"] < PRECOMPOSITED_MAE:
         reasons.append("檔案與原圖同尺寸、看得見的像素完全相同：已經貼回原圖，無法量測。請改用 image_gen 的原始輸出檔，不要先自行合成")
     if m["visible_mae"] > VISIBLE_MAE_MAX:
         reasons.append(f"可見區域對齊後誤差 {m['visible_mae']} > {VISIBLE_MAE_MAX}（沒對齊，或比例、五官、服裝被改畫）")

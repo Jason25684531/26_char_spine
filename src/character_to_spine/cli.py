@@ -10,7 +10,7 @@ from .analyzer import analyze
 from .doctor import doctor
 from .animation_builder import MOTIONS, build_animations
 from . import gen_repair
-from .image_processor import grant_consent, prepare
+from .image_processor import ENGINES, grant_consent, prepare
 from .preview import write_previews
 from .quality import refine
 from .rig_builder import PRESETS, build_rig
@@ -36,7 +36,9 @@ def _parser():
 
     s = cmd("analyze", "讀圖、去背、檢查 parts.json", "required")
     s.add_argument("--parts", help="parts.json 路徑（預設找 <圖片>.parts.json 或工作目錄內的 parts.json）")
-    s.add_argument("--preset", default="humanoid-chibi", choices=list(PRESETS))
+    s.add_argument("--preset", default=None, choices=list(PRESETS), help="預設依 parts.json 或圖片構圖決定")
+    s.add_argument("--engine", default="auto", choices=list(ENGINES),
+                   help="拆補圖引擎：auto（預設，See-through 結果較好的部件才採用）、legacy（v1.2.1 原有引擎）、seethrough（A/B 用）")
 
     s = cmd("prepare", "依 parts.json 切出透明分層 PNG", "optional")
     s.add_argument("--part", help="強制重寫這個部件的圖層（其他圖層只在內容有變時才重寫）")
@@ -49,6 +51,7 @@ def _parser():
     s.add_argument("--reopen", metavar="NAME", help="已達上限的部件重新計次（必須附 --reason）")
     s.add_argument("--reason", help="--reopen 的理由，會寫入來源紀錄")
     s.add_argument("--rollback", metavar="NAME", help="這個部件回到上一個通過的生成成果")
+    s.add_argument("--engine", default="auto", choices=list(ENGINES), help="拆補圖引擎（見 c2s run --help）")
 
     s = cmd("review", "記錄生成式補圖的目視判定（看過 visual_review/<部件>.png 之後）")
     s.add_argument("part")
@@ -88,7 +91,9 @@ def _parser():
     s = cmd("run", "一次跑完整個流程", "required")
     s.add_argument("--motion", default="happy", choices=MOTIONS)
     s.add_argument("--parts")
-    s.add_argument("--preset", default="humanoid-chibi", choices=list(PRESETS))
+    s.add_argument("--preset", default=None, choices=list(PRESETS), help="預設依 parts.json 或圖片構圖決定")
+    s.add_argument("--engine", default="auto", choices=list(ENGINES),
+                   help="拆補圖引擎：auto（預設，See-through 結果較好的部件才採用）、legacy（v1.2.1 原有引擎）、seethrough（A/B 用）")
     s.add_argument("--spine-version", default=DEFAULT_SPINE_VERSION)
     s.add_argument("--spine-exe")
     s.add_argument("--resume", action="store_true", help="中斷後接續：跳過輸入沒變、輸出還在的階段（run_state.json）")
@@ -97,7 +102,7 @@ def _parser():
 
 def _dispatch(a, wd):
     if a.command == "analyze":
-        return analyze(a.image, wd, a.parts, a.preset)
+        return analyze(a.image, wd, a.parts, a.preset, engine=a.engine)
     if a.command == "prepare":
         if a.image and not (wd / "source_rgba.png").exists():
             analyze(a.image, wd)
@@ -111,7 +116,7 @@ def _dispatch(a, wd):
             gen_repair.reopen(wd, a.reopen, a.reason)
         if a.rollback:
             gen_repair.rollback(wd, a.rollback)
-        return prepare(wd, a.part, dict(r.split("=", 1) for r in a.replace), gen, a.from_reference, a.strategy)
+        return prepare(wd, a.part, dict(r.split("=", 1) for r in a.replace), gen, a.from_reference, a.strategy, a.engine)
     if a.command == "review":
         out = gen_repair.review(wd, a.part, a.verdict, a.note, a.by)
         prepare(wd)
@@ -140,7 +145,7 @@ def _dispatch(a, wd):
         if not a.part:
             raise C2SError("c2s spine sync 需要 --part <部件名稱>")
         return spine_bridge.sync_image(wd, a.part, a.restore)
-    return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, a.spine_version, a.spine_exe, a.resume)
+    return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, a.spine_version, a.spine_exe, a.resume, a.engine)
 
 
 def main(argv=None):

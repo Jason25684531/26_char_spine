@@ -3,6 +3,7 @@ Character-to-Spine 一鍵安裝（Windows PowerShell 5.1 以上，不需要系�
 
   powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1              安裝或更新
   powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Uninstall   移除
+  加上 -SeeThrough：另外安裝本機 See-through 圖層分解（NVIDIA GPU 8 GB 以上，約 14 GB：環境 8 GB、模型 5.4 GB 於第一次執行時下載）
 
 只寫入三個位置：<SkillRoot>\character-to-spine（Codex）、<ClaudeSkillRoot>\character-to-spine（該資料夾已存在時，Claude Code）、
 <RuntimeRoot>（共用執行環境）。不下載或安裝 Spine、Codex，不更改執行原則或任何安全設定。
@@ -12,8 +13,46 @@ param(
     [string]$ClaudeSkillRoot = (Join-Path $HOME '.claude\skills'),
     [string]$RuntimeRoot = (Join-Path $env:LOCALAPPDATA 'character-to-spine\runtime'),
     [switch]$Uninstall,
-    [switch]$SkipRuntime
+    [switch]$SkipRuntime,
+    [switch]$SeeThrough,
+    [string]$SeeThroughRoot = $(if ($env:C2S_SEETHROUGH) { $env:C2S_SEETHROUGH } else { Join-Path $env:LOCALAPPDATA 'character-to-spine\seethrough' })
 )
+$SeeThroughCommit = 'fc4440db7c076518e313f378e28b1504e9886a95'  # 實測通過的官方 commit（docs/acceptance/v1.3.0/hardware.json）
+
+function Install-SeeThrough {
+    $repo = Join-Path $SeeThroughRoot 'repo'
+    $venv = Join-Path $SeeThroughRoot 'venv'
+    $vpy = Join-Path $venv 'Scripts\python.exe'
+    $req = Join-Path $Src 'seethrough-requirements.txt'
+    $stamp = Join-Path $venv 'c2s-seethrough.txt'
+    $want = "$SeeThroughCommit $((Get-FileHash -Algorithm SHA256 -LiteralPath $req).Hash.ToLower().Substring(0, 16))"
+    if ((Test-Path -LiteralPath $vpy) -and (Test-Path -LiteralPath $stamp) -and (Get-Content -Raw -LiteralPath $stamp).Trim() -eq $want) {
+        Write-Host "See-through 已是最新（commit $($SeeThroughCommit.Substring(0, 10))）：$SeeThroughRoot"
+        return 0
+    }
+    $drive = (Get-Item -LiteralPath (Split-Path -Qualifier $SeeThroughRoot)).PSDrive
+    if (-not (Test-Path -LiteralPath $venv) -and $drive.Free -lt 15GB) {
+        Write-Host "磁碟 $($drive.Name): 只剩 $([math]::Round($drive.Free / 1GB, 1)) GB，See-through 需要約 15 GB。可用 -SeeThroughRoot 指定其他磁碟（並設定使用者環境變數 C2S_SEETHROUGH）"
+        return 1
+    }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Write-Host '找不到 git：請安裝 Git for Windows 後重新執行'; return 1 }
+    $py312 = & py -3.12 -c "import sys; print(sys.executable)" 2>$null
+    if ($LASTEXITCODE -or -not $py312) { Write-Host 'See-through 需要 Python 3.12（官方環境）：請安裝後重新執行'; return 1 }
+    New-Item -ItemType Directory -Force -Path $SeeThroughRoot | Out-Null
+    if (-not (Test-Path -LiteralPath (Join-Path $repo '.git'))) { & git clone --quiet https://github.com/shitagaki-lab/see-through $repo }
+    & git -C $repo fetch --quiet --depth 1 origin $SeeThroughCommit
+    & git -C $repo checkout --quiet $SeeThroughCommit
+    if ($LASTEXITCODE) { Write-Host "取得 See-through commit $SeeThroughCommit 失敗：請確認網路"; return 1 }
+    if (-not (Test-Path -LiteralPath $vpy)) { & $py312 -m venv $venv }
+    Write-Host 'Install torch 2.8.0+cu128 與推論套件（數 GB，需要 10～30 分鐘）'
+    & $vpy -m pip install --disable-pip-version-check -q --no-cache-dir torch==2.8.0+cu128 torchvision==0.23.0+cu128 --index-url https://download.pytorch.org/whl/cu128
+    & $vpy -m pip install --disable-pip-version-check -q --no-cache-dir -r $req
+    & $vpy -m pip install --disable-pip-version-check -q --no-cache-dir --no-deps -e (Join-Path $repo 'common')
+    if ($LASTEXITCODE) { Write-Host 'See-through 套件安裝失敗：請確認網路後重新執行（已完成的部分會沿用）'; return 1 }
+    [IO.File]::WriteAllText($stamp, $want)
+    Write-Host "See-through 已安裝：$SeeThroughRoot（模型權重在第一次分解時下載到 hf_cache，角色圖片只在本機處理）"
+    return 0
+}
 
 # 被代理工具擷取輸出時統一用 UTF-8，與 c2s 的輸出一致（直接在主控台執行時不動）
 if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding = [Text.Encoding]::UTF8 }
@@ -29,6 +68,12 @@ if ($Uninstall) {
     $venv = Join-Path $RuntimeRoot '.venv'
     if (Test-Path -LiteralPath $venv) { Remove-Item -LiteralPath $venv -Recurse -Force; Write-Host "已移除 $venv" }
     if ((Test-Path -LiteralPath $RuntimeRoot) -and -not (Get-ChildItem -LiteralPath $RuntimeRoot -Force)) { Remove-Item -LiteralPath $RuntimeRoot }
+    if ($SeeThrough) {  # 只刪 See-through 自己的三個資料夾（含已下載的模型權重）
+        foreach ($d in 'repo', 'venv', 'hf_cache', 'cache') {
+            $p = Join-Path $SeeThroughRoot $d
+            if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force; Write-Host "已移除 $p" }
+        }
+    }
     Write-Host '移除完成。專案資料夾、圖片與輸出沒有變動。'
     exit 0
 }
@@ -58,6 +103,11 @@ foreach ($t in $targets) {
     $null = robocopy $Src $t /MIR /XD .venv __pycache__ .c2s-runtime /XF .c2s-write-test /NFL /NDL /NJH /NJS /NP
     if ($LASTEXITCODE -ge 8) { Write-Host "複製 Skill 到 $t 失敗（robocopy 結束碼 $LASTEXITCODE）"; exit 1 }
     Write-Host "Skill 已安裝到 $t"
+}
+
+if ($SeeThrough) {
+    $code = Install-SeeThrough
+    if ($code) { exit $code }
 }
 
 if ($SkipRuntime) {
