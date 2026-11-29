@@ -1,6 +1,6 @@
 """手臂動作量與品質閘門，給動畫優化做前後比較。
 
-python scripts/motion_metrics.py <工作目錄> [...]
+python scripts/release/motion_metrics.py <工作目錄> [...]
 
 每個 attach 接觸點跟著各自的骨頭移動，扣掉身體（body 骨頭）本身的移動後，量它相對原位的最大位移（原圖像素）。
 這是觀眾看到的「手在動」：整個角色一起跳不算，手相對身體揮動才算。
@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from character_to_spine import load_json, quality  # noqa: E402
 from character_to_spine.animation_builder import duration  # noqa: E402
 from character_to_spine.preview import world_matrices  # noqa: E402

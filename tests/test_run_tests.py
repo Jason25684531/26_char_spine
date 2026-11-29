@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-RUNNER = Path(__file__).parents[1] / "scripts" / "run_tests.py"
+RUNNER = Path(__file__).parents[1] / "scripts" / "release" / "run_tests.py"
 
 
 def project(tmp_path):

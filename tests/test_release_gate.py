@@ -11,7 +11,7 @@ def run(tmp_path, gates):
     g = tmp_path / "gates.json"
     g.write_text(json.dumps(gates), encoding="utf-8")
     out = tmp_path / "gate.md"
-    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "release_gate.py"), "--gates", str(g), "--out", str(out)],
+    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "release" / "release_gate.py"), "--gates", str(g), "--out", str(out)],
                        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r, out.read_text(encoding="utf-8")
 
@@ -34,7 +34,7 @@ def test_unrecorded_gate_is_not_tested_and_blocked_is_kept(tmp_path):
 
 def test_package_without_license_or_with_weights_fails(tmp_path):
     import zipfile
-    sys.path.insert(0, str(ROOT / "scripts"))
+    sys.path.insert(0, str(ROOT / "scripts" / "release"))
     import release_gate
     z = tmp_path / "p.zip"
     base = {"SKILL.md": f'version: "{release_gate.__version__}"', "scripts/c2s.py": "", "install.ps1": "",

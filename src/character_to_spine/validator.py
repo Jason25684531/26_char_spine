@@ -4,10 +4,12 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import NeedsInput, gen_repair, load_json, save_json
+from . import NeedsInput, cleanliness, gen_repair, load_json, save_json
 from .animation_builder import CHANNELS, duration
+from .exposure import UNCOVERED_MAX, scope_fingerprint
 from .image_processor import composite, masked_mae
 from .preview import render_setup_pose
+from .rig_builder import default_role
 
 # 骨架初始姿勢算圖與圖層重組在前景範圍內的平均差異上限（0~1）。
 # 合成角色實測 < 0.01；任一附件偏移 15px 或旋轉方向錯誤都會遠超過此值。
@@ -140,6 +142,24 @@ def validate(workdir):
                        unsure and "目視不確定、待確認：" + ", ".join(unsure),
                        waiting and "尚未目視判定：" + ", ".join(waiting) + "（看 visual_review/<部件>.png 後執行 c2s review）",
                        not (unsure or waiting) and "全部目視通過：" + ", ".join(seen)]))})
+
+    # 補圖只補了交付動畫會露出的那一圈：動畫或圖層順序和當時不同，這份補圖就沒有驗證過
+    scope = meta.get("exposure_scope")
+    if scope is not None and (wd / "animations.json").exists():
+        now = scope_fingerprint(wd)
+        changed = sorted(n for n in set(scope) | set(now) if scope.get(n) != now.get(n))
+        # 人工修補圖或只補了一圈的候選，是為當時的動畫做的：現在的動畫露出的地方沒有內容，就是破洞
+        bare = [f"{e['name']}（{e['exposed']['uncovered_ratio']:.1%}）" for e in meta["parts"]
+                if e.get("exposed", {}).get("uncovered_ratio", 0) > UNCOVERED_MAX]
+        problems = ([f"動畫、圖層順序或骨架已變更（{'、'.join(changed)}），補圖驗收失效，需要重算露出範圍：c2s run --resume"] if changed else []) \
+            + ([f"這些部件的補圖沒有涵蓋目前動畫會露出的範圍，需要再補：{'、'.join(bare)}"] if bare else [])
+        add("exposure_scope", problems, "補圖適用於：" + "、".join(sorted(scope)) + "。新增動作、改幅度或單獨使用圖層前要重算露出範圍")
+
+    # 圖層雜訊：特效與影子本來就是散的，不檢查
+    noisy = [p for e in meta["parts"] if "noise" in e and (e.get("role") or default_role(e["name"])) not in ("ground", "effect")
+             for p in cleanliness.problems(e["name"], e["noise"])]
+    if any("noise" in e for e in meta["parts"]):
+        add("layer_cleanliness", noisy, "各圖層的零碎小島、小破洞、半透明邊緣、邊緣染色都在門檻內")
 
     if meta.get("absent"):
         checks.append({"check": "absent_parts", "status": "BLOCKED",

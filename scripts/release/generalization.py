@@ -1,9 +1,9 @@
 """泛化測試執行器：用同一套 c2s 處理 manifest 的每個案例與既有兩組角色，量測、判定、產生報告。
 
-python scripts/generalization.py skill <id> [--slash]   用全新的 Claude Code session 處理新圖（Skill 實測，產生 parts.json）
-python scripts/generalization.py run [id ...]           c2s run → 量測 → 視覺驗收圖 → results.json
-python scripts/generalization.py snapshot <label>       保存目前的 results.json 與視覺驗收圖，供前後比較
-python scripts/generalization.py report [--compare a b] 由 results.json 產生 docs/GENERALIZATION_TEST_MATRIX.md
+python scripts/release/generalization.py skill <id> [--slash]   用全新的 Claude Code session 處理新圖（Skill 實測，產生 parts.json）
+python scripts/release/generalization.py run [id ...]           c2s run → 量測 → 視覺驗收圖 → results.json
+python scripts/release/generalization.py snapshot <label>       保存目前的 results.json 與視覺驗收圖，供前後比較
+python scripts/release/generalization.py report [--compare a b] 由 results.json 產生 docs/GENERALIZATION_TEST_MATRIX.md
 
 判定等級：PASS／PARTIAL／FAIL／BLOCKED／UNSUPPORTED／NOT_TESTED（規則見 GRADE_RULES）。
 """
@@ -21,9 +21,9 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from character_to_spine import load_json, save_json  # noqa: E402
 from character_to_spine.animation_builder import duration  # noqa: E402
 from character_to_spine.analyzer import ALPHA_MIN, load_rgba  # noqa: E402
@@ -79,7 +79,7 @@ def check_case(case):
 
 def skill(case_id, slash=False):
     """在只有 Skill 與圖片的乾淨沙盒裡開一個全新的 Claude Code session。
-    Skill 依 README 安裝打包後的套件（scripts/build_skill.py 的輸出），c2s 由 Skill 自己建立的 .venv 提供；
+    Skill 依 README 安裝打包後的套件（scripts/release/build_skill.py 的輸出），c2s 由 Skill 自己建立的 .venv 提供；
     PATH 移除本專案的路徑，不載入使用者層設定與 MCP。真實使用者的專案裡沒有本專案的範例角色、測試與案例描述。"""
     img, case = cases()[case_id]
     tag = "slash" if slash else "nl"
@@ -87,7 +87,7 @@ def skill(case_id, slash=False):
     shutil.rmtree(box, ignore_errors=True)
     dist = ROOT / "dist" / "character-to-spine"
     if not (dist / "core").is_dir():
-        sys.exit("找不到打包後的 Skill，請先執行 python scripts/build_skill.py")
+        sys.exit("找不到打包後的 Skill，請先執行 python scripts/release/build_skill.py")
     shutil.copytree(dist, box / ".claude" / "skills" / "character-to-spine", ignore=shutil.ignore_patterns(".venv"))
     shutil.copy(img, box / img.name)
     phrase = (case or {}).get("skill_prompt", "請將這張角色圖拆補圖、建立骨架，製作 Idle／Happy 動畫並輸出結果：{file}")
@@ -529,7 +529,7 @@ def report(compare=None):
     count, n = rates(res, "dev")
     labels = sorted((d.name for d in (OUT / "_snapshots").glob("*") if (d / "results.json").exists()),
                     key=lambda x: (OUT / "_snapshots" / x / "results.json").stat().st_mtime)
-    lines = ["# 泛化測試矩陣", "", "由 `python scripts/generalization.py report` 依 `output/generalization/results.json` 產生，請勿手改。",
+    lines = ["# 泛化測試矩陣", "", "由 `python scripts/release/generalization.py report` 依 `output/generalization/results.json` 產生，請勿手改。",
              "所有等級都用目前登記的同一套規則重算；變更見 `examples/generalization/manifest.json` 的 criteria_changes。", "",
              "## 成功率（只計真實陌生角色；格式：成功 PASS｜可處理 PASS＋PARTIAL｜各等級）", "",
              "- 開發集（dev）：A–E。第一次盲測後依它們的失敗修改過 Skill 與程式，之後的結果**不是泛化證據**。",

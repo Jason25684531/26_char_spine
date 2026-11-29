@@ -1,6 +1,6 @@
 """由實際輸出產生製作流程簡報（workflow.pptx）。
 
-python scripts/make_slides.py --chars output/ren output/zc2 --junit <pytest.xml> --out workflow.pptx
+python scripts/release/make_slides.py --chars output/ren output/zc2 --junit <pytest.xml> --out workflow.pptx
 
 圖片、數字、狀態全部讀自工作目錄與測試報告，不手寫任何結果。第一個工作目錄是主要角色。
 """
@@ -21,7 +21,7 @@ from pptx.oxml.ns import qn
 from pptx.util import Inches, Pt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 import motion_metrics  # noqa: E402
 import numpy as np  # noqa: E402
 from character_to_spine import report as vr  # noqa: E402
@@ -32,8 +32,6 @@ PLUM, MARIGOLD, CORAL = RGBColor(0x2E, 0x1A, 0x47), RGBColor(0xF2, 0x9F, 0x05), 
 INK, MUTED, WHITE, TINT = RGBColor(0x22, 0x22, 0x22), RGBColor(0x5F, 0x5F, 0x6B), RGBColor(0xFF, 0xFF, 0xFF), RGBColor(0xF3, 0xEF, 0xF8)
 STATUS = {"PASS": RGBColor(0x2E, 0x8B, 0x57), "FAIL": RGBColor(0xC0, 0x39, 0x2B),
           "BLOCKED": RGBColor(0xC7, 0x7C, 0x02), "NOT_TESTED": RGBColor(0x7A, 0x7A, 0x7A)}
-PART_STATUS = {"ok": ("完整可見", STATUS["PASS"]), "auto_repaired": ("自動填補", STATUS["PASS"]),
-               "needs_manual": ("需人工修補", STATUS["BLOCKED"]), "replaced": ("已人工替換", STATUS["PASS"])}
 CHECK_LABELS = {"bones": "骨頭階層", "slots": "插槽與附件", "image_references": "圖片引用", "animations": "動畫結構",
                 "setup_pose": "初始姿勢比對", "animation_quality": "動畫品質", "manual_repairs": "人工修補", "spine_import": "Spine 匯入 .spine",
                 "spine_roundtrip": "Spine 往返驗證", "spine_editable": "Editor 可編輯性"}

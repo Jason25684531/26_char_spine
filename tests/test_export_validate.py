@@ -173,8 +173,8 @@ def test_trial_environment_not_pass(workcopy, monkeypatch):
 
 
 def test_manual_repairs_blocked(built):
-    c = checks(validate(built("synth_b")))["manual_repairs"]
-    assert c["status"] == "BLOCKED" and "hair_back" in c["detail"]
+    c = checks(validate(built("synth_a")))["manual_repairs"]  # 身體側邊的輪廓是猜的，抬手後露出
+    assert c["status"] == "BLOCKED" and "body" in c["detail"]
 
 
 def test_no_character_specific_code():

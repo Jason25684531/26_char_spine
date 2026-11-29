@@ -23,6 +23,7 @@ from PIL import Image, ImageDraw
 
 from . import load_json, save_json
 from .animation_builder import build_animations, duration
+from .exposure import drafts, expose, scope_fingerprint
 from .image_processor import write_reports
 from .preview import framing, render, warp_slots, world_matrices
 from .rig_builder import NON_BODY, PRESETS
@@ -34,7 +35,7 @@ MAX_ROUNDS = 3
 THRESHOLDS = {"hole": 0.003, "gap": 0.1, "attach": 0.6, "intrude": 0.02, "exposure": 0.02, "occluded": 0.2}
 # occluded：手臂被前後順序較高的部件（頭髮、帽子）蓋住的面積，比初始姿勢多出手臂面積的這個比例（K-39）。
 # 修法是改 parts.json 的 z，不是縮小動作，所以自動修正不處理
-NOT_BY_SHRINKING = {"occluded"}
+NOT_BY_SHRINKING = {"occluded", "exposure"}  # 露出：補那一圈或列人工，不靠縮小動作藏起來
 LOWER_IS_BAD = {"attach"}  # attach 是比值越低越糟，其餘越高越糟
 SHRINK_FLOOR = 0.5  # 自動修正把動作縮小的下限（v1.0 會縮到 ×0.125，動畫幾乎不動）。到下限仍有的異常列為未解決，
 # 改姿勢、樞軸、圖層順序或補圖，不再縮（Spine-SKILL：只縮幅度不會讓動作變好，縮過頭會變僵硬）
@@ -44,6 +45,11 @@ def violation(kind, value):
     """超出門檻多少（> 0 才是異常）。"""
     th = THRESHOLDS[kind]
     return th - value if kind in LOWER_IS_BAD else value - th
+
+
+def ring_reliable(entry):
+    """補上的像素露出來也看不出破綻：有露出圈的量測就以它為準，否則用整個被遮區的量測。"""
+    return entry.get("exposed", {}).get("reliable", entry.get("repair_reliable", True))
 
 
 def _context(wd):
@@ -56,7 +62,7 @@ def _context(wd):
             # 要擔心露出的補圖：「自動補、但量測為不可靠」與「已判為需人工」的草稿。可靠的補圖露出也看不出破綻；
             # 需人工的草稿在補畫前也不該露出，補畫後（--replace）沒有補圖遮罩，限制自然解除
             "exposure_parts": [n for n, e in parts.items() if e["status"] == "needs_manual"
-                               or (e["status"] == "auto_repaired" and not e.get("repair_reliable", True))],
+                               or (e["status"] == "auto_repaired" and not ring_reliable(e))],
             "contacts": [(c["a"], c["b"]) for c in rig.get("contacts", [])],
             "ground": {n for n, r in rig.get("roles", {}).items() if r in NON_BODY},
             # 穿插檢查的對象：有宣告接觸的部件與道具（使用者要求手、吉他、身體不得穿插）
@@ -64,8 +70,9 @@ def _context(wd):
                                   | {n for n, r in rig.get("roles", {}).items() if r == "prop"})}
 
 
-def _frame(ctx, skel, anim, t):
-    slots = list(warp_slots(skel, ctx["images"], ctx["canvas"], ctx["origin"], anim, t, ctx["scale"], ctx["cache"], ctx["masks"]))
+def _frame(ctx, skel, anim, t, cache=None):
+    slots = list(warp_slots(skel, ctx["images"], ctx["canvas"], ctx["origin"], anim, t, ctx["scale"],
+                            ctx["cache"] if cache is None else cache, ctx["masks"]))
     w, h = ctx["canvas"]
     every = {n: wp[..., 3] / 255 for n, wp, _ in slots}
     through, vis = np.ones((h, w)), {}
@@ -189,7 +196,14 @@ def _prepare_context(ctx, skel):
     # 才退回接觸區最大的鄰接部件。接觸區面積是縫隙的正規化基準
     parent = {**{b["name"]: b.get("parent") for b in ctx["rig"]["bones"]}, **PRESETS[ctx["rig"]["preset"]]["bones"]}
     parent = {n: "body" if p == "hip" else p for n, p in parent.items()}
-    contact = lambda a, b: int((_near(f, a) & _near(f, b)).sum())
+    # 接觸區是關節縫隙的正規化基準，以裁成露出圈之前的草稿圖層計算：裁掉的是看不到的像素，關節的大小沒有變
+    full_cache = {}
+    for name, path in drafts(ctx["wd"]).items():
+        img = np.array(Image.open(path).convert("RGBA")).astype(np.float32)
+        img[..., :3] *= img[..., 3:4] / 255
+        full_cache[name] = (img, None)
+    full = _frame(ctx, skel, None, 0.0, full_cache) if full_cache else f
+    contact = lambda a, b: int((_near(full, a) & _near(full, b)).sum())
     ctx["joints"] = []
     for child in sorted(n for n in ctx["parts"] if n not in ctx["ground"] and n != "body"):
         adj = parent.get(child)
@@ -229,6 +243,34 @@ def attribute(ctx, skel, a):
         if gain > best_gain:
             best, best_gain = bone, gain
     return best
+
+
+def _scaled(skel, anim, bone, factor):
+    """skel 的複本，其中一根骨頭在一段動畫裡的幅度乘上 factor（曲線控制點一起縮）。"""
+    out = copy.deepcopy(skel)
+    for tl, keys in out["animations"][anim]["bones"].get(bone, {}).items():
+        base = 1 if tl == "scale" else 0
+        for k in keys:
+            for ch in ("value", "x", "y"):
+                if ch in k:
+                    k[ch] = base + (k[ch] - base) * factor
+            if isinstance(k.get("curve"), list):
+                k["curve"] = [v if i % 2 == 0 else base + (v - base) * factor for i, v in enumerate(k["curve"])]
+    return out
+
+
+def quiet_factor(ctx, skel, a):
+    """把造成露出的那根骨頭幅度降到多少，這個異常就會回到門檻內（只看異常最嚴重的那一格，所以是約略值）。
+    只用來寫進報告給使用者參考：工具不會為了藏住露出而縮小動作。找不到時回傳 None。"""
+    bone = a.get("attributed_to")
+    if not bone:
+        return None
+    key = (a["kind"], a["subject"])
+    for factor in (0.75, 0.5, 0.25, 0.0):
+        v = _relative(ctx, _raw(ctx, _frame(ctx, _scaled(skel, a["anim"], bone, factor), a["anim"], a["t"])), ctx["base"])[key]
+        if violation(a["kind"], v) <= 0:
+            return {"bone": bone, "factor": factor}
+    return None
 
 
 def _save_frame(ctx, skel, a, out_dir):
@@ -272,6 +314,12 @@ def _worst(worst):
     return {f"{k}:{s}": w for (k, s), w in sorted(worst.items())}
 
 
+def _sync_exposure(wd):
+    """圖層是照別的動畫裁的（指紋不同）就重算露出圈。還沒跑過 expose 的工作目錄不動。"""
+    if (wd / "expose" / "state.json").exists() and load_json(wd / "metadata.json").get("exposure_scope") != scope_fingerprint(wd):
+        expose(wd)
+
+
 def refine(workdir, motion="happy", spine_version=None, spine_exe=None):
     """自我修正迴圈。結束時 export 一次（含 Spine CLI 匯入）並寫出 quality/quality_report.json。"""
     wd = Path(workdir)
@@ -280,6 +328,7 @@ def refine(workdir, motion="happy", spine_version=None, spine_exe=None):
     tuning = {}  # 每次從 1 開始，重跑結果相同
     save_json(wd / "tuning.json", tuning)
     build_animations(wd, motion)
+    _sync_exposure(wd)  # 上一輪留下的圖層可能是照縮小過的動作裁的：先照完整幅度重算，量測才不會把裁掉的地方當成破洞
     ctx = _context(wd)
     _prepare_context(ctx, build_skeleton(wd))
     rounds, best = [], None
@@ -334,6 +383,7 @@ def refine(workdir, motion="happy", spine_version=None, spine_exe=None):
 
     save_json(wd / "tuning.json", best["tuning"])  # 採用最佳那一輪（含回升）
     build_animations(wd, motion)
+    _sync_exposure(wd)  # 動作為了別的異常被調整過：露出圈要對最後的動畫重算
     final = best["anomalies"]
     if any(g["kept"] for g in regrow):  # 回升後的異常影格另存，供 Agent 檢視
         skel = build_skeleton(wd)
@@ -343,7 +393,8 @@ def refine(workdir, motion="happy", spine_version=None, spine_exe=None):
     # 不可靠、且修正後仍露出的補圖 → 不能宣稱自動修補成功
     meta = load_json(wd / "metadata.json")
     auto = {e["name"] for e in meta["parts"] if e["status"] == "auto_repaired"}
-    exposed = {a["subject"]: a for a in final if a["kind"] == "exposure" and a["subject"] in auto}
+    # 露出不靠縮小動作處理，所以以原設計幅度（第 0 輪）量到的露出為準
+    exposed = {a["subject"]: a for a in rounds[0]["anomalies"] if a["kind"] == "exposure" and a["subject"] in auto}
     best_worst = best["worst"]
     for e in meta["parts"]:
         w = best_worst.get(f"exposure:{e['name']}")
@@ -351,8 +402,15 @@ def refine(workdir, motion="happy", spine_version=None, spine_exe=None):
             e["exposure"] = w["value"]
         if e["name"] in exposed:
             a = exposed[e["name"]]
-            e.update(status="needs_manual", reason=f"自動補圖不可靠（留出驗證誤差 {e.get('holdout_error')}、"
-                     f"被遮輪廓 {e.get('contour_hidden')}），動畫中露出 {a['value']:.1%}（{a['anim']} t={a['t']}s）")
+            ring = e.get("exposed", {})
+            quiet = quiet_factor(ctx, build_skeleton(wd), a)
+            e.update(status="needs_manual", reason=f"自動補圖不可靠（留出驗證誤差 {ring.get('holdout_error', e.get('holdout_error'))}、"
+                     f"被遮輪廓 {ring.get('contour_exposed', e.get('contour_hidden'))}），"
+                     f"動畫中露出 {a['value']:.1%}（{a['anim']} t={a['t']}s）"
+                     + (f"。供參考：把 {quiet['bone']} 在 {a['anim']} 的幅度降到約 ×{quiet['factor']} 就不會露出"
+                        "（工具沒有套用，要不要降由你決定）" if quiet else ""))
+            if quiet:
+                e["quiet_motion"] = {"animation": a["anim"], **quiet}
     save_json(wd / "metadata.json", meta)
     write_reports(wd)
 
@@ -360,10 +418,7 @@ def refine(workdir, motion="happy", spine_version=None, spine_exe=None):
     unresolved = [a for a in final if a["kind"] != "exposure"]
     # 縮小動作（為了別的異常）時被順帶藏起來的遮擋，仍以原設計幅度（第 0 輪）回報：修法是 z，不是動作變小
     seen = {(a["kind"], a["subject"]) for a in unresolved}
-    unresolved += [a for a in rounds[0]["anomalies"] if a["kind"] in NOT_BY_SHRINKING and (a["kind"], a["subject"]) not in seen]
-    # 縮小動作（為了別的異常）時被順帶藏起來的遮擋，仍以原設計幅度（第 0 輪）回報：修法是 z，不是動作變小
-    seen = {(a["kind"], a["subject"]) for a in unresolved}
-    unresolved += [a for a in rounds[0]["anomalies"] if a["kind"] in NOT_BY_SHRINKING and (a["kind"], a["subject"]) not in seen]
+    unresolved += [a for a in rounds[0]["anomalies"] if a["kind"] == "occluded" and (a["kind"], a["subject"]) not in seen]
     watch = {e["name"]: e["exposure"] for e in meta["parts"]
              if e.get("exposure") and e["status"] == "auto_repaired"}  # 不可靠、門檻內但有露出：建議目視
     report = {"fps": FPS, "thresholds": THRESHOLDS, "max_rounds": MAX_ROUNDS, "chosen_round": best["round"],

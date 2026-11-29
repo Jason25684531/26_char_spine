@@ -102,6 +102,7 @@ def test_generated_requires_consent(workcopy, tmp_path):
 
 def test_generated_accepted_only_changes_that_part(workcopy, tmp_path):
     wd = workcopy("synth_a")
+    prepare(wd)  # 回到切圖後的狀態（跑完整流程後，圖層已被 expose 裁成露出圈）
     before = {p.name: p.read_bytes() for p in (wd / "layers").glob("*.png")}
     grant_consent(wd)
     prepare(wd, generated=("body", body_truth(tmp_path), "synth body, transparent background"))
@@ -171,7 +172,7 @@ def test_prepare_writes_marked_inputs_for_image_gen(workcopy):
     wd = workcopy("synth_b")
     prepare(wd)
     meta = meta_parts(wd)
-    assert meta["hair_back"]["status"] == "needs_manual"
+    assert meta["hair_back"]["status"] == "auto_repaired" and meta["hair_back"]["repair_reliable"] is False  # 大面積被遮：草稿
     marked = np.array(Image.open(wd / "gen_inputs" / "hair_back.png").convert("RGBA"))
     src = np.array(Image.open(wd / "source_rgba.png"))
     is_marker = (marked[..., :3] == MARKER).all(-1)

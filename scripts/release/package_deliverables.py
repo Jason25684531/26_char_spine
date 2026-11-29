@@ -1,6 +1,6 @@
 """從實際輸出組出交付目錄 Character-to-Spine-Deliverables/。
 
-python scripts/package_deliverables.py --chars output/ren output/zc2 [--out Character-to-Spine-Deliverables] [--skip-tests]
+python scripts/release/package_deliverables.py --chars output/ren output/zc2 [--out Character-to-Spine-Deliverables] [--skip-tests]
 
 每個檔案都複製自工作目錄或專案原始碼；沒有 .spine 時不放任何替代檔，README 標明 BLOCKED。
 """
@@ -11,8 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_slides import CHECK_LABELS, build  # noqa: E402
 from build_skill import build as build_skill  # noqa: E402
 from character_to_spine.report import report as visual_report  # noqa: E402

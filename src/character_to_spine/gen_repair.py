@@ -128,6 +128,22 @@ def begin(workdir, name, prompt, strategy=None):
             "input": str(image)}
 
 
+def unavailable(workdir, name, reason):
+    """生成工具用不了（沒安裝、沒登入、額度用完、連不上）：這不是「補不好」，不算一次嘗試。
+    撤回剛登記、還沒有結果的那一次，並把原因留在紀錄裡；之後改走本機備案或人工補畫。"""
+    _, _, odir, prov = _open(workdir)
+    if not (reason or "").strip():
+        raise C2SError("需要寫明原因（--reason），例如「codex 未登入」「額度用完」")
+    rec = _record(prov, name)
+    withdrawn = bool(rec["attempts"]) and rec["attempts"][-1]["verdict"] == "pending"
+    if withdrawn:
+        rec["attempts"].pop()
+    rec.setdefault("unavailable", []).append({"date": date.today().isoformat(), "reason": reason.strip()})
+    _save(odir, prov, rec)
+    return {"status": "BLOCKED", "part": name, "withdrawn_pending_attempt": withdrawn, "remaining": remaining(rec),
+            "next": "生成工具無法使用：不計次數。改用本機方法；仍補不好就列人工補畫（manual/<部件>/）"}
+
+
 def reopen(workdir, name, reason):
     """已用盡次數的部件重新計次。只在使用者明確要求、或方法有實質改變時使用，理由會留在紀錄裡。"""
     _, _, odir, prov = _open(workdir)
@@ -257,7 +273,7 @@ def _score(metrics):
     return metrics.get("visible_mae", 1) + metrics.get("seam_delta", 1)
 
 
-def import_generated(generated, reference, strategy, rgba, parts, masks, odir, prov, *, generation_masks=None):
+def import_generated(generated, reference, strategy, rgba, parts, masks, odir, prov, *, generation_masks=None, only=None):
     """融合一張生成圖並記錄。通過且不比現有成果差：採用。不通過：還能重試就要求重試（NeedsInput），用完就標記人工。
     同一個檔案（雜湊相同）再匯入一次只會重新融合，不會多算一次。"""
     name, path, prompt = generated
@@ -288,6 +304,10 @@ def import_generated(generated, reference, strategy, rgba, parts, masks, odir, p
     for p in parts:
         if p["z"] > z:
             above |= masks[p["name"]]
+    outside_ring = None
+    if only is not None and (only & masks[name] & above).any():
+        outside_ring = masks[name] & above & ~only
+        above = above & only  # 只需要動畫會露出的那一圈：被遮區的其餘部分不補、也不拿來判定
     gen = np.array(Image.open(path).convert("RGBA"))
     if strategy in ("mask", "reference-align") or source == "seethrough":  # 已在原圖座標（See-through 圖層、對位後的參考圖）：整張畫布融合
         layer, metrics = fuse(rgba, masks[name], above, gen)
@@ -296,6 +316,9 @@ def import_generated(generated, reference, strategy, rgba, parts, masks, odir, p
         part_layer, metrics = fuse(rgba[y0:y1, x0:x1], masks[name][y0:y1, x0:x1], above[y0:y1, x0:x1], gen)
         layer = np.zeros(rgba.shape, np.uint8)
         layer[y0:y1, x0:x1] = part_layer
+    if outside_ring is not None:
+        # 判定時把圈外的被遮區當成「不是被遮區」，fuse 因此把那裡的原圖像素（遮擋物）抄進了圖層：清掉，圈外保持透明
+        layer[outside_ring] = 0
     # 本機分解的圖層本來就和畫布同尺寸、同座標，「已貼回原圖」的檢查不適用
     reasons = judge(metrics, precomposite_check=source == "generated")
     if again and reasons:

@@ -1,6 +1,6 @@
 """發佈關卡彙整：逐項列出 PASS／FAIL／BLOCKED／NOT_TESTED 與證據。任何一項不是 PASS 就只能稱為候選版本。
 
-python scripts/release_gate.py [--gates docs/acceptance/v1.2.1/gates.json] [--out docs/acceptance/v1.2.1/RELEASE_GATE.md]
+python scripts/release/release_gate.py [--gates docs/acceptance/v1.2.1/gates.json] [--out docs/acceptance/v1.2.1/RELEASE_GATE.md]
 
 gates.json 記錄人工或 Agent 實際驗收過的關卡：{"關卡 id": {"status": ..., "evidence": [路徑...], "note": ...}}。
 證據檔不存在的關卡一律降為 NOT_TESTED；能由程式重算的關卡（OpenSpec、完整測試、安裝包內容）當場重算，不採信紀錄。
@@ -13,7 +13,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from character_to_spine import __version__  # noqa: E402
 
@@ -47,7 +47,7 @@ def check_openspec(change):
 def check_pytest(name):
     path = ROOT / "output" / "test_runs" / f"{name}.json"
     if not path.exists():
-        return "NOT_TESTED", f"沒有 {path.relative_to(ROOT)}（用 scripts/run_tests.py --name {name} 執行）"
+        return "NOT_TESTED", f"沒有 {path.relative_to(ROOT)}（用 scripts/release/run_tests.py --name {name} 執行）"
     d = json.loads(path.read_text(encoding="utf-8"))
     collected = {f"tests/{f.name}" for f in (ROOT / "tests").glob("test_*.py")}
     missing = sorted(collected - set(d["batches"]))

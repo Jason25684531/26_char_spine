@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.4.0（2026-11-29）— 只補動畫會露出的那一圈、圖層去雜訊、Walk／Shake（候選版本）
+
+### 新增
+- **露出範圍補圖**（`exposure.py`、`c2s expose`、流程新階段 `expose`）：逐格算出每個部件在交付動畫中實際露出的像素，圖層只留「原圖看得見的像素＋露出圈」，其餘透明。`masks/<部件>.exposed.png`、`expose/draft/`。
+- **`exposure_scope` 驗收項目**：補圖之後動畫或圖層順序改過就判 FAIL，要求重算。
+- **圖層去雜訊**（`cleanliness.py`、`layer_cleanliness` 驗收項目）：零碎小島歸給看得見的鄰居、部件範圍裡被前方部件蓋住的小洞補進範圍、緊貼前方部件的邊緣染色換回自己的顏色；四項量測有凍結門檻。
+- **Walk、Shake 動作**；`--motion` 可用逗號指定多個（`--motion happy,walk`）。半身角色回報不適用。
+- **生成工具用不了不計次數**：`c2s prepare --unavailable <部件> --reason`。匯入生成圖時只判露出圈；`gen_inputs/` 只標露出圈。
+- 人工補畫素材包的範圍改為露出圈；`repair_tasks.md` 與 `manual/<部件>/README.md` 寫明補圖適用的動畫。
+- 列人工時附上「把某根骨頭的幅度降到約 ×N 就不會露出」供參考（不套用）。
+- 工具：`scripts/release/check_layout.py`（目錄與命名規範）、`scripts/dev/motion_compare.py`（成品動畫對參考影片）、`scripts/dev/noise_survey.py`、`scripts/dev/manual_compare.py`（新舊規則並列）、`scripts/dev/md_to_pdf.py`。
+- 文件：`docs/USAGE.md`、`docs/CONVENTIONS.md`、`docs/reference/Character-to-Spine_Iteration_Report.md`（含 PDF）、`docs/motion/reference_ranges.json`。
+
+### 變更
+- **驗收規則（使用者同意，D-90）**：被遮面積超過 35% 不再直接列人工，改看露出圈補得好不好。人工部件數因此下降是換了規則，報告並列舊規則的數字。
+- **露出的補圖不再靠縮小動作處理**（D-92）：動作幅度維持設計值；補不好就列人工。
+- Happy 的頭髮關鍵影格整組延後 0.08 秒（原本比頭早，和參考影片相反）。
+- `scripts/` 分為 `release/` 與 `dev/`；`v131_batch.py` 改名 `batch.py`（每張圖可指定動作）、`v131_compare.py` 改寫為 `manual_compare.py`。
+- `.gitignore` 不再忽略 `docs/`、`openspec/`、`examples/`（D-96）。四份說明 PDF 移到 `docs/reference/`。
+- `README.md` 依現行流程重寫。
+
+### 移除
+- 沒有引用的腳本：`ownership_sheet`、`part_status`、`refpic_motion`、`refpic_sheet`、`refpic_summary`、`seethrough_sheet`、`v130_package`、`v130_overview`、`v130_batch`（與其測試）、`v12_compare`、`rejudge`、`repair_experiment`、`zoom_part`、`qa_slides`、`review_sheet`。
+
+### 未做
+- 備援 B1（成對部件鏡射）、B2（本機補圖模型，授權未確認，D-95）。
+- 網格變形、眨眼與表情、手肘手腕膝蓋關節。
+- 原生 `.spine` 驗證（仍需完整版 Spine）。
+
+### 驗收
+- 見 `docs/acceptance/v1.4.0/ACCEPTANCE_REPORT.md`。
+
 ## 1.3.1（2026-11-29）— 拆補圖品質：像素歸屬（候選版本）
 
 ### 新增
@@ -7,9 +39,9 @@
 - **材質檢查**（`material.py`）：改判像素與補圖候選都要符合部件材質；新策略 `seethrough-material`（只換抄自遮擋物的顏色）。
 - **同角色參考圖對位**（`reference.py`、`--reference`）：相似變換，原貌／輪廓／材質三項驗收，不連網。
 - **人工補畫素材包**（`manual_kit.py`、`manual/<部件>/`）。
-- **快取診斷**（`scripts/diagnose_candidates.py`）：顏色、結構、材質、輪廓四類證據。
-- **資源檢查與單 seed 優先**：記憶體不足不啟動分解（`ResourceShort`）；`scripts/v131_batch.py` 依試點結論啟動各類別、延後重試、三次 BLOCKED、可續跑。
-- **工項清單**（`scripts/checklist.py`）與保護測試（`tests/test_guardrails.py`：凍結門檻、動畫幅度、角色專用規則）。
+- **快取診斷**（`scripts/dev/diagnose_candidates.py`）：顏色、結構、材質、輪廓四類證據。
+- **資源檢查與單 seed 優先**：記憶體不足不啟動分解（`ResourceShort`）；`scripts/release/batch.py` 依試點結論啟動各類別、延後重試、三次 BLOCKED、可續跑。
+- **工項清單**（`scripts/release/checklist.py`）與保護測試（`tests/test_guardrails.py`：凍結門檻、動畫幅度、角色專用規則）。
 - `docs/ROADMAP.md`：拆補圖品質最優先；暫停 Web UI 與新動畫。
 
 ### 變更
@@ -27,11 +59,11 @@
 - **來源指紋**：每次匯入記錄 SHA-256，並在 `$CODEX_HOME/generated_images` 找相同檔案；找不到標「來源未驗證」。同一檔案重複匯入只算一次。
 - **退步保護**：新的通過結果比目前採用的差時不取代。
 - **部件邊界貼齊**（`refine_mask.py`，D-65）與下層縫隙偵測（`underlay_gaps`，D-66）。
-- **中斷續跑**：`c2s run --resume`（D-67）；`scripts/run_tests.py` 分批測試、檢查點、續跑、記憶體下限。
+- **中斷續跑**：`c2s run --resume`（D-67）；`scripts/release/run_tests.py` 分批測試、檢查點、續跑、記憶體下限。
 - **動畫壓力量測**（Layer 3）：`validate` 直接量交付的 Spine JSON 的腳下沉與循環接縫跳動，超過門檻為 FAIL。
 - **Spine Bridge 原型**：`c2s doctor`、`c2s spine import|open|sync`（匯入另存新版本、單一部件 PNG 原子替換並保留上一版）。Spine 偵測加入 Windows 安裝登錄。
 - **安裝**：`install.ps1`（檢查依賴、安裝 Skill 到 `~/.agents/skills`／`~/.claude/skills`、在 `%LOCALAPPDATA%\character-to-spine\runtime` 建共用執行環境、重複安裝、更新、`-Uninstall`）；啟動器優先使用共用執行環境。
-- `scripts/release_gate.py`：11 項發佈關卡彙整，沒有證據不得為 PASS。
+- `scripts/release/release_gate.py`：11 項發佈關卡彙整，沒有證據不得為 PASS。
 
 ### 變更
 - 融合對齊改為雙錨點：部件自己看得見的像素太少時，用被遮區周圍的整個畫面對齊與查核。
@@ -59,7 +91,7 @@
 - parts.json 選填 `motion_overrides`：自然語言「更活潑」「頭髮多擺」轉成倍率，接觸約束仍優先。
 - 品質檢查 `occluded`：舉起的手被頭髮、帽子蓋住（K-39），不觸發縮幅。
 - Skill：Codex 用法（`$character-to-spine`、專案 `.agents/skills/`）、生成式補圖流程、一句話修改、`references/generative-repair.md`。
-- 工具：`scripts/video_motion.py`（參考影片動作分析）、`scripts/repair_experiment.py`、`scripts/rejudge.py`、`scripts/v12_compare.py`。
+- 工具：`scripts/dev/video_motion.py`（參考影片動作分析）、`scripts/repair_experiment.py`、`scripts/rejudge.py`、`scripts/v12_compare.py`。
 
 ### 變更
 - Idle／Happy 模板依四支參考影片重寫（D-61）：Idle 1.3 秒、頭部起伏約 2.4%；Happy 蹲→起跳→落地緩衝→小彈跳，單手舉到水平以上 45° 左右交替。

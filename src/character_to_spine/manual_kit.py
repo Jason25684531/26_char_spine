@@ -51,6 +51,10 @@ def write(wd, entries, canvas, odir, prov):
         amodal = np.array(Image.open(am_path)) if am_path.exists() else None
         if vis is None or rep is None:
             continue
+        ring_path = masks / f"{name}.exposed.png"
+        ring = np.array(Image.open(ring_path)) if ring_path.exists() else None
+        if ring is not None and (ring > 0).any():  # 只需要補動畫會露出的那一圈，不是整個被遮區
+            rep = ring
         area = (vis > 0) | (rep > 0) | (amodal > 0 if amodal is not None else False)
         ys, xs = np.nonzero(area)
         if len(xs) == 0:
@@ -92,7 +96,9 @@ def write(wd, entries, canvas, odir, prov):
                   f"畫布 {w}x{h}，本資料夾所有圖片都是裁切框 x={x0}..{x1 - 1}、y={y0}..{y1 - 1}（寬 {x1 - x0}、高 {y1 - y0}）。", "",
                   "## 怎麼畫", "",
                   "1. 以 `best_candidate.png`（若有）或 `visible.png` 為底稿。",
-                  "2. 只在 `repair_mask.png` 白色範圍內畫；`visible.png` 的像素不要改。",
+                  "2. 只在 `repair_mask.png` 白色範圍內畫；`visible.png` 的像素不要改。"
+                  + ("白色範圍是動畫會露出的那一圈（" + "、".join(sorted(e["exposed"]["animations"])) + "）；"
+                     "之後要加新動作或加大幅度時，露出範圍會變大，需要再補。" if e.get("exposed", {}).get("px") else ""),
                   "3. `amodal_outline.png`：綠線＝自動推得的部件完整輪廓（參考），紅色＝要畫的範圍。" if amodal is not None else
                   "3. `amodal_outline.png`：紅色＝要畫的範圍。這個部件沒有可靠的完整輪廓，被遮住的形狀請依角色設計判斷。",
                   f"4. 放回整張畫布大小（{w}x{h}）的透明 PNG：左上角對齊 x={x0}、y={y0}。", "",

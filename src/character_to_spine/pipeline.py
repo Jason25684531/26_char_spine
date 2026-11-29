@@ -6,6 +6,7 @@ import hashlib
 from . import C2SError, NeedsInput, __version__, load_json, save_json
 from .analyzer import analyze
 from .animation_builder import build_animations
+from .exposure import expose
 from .image_processor import prepare
 from .preview import write_previews
 from .quality import refine
@@ -34,7 +35,7 @@ def resolve_workdir(image=None, workdir=None):
 
 # 階段：(名稱, 函式名稱, 完成後一定存在的輸出)。續跑時指紋相同且輸出還在才跳過
 STAGES = (("analyze", "analysis.json"), ("prepare", "metadata.json"), ("rig", "rig.json"), ("animate", "animations.json"),
-          ("refine", "quality/quality_report.json"), ("validate", "validation_report.json"),
+          ("expose", "expose/state.json"), ("refine", "quality/quality_report.json"), ("validate", "validation_report.json"),
           ("preview", "preview"), ("report", "report/visual_check.png"))
 
 
@@ -70,7 +71,7 @@ def _files(*paths):
 
 def run(image, motion="happy", workdir=None, parts=None, preset=None,
         spine_version=DEFAULT_SPINE_VERSION, spine_exe=None, resume=False, engine="auto", references=()):
-    """analyze → prepare → rig → animate → refine（含 export）→ validate → preview → report。缺資料時停在那一步並回報接續方式。
+    """analyze → prepare → rig → animate → expose → refine（含 export）→ validate → preview → report。缺資料時停在那一步並回報接續方式。
     resume：讀 run_state.json，跳過指紋相同（輸入與參數都沒變）而且輸出還在的階段；中斷後接續用。
     每個階段的指紋＝前一階段的指紋＋它自己的外部輸入，所以上游改了，下游一定重做。"""
     wd = resolve_workdir(image, workdir)
@@ -113,6 +114,7 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
         stage("prepare", "metadata.json", lambda: prepare(wd, engine=engine, references=references))
         stage("rig", "rig.json", lambda: build_rig(wd, preset))
         stage("animate", "animations.json", lambda: build_animations(wd, motion))
+        stage("expose", "expose/state.json", lambda: expose(wd))  # 被遮區只留動畫會露出的那一圈
         stage("refine", "quality/quality_report.json", lambda: refine(wd, motion, spine_version, spine_exe))  # 品質檢查與自我修正，結束時 export
         stage("validate", "validation_report.json", lambda: validate(wd))
         stage("preview", "preview", lambda: write_previews(wd))

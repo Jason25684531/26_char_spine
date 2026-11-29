@@ -2,7 +2,7 @@
 輸出到 docs/motion/frames/<ascii 代號>/：overview／seg<k>／loop<k>.png 取樣影格（標 t 秒與影格號，青色刻度＝畫面高 10%）、
 energy.png（逐格差能量＋新奇度＋分段線）、recurrence.png（自相似圖，平行對角線間距＝週期）、motion_map.png（亮＝會動）、
 track_<段名>.png（TRACK 部位的垂直位移，角色高 %）。分段＝自相似矩陣 checkerboard 新奇度峰值（Foote 2000）＋能量穿越門檻。
-python scripts/video_motion.py [影片資料夾，預設 Ref_pic/ref_video] [輸出資料夾，預設 docs/motion/frames]
+python scripts/dev/video_motion.py [影片資料夾，預設 Ref_pic/ref_video] [輸出資料夾，預設 docs/motion/frames]
 """
 import hashlib
 import json
@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CELL_H, SMALL = 240, 96  # 取樣格高度；算畫面差用的縮圖邊長
 NOV_S = 1.0              # 新奇度半寬（秒），要大於循環週期一半，否則每個來回都被切開
 MIN_SEG_S = 0.5          # 切點最短間隔（秒）

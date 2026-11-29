@@ -62,15 +62,19 @@ def test_small_occlusion_auto_repaired(built, synth):
     assert layer[ay + ah // 2 - body["y"], ax + aw - 1 - body["x"], 3] == 255
 
 
-def test_large_occlusion_needs_manual(built):
-    wd = built("synth_b")
+def test_large_occlusion_is_a_draft_until_the_exposed_ring_is_judged(tmp_path, synth, built):
+    """v1.4.0：被遮超過 35% 不再直接列人工。切圖後是不可靠的草稿；跑完流程後看動畫露出的那一圈補得好不好。"""
+    wd = tmp_path / "w"
+    analyze(synth("synth_b")[0], wd)
+    prepare(wd)
     hair = meta_parts(wd)["hair_back"]
-    assert hair["status"] == "needs_manual" and hair["hidden_ratio"] > MAX_AUTO_HIDDEN_RATIO
-    assert (wd / hair["file"]).exists()  # 仍有草稿圖層
-    assert [m["name"] for m in load_json(wd / "missing_parts.json")["needs_manual"]] == ["hair_back"]
-    tasks = (wd / "repair_tasks.md").read_text(encoding="utf-8")
-    assert "hair_back" in tasks and "c2s prepare --replace hair_back=" in tasks and "layers/hair_back.png" in tasks
-    assert "420x360" in tasks
+    assert hair["status"] == "auto_repaired" and hair["repair_reliable"] is False and hair["hidden_ratio"] > MAX_AUTO_HIDDEN_RATIO
+    assert (wd / hair["file"]).exists()
+    done = meta_parts(built("synth_b"))["hair_back"]
+    assert done["status"] == "auto_repaired" and done["exposed"]["reliable"] is True
+    assert load_json(built("synth_b") / "missing_parts.json")["needs_manual"] == []
+    tasks = (built("synth_b") / "repair_tasks.md").read_text(encoding="utf-8")
+    assert "只保留動畫會露出的一圈" in tasks and "換動作要重算" in tasks
 
 
 def test_fully_hidden_part(synth, tmp_path):
@@ -100,6 +104,7 @@ def _hashes(wd):
 
 def test_only_one_part(workcopy):
     wd = workcopy("synth_b")
+    prepare(wd)  # 回到切圖後的狀態（跑完整流程後，圖層已被 expose 裁成露出圈）
     before = _hashes(wd)
     mtimes = {p.name: p.stat().st_mtime_ns for p in (wd / "layers").glob("*.png")}
     r = prepare(wd, only="head")

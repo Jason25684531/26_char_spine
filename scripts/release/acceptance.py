@@ -1,6 +1,6 @@
 """新使用者驗收：在 repo 外的全新資料夾照 README 安裝 Skill zip，放一張未參與開發的圖片，用一句話啟動真正的 Claude Code。
 
-python scripts/acceptance.py <圖片> [--slash] [--name <資料夾名>]
+python scripts/release/acceptance.py <圖片> [--slash] [--name <資料夾名>]
 
 安裝與 README 相同（PowerShell Expand-Archive 到 .claude\\skills）；PATH 移除本專案、不載入使用者層設定與 MCP。
 紀錄（stream-json、判定、最後回覆）存到 output/acceptance/<名稱>/，沙盒保留供檢查輸出。
@@ -13,8 +13,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_skill import __version__  # noqa: E402
 from generalization import claude_session, skill_evidence  # noqa: E402
 

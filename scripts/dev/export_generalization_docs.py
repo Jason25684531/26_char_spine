@@ -1,6 +1,6 @@
 """把泛化測試的證據複製到 docs/generalization/<案例>/（output/ 不進版控）。
 
-python scripts/export_generalization_docs.py
+python scripts/dev/export_generalization_docs.py
 
 每個案例：最終與基準的視覺驗收圖、分層預覽、happy 動畫預覽、自我修正採用輪的異常影格、修補優先順序與對照圖、
 修補任務、驗證報告。idle 預覽留在 output/（可由 run 重建）。這裡的圖縮小並轉 256 色，sha256 與
@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "output" / "generalization"
 DOCS = ROOT / "docs" / "generalization"
 

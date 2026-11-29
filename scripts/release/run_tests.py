@@ -1,7 +1,7 @@
 """分批執行自動化測試：一個測試檔一批，每批寫檢查點，可續跑；可用記憶體低於下限時先存進度再停。
 
-python scripts/run_tests.py --name v1.2.1            從頭跑
-python scripts/run_tests.py --name v1.2.1 --resume   只跑還沒通過的批次
+python scripts/release/run_tests.py --name v1.2.1            從頭跑
+python scripts/release/run_tests.py --name v1.2.1 --resume   只跑還沒通過的批次
 結束碼：0 全部通過、1 有失敗、75 因記憶體不足停止（進度已存，之後用 --resume 接續）。
 檢查點：output/test_runs/<名稱>.json（每批的通過數、失敗清單、秒數、開始與結束時的系統可用記憶體）。
 """
@@ -55,7 +55,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
     ap.add_argument("--resume", action="store_true")
-    ap.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
+    ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
     ap.add_argument("--min-free-mb", type=int, default=400, help="開始下一批前的可用記憶體下限")
     a = ap.parse_args()
     root = Path(a.root)
@@ -74,7 +74,7 @@ def main():
             state["stopped"] = "low_memory"
             save()
             print(f"可用記憶體 {free_mb()} MB 低於下限 {a.min_free_mb} MB，已存進度並停止。"
-                  f"之後接續：python scripts/run_tests.py --name {a.name} --resume")
+                  f"之後接續：python scripts/release/run_tests.py --name {a.name} --resume")
             return 75
         state["batches"][rel] = {"status": "running"}  # 這一批執行中被終止時，續跑會重跑它
         save()

@@ -1,11 +1,11 @@
-"""快取診斷（scripts/diagnose_candidates.py）：不只看顏色；顏色相近但畫了遮擋物的輪廓、碎片、或抄了遮擋物都判為模型問題。"""
+"""快取診斷（scripts/dev/diagnose_candidates.py）：不只看顏色；顏色相近但畫了遮擋物的輪廓、碎片、或抄了遮擋物都判為模型問題。"""
 import importlib.util
 from pathlib import Path
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("diagnose", ROOT / "scripts" / "diagnose_candidates.py")
+spec = importlib.util.spec_from_file_location("diagnose", ROOT / "scripts" / "dev" / "diagnose_candidates.py")
 diag = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(diag)
 

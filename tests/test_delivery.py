@@ -4,7 +4,7 @@ from pathlib import Path
 
 from pptx import Presentation
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).parents[1] / "scripts" / "release"))
 from package_deliverables import package  # noqa: E402
 
 DIRS = ["00_Skill_v1.0", "01_Original_Images", "02_Layered_Assets", "03_Spine_Project", "04_Animation_Preview",

@@ -33,6 +33,14 @@ FROZEN = {
     "validator.HAPPY_MIN_SECONDS": 2.0,
     "validator.FOOT_SINK_MAX": 0.2,
     "validator.LOOP_JUMP_MAX": 0.5,
+    # v1.4.0：圖層雜訊門檻（docs/acceptance/v1.4.0/noise_survey.md、DECISIONS D-93）與露出圈的取樣、餘量
+    "cleanliness.LIMITS.islands": 2,
+    "cleanliness.LIMITS.pinholes": 2,
+    "cleanliness.LIMITS.fringe_px": 3.5,
+    "cleanliness.LIMITS.bleed": 0.10,
+    "exposure.FPS": 30,
+    "exposure.MARGIN_FRAC": 0.01,
+    "exposure.MARGIN_MIN": 4,
 }
 
 # 每個模板、每個 role 的 rotate（度）／translate（角色高度比例）關鍵影格最大絕對值，motion = 1
@@ -42,6 +50,9 @@ AMPLITUDE = {
     "HAPPY": {("hip", "translate"): 0.115, ("body", "rotate"): 4, ("head", "rotate"): 10, ("arm", "rotate"): 135,
               ("leg", "rotate"): 12, ("arm_strum", "rotate"): 135, ("hair", "rotate"): 8, ("prop", "rotate"): 8,
               ("accessory", "rotate"): 5},
+    # v1.4.0 新增（對照 bandicam 與 亡灵角色 的 sway 段，docs/motion/reference_analysis.md）
+    "WALK": {("hip", "translate"): 0.025, ("leg", "rotate"): 12, ("hair", "rotate"): 8, ("head", "rotate"): 2},
+    "SHAKE": {("body", "rotate"): 5, ("head", "rotate"): 9.5, ("hair", "rotate"): 7},
     "HAPPY_BUST": {("hip", "translate"): 0.0575, ("head", "rotate"): 10, ("arm", "rotate"): 135,
                    ("arm_strum", "rotate"): 135, ("hair", "rotate"): 8, ("prop", "rotate"): 8, ("accessory", "rotate"): 5},
 }

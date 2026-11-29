@@ -1,10 +1,12 @@
-"""v1.3.1 批次：依各類別試點的結論決定處理方式，一次一張，記憶體不足時不啟動、稍後再試，中斷後只處理沒完成的圖。
+"""批次驗收：依各類別試點的結論決定處理方式，一次一張，記憶體不足時不啟動、稍後再試，中斷後只處理沒完成的圖。
 
-python scripts/v131_batch.py --config docs/acceptance/v1.3.1/batch.json --out output/v131/new [--wait 120]
+python scripts/release/batch.py --config docs/acceptance/v1.4.0/batch.json --out output/v1.4.0/acceptance [--wait 120]
 
 batch.json（驗收資料，由 Agent 依實際看圖填寫，不寫在程式裡）：
   {"categories": {"<類別>": {"pilot": "<試點圖>", "improved": true|false|null}},
-   "images": [{"image": "<圖>", "category": "<類別>", "references": ["<同角色圖>", ...]}]}
+   "images": [{"image": "<圖>", "category": "<類別>", "motion": "happy,walk", "references": ["<同角色圖>", ...]}]}
+
+- motion：這張圖要做的動作（預設 happy；idle 一律包含）。
 - improved 為 null（試點還沒有目視結論）：該類別不啟動（試點先行），記 NOT_STARTED。
 - improved 為 false：該類別不跑 See-through（高成本分解），以 --engine legacy 處理並註明「該類無提升」。
 - improved 為 true：--engine auto。
@@ -18,15 +20,16 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from character_to_spine import load_json, save_json  # noqa: E402
 from character_to_spine.gen_repair import MAX_ATTEMPTS  # noqa: E402
 
 RESOURCE_MARK = "可用記憶體不足"  # seethrough.ResourceShort 的訊息開頭
 
 
-def run_one(image, wd, engine, references=()):
-    cmd = [sys.executable, "-m", "character_to_spine.cli", "run", str(image), "-w", str(wd), "--engine", engine, "--resume"]
+def run_one(image, wd, engine, references=(), motion="happy"):
+    cmd = [sys.executable, "-m", "character_to_spine.cli", "run", str(image), "-w", str(wd), "--engine", engine, "--resume",
+           "--motion", motion]
     for r in references:
         cmd += ["--reference", str(r)]
     t0 = time.time()
@@ -107,7 +110,8 @@ def main(argv=None, runner=run_one, sleep=time.sleep):
             jobs.append(item)
     save()
     wd = {key_of(i): out / key_of(i) for i in jobs}
-    _stage(jobs, key_of, "base", lambda i: runner(i["image"], wd[key_of(i)], engine_for(cfg, i)[0]), state, save, sleep, a.wait)
+    motion = lambda i: {"motion": i["motion"]} if "motion" in i else {}  # 沒指定就用 run_one 的預設
+    _stage(jobs, key_of, "base", lambda i: runner(i["image"], wd[key_of(i)], engine_for(cfg, i)[0], **motion(i)), state, save, sleep, a.wait)
 
     def with_reference(item):
         refs = [wd[Path(r).stem] for r in item.get("references", [])
@@ -117,7 +121,7 @@ def main(argv=None, runner=run_one, sleep=time.sleep):
             st["references_used"] = []
             return None
         st["references_used"] = [str(r) for r in refs]
-        return runner(item["image"], wd[key_of(item)], "auto", refs)
+        return runner(item["image"], wd[key_of(item)], "auto", refs, **motion(item))
 
     _stage([i for i in jobs if state["images"][key_of(i)].get("base") == "done"], key_of, "with_reference", with_reference,
            state, save, sleep, a.wait)

@@ -1,8 +1,8 @@
 ---
 name: character-to-spine
-description: 把一張人形／Q 版 2D 角色圖片（PNG/JPG）自動做成 Spine 骨架動畫：分析角色、拆成透明分層 PNG、補被遮住的部分、建立骨架、產生 Idle 與 Happy 動畫、逐格品質檢查，輸出 Spine JSON、動畫預覽與人工補畫清單。Use when the user wants to 拆圖、拆補圖、分層、綁骨架、做 Spine 動畫或 Idle／Happy 動畫 for a character image, or mentions Character-to-Spine, c2s, parts.json.
+description: 把一張人形／Q 版 2D 角色圖片（PNG/JPG）自動做成 Spine 骨架動畫：分析角色、拆成透明分層 PNG、補被遮住的部分、建立骨架、產生 Idle／Happy（可加 Walk、Shake）動畫、逐格品質檢查，輸出 Spine JSON、動畫預覽與人工補畫清單。Use when the user wants to 拆圖、拆補圖、分層、綁骨架、做 Spine 動畫或 Idle／Happy／Walk／Shake 動畫 for a character image, or mentions Character-to-Spine, c2s, parts.json.
 metadata:
-  version: "1.3.1"
+  version: "1.4.0"
 ---
 
 # Character-to-Spine
@@ -32,14 +32,16 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
 - 回報狀態只用 PASS／FAIL／BLOCKED／NOT_TESTED，以 `validation_report.json` 的每一項為準，不要看結束碼就說成功。
 - `BLOCKED`、`NOT_TESTED` 不是完成。`.spine` 專案需要完整版 Spine，沒有就照實回報 BLOCKED，其餘輸出照常交付。
 - 預覽 GIF 是 **Python Simulation Preview**，不是 Spine 算圖，回報時要這樣稱呼。
-- 自動補上的區域只是草稿。`needs_manual` 的部件要列給使用者，不能說已修好。
+- 被遮住的區域只補了**交付動畫會露出的那一圈**，其餘是透明的。回報時一定要說明：補圖只對這次產生的動畫有效，新增動作、加大幅度、改圖層順序或單獨使用圖層之前要重跑 `c2s run --resume`。
+- `needs_manual` 的部件要列給使用者，不能說已修好。不要為了讓露出消失而縮小動作或改圖層順序。
 - 只看這張圖本身判斷部件，不要讀專案裡其他角色的 `parts.json` 或輸出。
 
 ## 流程
 
 1. **分析**：`c2s analyze <圖片>`。沒有 parts.json 時結束碼 2，工作目錄 `output/<圖名>/` 會有 `grid_overlay.png`（原圖加上每 50px 一條、標了座標的格線）。
 2. **寫 parts.json**：先讀 `references/parts-format.md`，再開 `grid_overlay.png` 看圖，寫出圖片旁的 `<圖名>.parts.json`。超出支援範圍時照該文件宣告 `unsupported`。
-3. **跑完整流程**：`c2s run <圖片> --resume`（預設產生 Idle 與 Happy）。`--resume` 會跳過輸入沒變、輸出還在的階段，被中斷後用同一條指令接續，不必從頭來。依序執行切圖、補圖、骨架、動畫、逐格品質檢查與自動修正（最多 3 輪）、Spine JSON 匯出、驗證、預覽、報告。
+3. **跑完整流程**：`c2s run <圖片> --resume`（預設產生 Idle 與 Happy）。`--resume` 會跳過輸入沒變、輸出還在的階段，被中斷後用同一條指令接續，不必從頭來。依序執行切圖、補圖草稿、骨架、動畫、**露出範圍**（被遮區只留動畫會露出的那一圈，並清理圖層雜訊）、逐格品質檢查與自動修正（最多 3 輪）、Spine JSON 匯出、驗證、預覽、報告。
+   - 要其他動作時加 `--motion`，多個以逗號分隔：`--motion happy,walk`（Walk＝原地踏步，適合全身、手上捧著或抱著東西的角色）、`--motion happy,shake`（Shake＝左右搖擺）。Idle 一律包含。半身角色沒有腿，Walk、Shake 會回報不適用（結果的 `not_applicable`），照實告訴使用者。
    - 結束碼：0 完成（仍要看驗證報告）、1 失敗（看 `c2s_error.log`）、2 還缺資料（照 `message` 補上再跑）、3 宣告超出範圍（回報原因，不要宣稱成功）。
    - 預設 `--engine auto`：本機裝了 See-through（`c2s doctor` 的 See-through 為 PASS）時，第一次處理一張圖會先做圖層分解（8 GB 顯卡約 10 分鐘，之後有快取），並依圖層內容判定構圖（全身、截切式、半身）。詳見下一節。
 4. **檢查切圖**：開 `layer_preview.png`，三欄是原圖、圖層重組（洋紅＝不屬於任何角色部件、已自動收進 `fx` 圖層的像素）、部件外框與 pivot。
@@ -51,7 +53,8 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
    - 關節位置合理：肩、脖子、髖部轉動時，肢體沒有繞著手肘、手腕或部件中央轉。
    - 手與道具：拿著的東西跟著手、抱著的樂器帶著雙手，接觸點（實心點在空心圈中央）沒有分開。
    - 前後順序：舉起的手沒有鑽到頭髮、帽子後面消失（z 太小），抬手後原位置沒有露出透明的洞。
-   - 沒有明顯破圖：`gap` 擴大兩個部件的重疊；`attach` 檢查 pivot；`exposure` 是草稿露出，已列入補畫清單。
+   - 沒有明顯破圖：`gap` 擴大兩個部件的重疊；`attach` 檢查 pivot；`exposure` 是補得不可靠的那一圈露出來了，已列入補畫清單（動作不會因此被縮小）。
+   - 圖層乾淨：`validation_report.json` 的 `layer_cleanliness` 要是 PASS（零碎小島、小破洞、半透明邊緣、邊緣染色）。FAIL 時它會指出部件與項目，多半是 parts.json 的範圍把別的部件包進來了。
    - 坐姿、躺姿或只剩整體跳動：Happy 模板是站姿跳躍，照實告訴使用者不適用，不要說成功。
    - 開 `preview/*.gif`，用正常速度連續看 3 個循環：循環接起來的地方沒有停頓或跳動、腳沒有沉進地面、頭髮與裙擺比身體晚一點才擺。再慢慢看一次。數值檢查通過不代表畫面合格，兩者在回報中分開寫。
    - `unresolved` 有 `occluded`：舉起的手鑽到頭髮或帽子後面。改 parts.json 的 `z`（手臂放到頭髮前面，或把擋住的髮束拆成獨立部件放到手臂後面），不要縮小動作。
@@ -59,9 +62,23 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
 7. **回報**：用使用者提問的語言寫（中文提問就整份用中文，包括表格與中途的進度說明，檔名、部件名稱是英文也一樣），固定包含：
    - 整體狀態，以及 `validation_report.json` 每一項的狀態。
    - 輸出位置：`layers/`（分層 PNG）、`spine/character.json`（Spine JSON）、`preview/*_python_simulation_preview.gif`、`validation_report.json`、`report/visual_check.png`。
-   - 需要人工補畫的部件，依 `report/repair_priority.md` 的優先順序，附 `report/repair_<部件>.png`（原圖、目前圖層、動畫中露出最多的三格對照）、`repair_masks/`（自動補上的區域）與 `repair_tasks.md`（文字版待修清單）的位置。
+   - 這次產生了哪些動畫，以及「補圖只對這些動畫有效」（`validation_report.json` 的 `exposure_scope`）。
+   - 需要人工補畫的部件，依 `report/repair_priority.md` 的優先順序，附 `report/repair_<部件>.png`（原圖、目前圖層、動畫中露出最多的三格對照）、`manual/<部件>/`（素材包：要畫的範圍只有露出的那一圈）與 `repair_tasks.md`（文字版待修清單）的位置。原因裡若寫了「把某根骨頭的幅度降到約 ×N 就不會露出」，照實轉述，讓使用者決定要補畫還是降幅度；你不要自己降。
    - 修好後的匯回方式：把修好的 PNG 給你，你執行 `c2s prepare --replace <部件>=<修好的.png>` 再 `c2s run <圖片>`。
    - 你在第 5 步看到、但自動檢查沒抓到的問題。
+
+## 只補動畫會露出的那一圈（v1.4.0）
+
+被前面部件擋住的區域（臉後面的頭髮、吉他後面的身體）原圖沒有畫，整塊重建目前做不到可交付的品質。`c2s run` 的做法：
+
+1. 切圖時先把整個被遮區補成草稿（`expose/draft/`）。
+2. 動畫產生後，逐格（30 fps 加全部關鍵影格）找出每個部件實際從前面圖層後面露出的像素，外加接縫餘量，得到露出圈（`masks/<部件>.exposed.png`）。
+3. 圖層只留「原圖看得見的像素＋露出圈」，其餘透明。原圖看得見的像素不會被改動。
+4. 露出圈補得可靠（紋理單純、輪廓沒有露出太多）→ 自動通過；不可靠而且露出超過門檻 → `needs_manual`，素材包只要求補那一圈。
+
+補那一圈的來源依序是：部件自己的邊緣往內延伸 → See-through 圖層（有安裝時）→ 使用者同意時用 Codex 內建 `image_gen`（見「生成式補圖」）→ 人工補畫。前一個可靠就不會用到後一個。
+
+`c2s expose` 可以單獨重算（改了動畫之後）。`validate` 的 `exposure_scope` 為 FAIL 表示動畫或圖層順序在補圖之後改過，要重跑 `c2s run --resume`。
 
 ## 本機拆補圖（See-through）
 
@@ -85,7 +102,7 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
 
 ## 生成式補圖（使用者主動要求時，且有內建 image_gen）
 
-v1.3.0 起預設不使用。只有使用者主動要求用雲端生成補某個部件時才做。被大面積遮住的部件（`missing_parts.json` 的 `needs_manual`，例如吉他後面的身體、裙子下的腿）可以用 Codex 內建的 `image_gen` 補畫。只有你的工具清單裡真的有內建 `image_gen` 時才做；沒有（例如在 Claude Code）就跳過這一節，照上面的流程回報人工補畫清單。不要改用 CLI、API Key、付費 API 或其他模型，也不要叫使用者選模型。
+v1.3.0 起預設不使用。只有使用者主動要求或已明確同意用雲端生成時才做，而且只用在本機方法補不好的部件（`missing_parts.json` 的 `needs_manual`）。`c2s run` 之後，`gen_inputs/<部件>.png` 標成洋紅的只有動畫會露出的那一圈，生成工具只需要補那一圈；匯入時也只判定那一圈。只有你的工具清單裡真的有內建 `image_gen` 時才做；沒有（例如在 Claude Code）就跳過這一節，照上面的流程回報人工補畫清單。不要改用 CLI、API Key、付費 API 或其他模型，也不要叫使用者選模型。
 
 每個部件都照這個循環做：**觀察 → 診斷 → 換策略 → 生成 → 驗證 → 撤回或採用**。次數由 c2s 記在 `provenance.json`，中斷也算一次，不會因為重開對話而歸零。
 
@@ -103,15 +120,18 @@ v1.3.0 起預設不使用。只有使用者主動要求用雲端生成補某個�
 6. **退步保護**：新的通過結果比目前採用的差時，c2s 自動保留舊的。實際看起來新結果較差時，`c2s prepare --rollback <部件>` 回到上一個成果。
 7. 全部部件處理完後執行 `c2s run <圖片> --resume`，照第 4～7 步檢查與回報。回報列出每個部件的結果（`ai_repaired` 且目視 pass／人工補畫）、用了幾次、每次失敗的原因。
 8. **重開**：次數用完的部件只有在使用者明確要求、或你有實質不同的新方法時才能 `c2s prepare --reopen <部件> --reason "<理由>"`。理由會留在紀錄裡。
+9. **工具用不了**（`image_gen` 不存在、沒登入、額度用完、連不上）：這不是「補不好」。執行 `c2s prepare --unavailable <部件> --reason "<原因>"`，它會撤回剛登記的那一次、不計次數。不要停下來等使用者，直接把該部件列為人工補畫並照常回報其他部件。
+10. **三次都補不好**：三次要用實質不同的做法（只給局部裁切 → 附同角色其他姿勢的圖當參考 → 只畫部件本身）。用完就列人工補畫：`manual/<部件>/` 的素材包只要求補露出的那一圈。流程照常完成並交付其他部件，該張圖回報為未通過，不要整批停住。
 
 ## 使用者用一句話修改
 
 - 「只要拆補圖」：`c2s analyze` → 寫 parts.json → `c2s prepare` → 生成式補圖（如上）→ 回報圖層，不建骨架與動畫。
 - 「重新補齊某個部件，其他保持不變」「修正右手的補圖」：只對那個部件做生成式補圖第 2～6 步（次數已用完時，使用者這句話就是重開的理由），再 `c2s run <圖片> --resume`。其他部件的圖層檔案不會改變。
+- 「加一段走路」「原地踏步」：`c2s run <圖片> --resume --motion happy,walk`。「左右搖」「搖擺」：`--motion happy,shake`。動作變多，露出範圍會變大，可能多出要補的部件，照實回報。
 - 「動作更活潑」「頭髮多擺一點」「Idle 小一點」：在 parts.json 寫 `motion_overrides`（見 `references/parts-format.md`），再 `c2s run`。回報調整前後的倍率；有破圖時照實說，不要自己把倍率改回去。
 - 「輸出 Spine 動畫專案」：`c2s spine import`，會另存成 `spine/projects/character_vNNN.spine`，不覆蓋既有的版本。沒有完整版 Spine（試用版、找不到）時回報 BLOCKED，只交付 Spine JSON，不要把 JSON 或 GIF 稱為 Spine 原始專案。
 - 「開啟 Spine 預覽」：`c2s spine open`（開最新版本的專案）。沒有專案時說明原因，改給 `preview/*.gif`（Python Simulation Preview）。
 - 「只更新右手的圖」等只改圖片、尺寸不變的修改：改好圖層後 `c2s spine sync --part <部件>`，只替換該部件的 PNG（上一版保留在 `spine/history/`，`--restore` 可還原），Spine 會自動重新載入圖片。骨架或動畫的修改要重新 `c2s spine import` 產生新版本，使用者在舊版本手動改的關鍵影格需要人工搬過去，回報時要說明。
 - 「檢查環境」或任何指令因環境失敗：`c2s doctor`。
 
-分步指令（同一個工作目錄，後面的指令不必再帶圖片）：`c2s analyze <圖片>` → `c2s prepare` → `c2s rig` → `c2s animate --motion happy` → `c2s refine` → `c2s validate` → `c2s preview`。平常直接用 `c2s run`。任何指令都可加 `--workdir <目錄>`。有完整版 Spine 時，設定環境變數 `SPINE_EXE` 指向 `Spine.com`，`c2s run` 會一併建立 `.spine` 專案。
+分步指令（同一個工作目錄，後面的指令不必再帶圖片）：`c2s analyze <圖片>` → `c2s prepare` → `c2s rig` → `c2s animate --motion happy` → `c2s expose` → `c2s refine` → `c2s validate` → `c2s preview`。`c2s prepare` 會把圖層還原成草稿，之後一定要重跑 `c2s expose`（或直接 `c2s run --resume`）。平常直接用 `c2s run`。任何指令都可加 `--workdir <目錄>`。有完整版 Spine 時，設定環境變數 `SPINE_EXE` 指向 `Spine.com`，`c2s run` 會一併建立 `.spine` 專案。

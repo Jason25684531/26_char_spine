@@ -1,6 +1,6 @@
 """組出可安裝的 Skill 套件：skills/character-to-spine/ + Python Core 的 wheel + 版本釘選。
 
-python scripts/build_skill.py    → dist/character-to-spine/ 與 dist/character-to-spine-skill-v<版本>.zip
+python scripts/release/build_skill.py    → dist/character-to-spine/ 與 dist/character-to-spine-skill-v<版本>.zip
 解壓後的 character-to-spine/ 資料夾放進 ~/.claude/skills/ 或 <專案>/.claude/skills/ 即可使用。
 """
 import shutil
@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from character_to_spine import __version__  # noqa: E402
 

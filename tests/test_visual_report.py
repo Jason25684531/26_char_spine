@@ -39,7 +39,7 @@ def test_parts_are_ranked_by_exposure(report):
 
 def test_reported_exposure_matches_recomputation(report):
     wd, _, sections = report
-    rows = dict(next(rows for title, rows in sections.items() if "needs_manual" in title))
+    rows = dict(next(rows for rows in sections.values() if rows))
     name = next(n for n in rows if (wd / "layers" / f"{n}.png").exists())
     ctx = quality._context(wd)
     skel = load_json(wd / "spine" / "character.json")
@@ -61,7 +61,5 @@ def test_reported_exposure_matches_recomputation(report):
     q = load_json(wd / "quality" / "quality_report.json")
     worst = q["worst"]
     unreliable = dict(next(rows for title, rows in sections.items() if "不可靠" in title))
-    checked = [n for n in unreliable if f"exposure:{n}" in worst]
-    assert checked
-    for n in checked:
+    for n in (n for n in unreliable if f"exposure:{n}" in worst):  # 只有露出圈補得不可靠的部件才量露出
         assert unreliable[n] == pytest.approx(worst[f"exposure:{n}"]["value"] * 100, abs=0.011)

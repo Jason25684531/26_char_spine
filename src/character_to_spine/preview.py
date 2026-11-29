@@ -71,17 +71,29 @@ def world_matrices(skel, animation=None, t=0.0):
     return world
 
 
-def warp_slots(skel, images_dir, canvas, origin, animation=None, t=0.0, scale=1.0, cache=None, masks_dir=None):
-    """依繪製順序（由後到前）逐一產生 (slot 名稱, 變形後的預乘 RGBA float32, 變形後的補圖遮罩 0~1 或 None)。
-    canvas=(w, h)，origin=骨架原點在畫布上的像素位置（已含 scale）。cache 可跨影格重用已讀取的圖片。"""
-    w, h = canvas
-    cache = {} if cache is None else cache
+def slot_frames(skel, origin, animation=None, t=0.0, scale=1.0):
+    """依繪製順序（由後到前）產生 (slot 名稱, 附件名稱, 附件本地座標 → 畫布像素的 3x3 矩陣)。"""
     world = world_matrices(skel, animation, t)
     to_canvas = np.array([[scale, 0, origin[0]], [0, -scale, origin[1]], [0, 0, 1]])  # Spine y 向上 → 影像 y 向下
     skin = skel["skins"][0]["attachments"]
     for slot in skel["slots"]:
         name = slot["attachment"]
         att = skin[slot["name"]][name]
+        yield slot["name"], name, to_canvas @ world[slot["bone"]] @ _matrix(
+            att.get("x", 0), att.get("y", 0), att.get("rotation", 0), att.get("scaleX", 1), att.get("scaleY", 1))
+
+
+def image_to_canvas(frame, iw, ih):
+    """圖片像素（左上原點、y 向下）→ 畫布像素的 2x3 矩陣。frame 來自 slot_frames。"""
+    return (frame @ np.array([[1, 0, -iw / 2], [0, -1, ih / 2], [0, 0, 1]]))[:2]
+
+
+def warp_slots(skel, images_dir, canvas, origin, animation=None, t=0.0, scale=1.0, cache=None, masks_dir=None):
+    """依繪製順序（由後到前）逐一產生 (slot 名稱, 變形後的預乘 RGBA float32, 變形後的補圖遮罩 0~1 或 None)。
+    canvas=(w, h)，origin=骨架原點在畫布上的像素位置（已含 scale）。cache 可跨影格重用已讀取的圖片。"""
+    w, h = canvas
+    cache = {} if cache is None else cache
+    for slot, name, frame in slot_frames(skel, origin, animation, t, scale):
         if name not in cache:
             img = np.array(Image.open(Path(images_dir) / f"{name}.png").convert("RGBA")).astype(np.float32)
             img[..., :3] *= img[..., 3:4] / 255  # 先乘 alpha 再變形，邊緣才不會出現黑邊
@@ -89,12 +101,8 @@ def warp_slots(skel, images_dir, canvas, origin, animation=None, t=0.0, scale=1.
             mask = np.array(Image.open(mp).convert("L")).astype(np.float32) / 255 if mp and mp.exists() else None
             cache[name] = (img, mask)
         img, mask = cache[name]
-        ih, iw = img.shape[:2]
-        # 圖片像素（左上原點、y 向下）→ 附件本地座標（中心原點、y 向上）
-        to_local = np.array([[1, 0, -iw / 2], [0, -1, ih / 2], [0, 0, 1]])
-        m = (to_canvas @ world[slot["bone"]] @ _matrix(att.get("x", 0), att.get("y", 0), att.get("rotation", 0),
-                                                        att.get("scaleX", 1), att.get("scaleY", 1)) @ to_local)[:2]
-        yield (slot["name"], cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_LINEAR),
+        m = image_to_canvas(frame, img.shape[1], img.shape[0])
+        yield (slot, cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_LINEAR),
                cv2.warpAffine(mask, m, (w, h), flags=cv2.INTER_LINEAR) if mask is not None else None)
 
 

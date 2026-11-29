@@ -63,6 +63,11 @@ def _status(wd):
     return {e["name"]: e["status"] for e in load_json(wd / "metadata.json")["parts"]}
 
 
+def _draft(wd, name):
+    e = next(e for e in load_json(wd / "metadata.json")["parts"] if e["name"] == name)
+    return e["status"] == "auto_repaired" and e["repair_reliable"] is False and e["hidden_ratio"] > 0.35
+
+
 def _canvas(wd, name):
     e = next(e for e in load_json(wd / "metadata.json")["parts"] if e["name"] == name)
     out = np.zeros((SIZE[1], SIZE[0], 4), np.uint8)
@@ -73,7 +78,7 @@ def _canvas(wd, name):
 def test_legacy_engine_lists_occluded_body_as_manual(scene):
     _, wd = scene
     prepare(wd, engine="legacy")
-    assert _status(wd)["body"] == "needs_manual"
+    assert _draft(wd, "body")  # 被遮超過 35%：整塊補的只是草稿，之後由 expose 裁成露出圈再判定
     assert "seethrough" not in load_json(wd / "metadata.json")
 
 
@@ -101,7 +106,7 @@ def test_legacy_after_auto_still_equals_v121(scene):
     prepare(wd)  # auto 採用了 See-through 的身體
     assert _status(wd)["body"] == "st_repaired"
     prepare(wd, engine="legacy")
-    assert _status(wd)["body"] == "needs_manual"
+    assert _draft(wd, "body")
     assert {p.name: p.read_bytes() for p in (wd / "layers").glob("*.png")} == before
 
 

@@ -8,10 +8,11 @@ from pathlib import Path
 from . import C2SError, NeedsInput, __version__, pipeline, spine_bridge
 from .analyzer import analyze
 from .doctor import doctor
-from .animation_builder import MOTIONS, build_animations
+from .animation_builder import MOTIONS, build_animations, parse_motions
 from . import gen_repair
 from .image_processor import ENGINES, grant_consent, prepare
 from .preview import write_previews
+from .exposure import expose
 from .quality import refine
 from .rig_builder import PRESETS, build_rig
 from .spine_exporter import DEFAULT_SPINE_VERSION, export
@@ -51,6 +52,7 @@ def _parser():
     s.add_argument("--reopen", metavar="NAME", help="已達上限的部件重新計次（必須附 --reason）")
     s.add_argument("--reason", help="--reopen 的理由，會寫入來源紀錄")
     s.add_argument("--rollback", metavar="NAME", help="這個部件回到上一個通過的生成成果")
+    s.add_argument("--unavailable", metavar="NAME", help="生成工具用不了（沒安裝、沒登入、額度用完）：不計次數，附 --reason")
     s.add_argument("--engine", default="auto", choices=list(ENGINES), help="拆補圖引擎（見 c2s run --help）")
     s.add_argument("--reference", action="append", default=[], metavar="WORKDIR",
                    help="同角色、已處理過的工作目錄（可重複）：被遮住的部件以它看得見的像素對位補上，只在本機處理")
@@ -67,7 +69,9 @@ def _parser():
     s.add_argument("--preset", default=None, choices=list(PRESETS))
 
     s = cmd("animate", "產生動畫關鍵影格（一律包含 idle）")
-    s.add_argument("--motion", default="happy", choices=MOTIONS)
+    s.add_argument("--motion", default="happy", type=_motions, help="idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
+
+    cmd("expose", "被遮住的區域只保留動畫會露出的那一圈（需先 animate）")
 
     s = cmd("export", "輸出 Spine JSON，並嘗試用 Spine CLI 建立 .spine")
     s.add_argument("--format", default="spine", choices=["spine"])
@@ -75,7 +79,7 @@ def _parser():
     s.add_argument("--spine-exe", help="Spine.com 路徑（預設讀環境變數 SPINE_EXE 或自動尋找）")
 
     s = cmd("refine", "逐格檢查動畫品質並自動修正動作幅度（最多 3 輪），結束時 export")
-    s.add_argument("--motion", default="happy", choices=MOTIONS)
+    s.add_argument("--motion", default="happy", type=_motions, help="idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
     s.add_argument("--spine-version", default=DEFAULT_SPINE_VERSION)
     s.add_argument("--spine-exe")
 
@@ -91,7 +95,7 @@ def _parser():
     s.add_argument("--spine-exe")
 
     s = cmd("run", "一次跑完整個流程", "required")
-    s.add_argument("--motion", default="happy", choices=MOTIONS)
+    s.add_argument("--motion", default="happy", type=_motions, help="idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
     s.add_argument("--parts")
     s.add_argument("--preset", default=None, choices=list(PRESETS), help="預設依 parts.json 或圖片構圖決定")
     s.add_argument("--engine", default="auto", choices=list(ENGINES),
@@ -102,6 +106,14 @@ def _parser():
     s.add_argument("--reference", action="append", default=[], metavar="WORKDIR",
                    help="同角色、已處理過的工作目錄（可重複）：被遮住的部件以它看得見的像素對位補上，只在本機處理")
     return p
+
+
+def _motions(value):
+    try:
+        parse_motions(value)
+    except C2SError as e:
+        raise argparse.ArgumentTypeError(str(e))
+    return value
 
 
 def _dispatch(a, wd):
@@ -116,6 +128,8 @@ def _dispatch(a, wd):
         gen = (*a.generated.split("=", 1), a.prompt) if a.generated else None
         if a.begin:
             return gen_repair.begin(wd, a.begin, a.prompt, a.strategy)
+        if a.unavailable:
+            return gen_repair.unavailable(wd, a.unavailable, a.reason)
         if a.reopen:
             gen_repair.reopen(wd, a.reopen, a.reason)
         if a.rollback:
@@ -134,6 +148,8 @@ def _dispatch(a, wd):
         return build_rig(wd, a.preset)
     if a.command == "animate":
         return build_animations(wd, a.motion)
+    if a.command == "expose":
+        return expose(wd)
     if a.command == "export":
         return export(wd, a.spine_version, a.spine_exe)
     if a.command == "refine":

@@ -1,7 +1,7 @@
 """工項清單：記錄每個工項的狀態與證據，並由清單產生驗收報告。
 
-python scripts/checklist.py set <id> --status PASS --title 標題 --evidence 路徑... --note 說明
-python scripts/checklist.py report --out docs/acceptance/v1.3.1/CHECKLIST.md
+python scripts/release/checklist.py set <id> --status PASS --title 標題 --evidence 路徑... --note 說明
+python scripts/release/checklist.py report --out docs/acceptance/v1.3.1/CHECKLIST.md
 
 清單格式：{"items": {"工項 id": {"title", "status", "evidence": [路徑...], "note"}}}，證據路徑相對專案根目錄。
 report 時 PASS 但沒有證據或證據檔不存在，一律輸出為 NOT_TESTED（同 release_gate.py）；
@@ -12,7 +12,7 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DATA = "docs/acceptance/v1.3.1/checklist.json"
 FINAL = ("PASS", "FAIL", "BLOCKED", "NOT_TESTED")
 STATUSES = FINAL + ("IN_PROGRESS",)

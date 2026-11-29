@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import C2SError, NeedsInput, load_json, save_json
 
-MOTIONS = ("idle", "happy")
+MOTIONS = ("idle", "happy", "walk", "shake")
 CHANNELS = {"rotate": ["value"], "translate": ["x", "y"], "scale": ["x", "y"]}
 
 # 數值依據：docs/motion/reference_analysis.md（四支參考影片，括號內為規則編號）與 Spine-SKILL（docs/motion/spine_skill_mapping.md）
@@ -51,7 +51,9 @@ HAPPY = {  # 週期 1.2 秒，2 次（左右交替）：蹲 0.13s（H1）→ 起
     "arm_strum": {"rotate": lambda s, a, h: [(0, 0), (0.2, ARM_PEAK * s), (0.4, -ARM_PEAK * s), (0.6, ARM_PEAK * s),
                                              (0.8, -ARM_PEAK * s), (1.0, ARM_PEAK * s), (1.2, 0)]},
     # 次要動作（I7、Spine-SKILL P0-6）：落後帶動它的身體 0.07～0.1 秒，著地後還有餘擺
-    "hair": {"rotate": lambda s, a, h: [(0, 0), (0.25, -4 * a), (0.43, 6 * a), (0.68, -8 * a), (0.88, 4 * a), (1.04, -3 * a), (1.2, 0)]},
+    # v1.4.0：整組往後移 0.14 秒。原本頭髮的高點（0.43）比頭的高點（0.45）早，和參考影片（頭髮晚約 0.08 秒）相反。
+    # 頭髮掛在頭下面，畫面上的角度是「頭＋頭髮自己」：自己要晚 0.14 秒，畫面上才晚得出一格（scripts/dev/motion_compare.py 實測）
+    "hair": {"rotate": lambda s, a, h: [(0, 0), (0.39, -4 * a), (0.59, 6 * a), (0.82, -8 * a), (1.01, 4 * a), (1.13, -3 * a), (1.2, 0)]},
     "skirt": {"scale": lambda s, a, h: [(0, 1, 1), (0.23, 1.04, 0.95), (0.32, 0.97, 1.05), (0.43, 1, 1), (0.7, 1.04, 0.95),
                                         (0.8, 0.98, 1.03), (0.89, 1, 1), (1.06, 1.02, 0.98), (1.2, 1, 1)]},
     "prop": {"rotate": lambda s, a, h: [(0, 0), (0.23, -6 * s), (0.5, 8 * s), (0.85, -4 * s), (1.2, 0)]},
@@ -61,7 +63,40 @@ HAPPY = {  # 週期 1.2 秒，2 次（左右交替）：蹲 0.13s（H1）→ 起
                                          (0.79, 0.93, 0.93), (0.91, 1, 1), (0.96, 1.02, 1.02), (1.2, 1, 1)]},
 }
 
-TEMPLATES = {"idle": (IDLE, 1.3, 1), "happy": (HAPPY, 1.2, 2)}  # 模板、週期秒數、循環次數
+# Walk：原地踏步循環。對照 bandicam（雙手捧花踏步，reference_analysis.md 第 1 節）：週期 1.12 秒＝左右各一步，
+# 每步身體沉一次 2.5%、左右擺 1.3%，頭 -1..+2°，頭髮約為頭的 4 倍且晚 0.08 秒，捧著的東西鎖在軀幹上（±1°）。
+# 腳的抬起另由 _walk_legs 產生（要和 hip 的下沉對消，腳才留在地上）。
+WALK = {
+    "hip": {"translate": lambda s, a, h: [(0, 0, 0), (0.28, 0.0065 * h, -0.025 * h), (0.56, 0, 0),
+                                          (0.84, -0.0065 * h, -0.025 * h), (1.12, 0, 0)]},
+    "body": {"scale": lambda s, a, h: [(0, 1, 1), (0.28, 1.012, 0.988), (0.56, 1, 1), (0.84, 1.012, 0.988), (1.12, 1, 1)]},
+    "head": {"rotate": lambda s, a, h: [(0, 0), (0.3, 2), (0.86, -1), (1.12, 0)]},
+    "arm": {"rotate": lambda s, a, h: [(0, 0), (0.28, 3 * s), (0.84, -3 * s), (1.12, 0)]},
+    # 最開的時候是兩腳著地（身體最低），併攏時是另一隻腳抬到最高（身體最高）；左右腳相位相反
+    "leg": {"rotate": lambda s, a, h: [(0, 0), (0.28, 12 * s), (0.56, 0), (0.84, -12 * s), (1.12, 0)]},
+    "hair": {"rotate": lambda s, a, h: [(0, 0), (0.38, 8), (0.94, -5), (1.12, 0)]},
+    "skirt": {"scale": lambda s, a, h: [(0, 1, 1), (0.36, 1.02, 0.985), (0.56, 1, 1), (0.92, 1.02, 0.985), (1.12, 1, 1)]},
+    "prop": {"rotate": lambda s, a, h: [(0, 0), (0.28, 1 * s), (0.84, -1 * s), (1.12, 0)]},
+    "accessory": {"rotate": lambda s, a, h: [(0, 0), (0.38, 3), (0.94, -2), (1.12, 0)]},
+    "ground": {"scale": lambda s, a, h: [(0, 1, 1), (0.28, 1.03, 1.03), (0.56, 1, 1), (0.84, 1.03, 1.03), (1.12, 1, 1)]},
+}
+WALK_LIFT = 0.03  # 抬腳高度（角色高度的比例）
+
+# Shake：左右搖擺循環。對照 亡灵角色 的 sway 段（reference_analysis.md 第 2 節）：週期 1.0 秒，頭左右歪約 ±9.5°。
+# 上半身繞著腰傾斜，腳留在原地；手和抱著的東西跟著身體，不自己甩。
+SHAKE = {
+    "hip": {"translate": lambda s, a, h: [(0, 0, 0), (0.25, 0, -0.012 * h), (0.5, 0, 0), (0.75, 0, -0.012 * h), (1.0, 0, 0)]},
+    "body": {"rotate": lambda s, a, h: [(0, 0), (0.25, 5), (0.75, -5), (1.0, 0)]},
+    "head": {"rotate": lambda s, a, h: [(0, 0), (0.3, 9.5), (0.8, -9.5), (1.0, 0)]},
+    "arm": {"rotate": lambda s, a, h: [(0, 0), (0.3, 3 * s), (0.8, -3 * s), (1.0, 0)]},
+    "hair": {"rotate": lambda s, a, h: [(0, 0), (0.38, 7), (0.88, -7), (1.0, 0)]},
+    "skirt": {"scale": lambda s, a, h: [(0, 1, 1), (0.33, 1.02, 0.985), (0.5, 1, 1), (0.83, 1.02, 0.985), (1.0, 1, 1)]},
+    "prop": {"rotate": lambda s, a, h: [(0, 0), (0.3, 0.5), (0.8, -0.5), (1.0, 0)]},  # 抱著的東西跟著身體，幾乎不自己轉
+    "accessory": {"rotate": lambda s, a, h: [(0, 0), (0.38, 3), (0.88, -3), (1.0, 0)]},
+}
+
+# 模板、週期秒數、循環次數
+TEMPLATES = {"idle": (IDLE, 1.3, 1), "happy": (HAPPY, 1.2, 2), "walk": (WALK, 1.12, 2), "shake": (SHAKE, 1.0, 2)}
 
 # 半身（humanoid-bust）：被畫面切斷的下緣不能往上露出來。跳躍改成同節奏往下彈（一半幅度：整段往下 11.5% 會把半個角色
 # 移出畫面），身體不旋轉（任何旋轉都會讓下緣一角翹起），沒有腿與地面影子。頭、手、頭髮、裙擺、道具的動作與全身相同。
@@ -74,6 +109,20 @@ BUST_TEMPLATES = {"idle": TEMPLATES["idle"], "happy": (HAPPY_BUST, 1.2, 2)}
 
 def template_for(rig, motion):
     return (BUST_TEMPLATES if rig.get("preset") == "humanoid-bust" else TEMPLATES)[motion]
+
+
+def applicable(rig, motion):
+    """這個角色做不做得了這個動作。半身沒有腿也不能傾斜身體（下緣會翹起），只做 idle 與 happy。"""
+    return motion in (BUST_TEMPLATES if rig.get("preset") == "humanoid-bust" else TEMPLATES)
+
+
+def parse_motions(motion):
+    """"happy,walk" → ["idle", "happy", "walk"]。idle 一律包含。"""
+    names = list(dict.fromkeys(["idle", *[m.strip() for m in motion.split(",") if m.strip()]]))
+    bad = [m for m in names if m not in MOTIONS]
+    if bad:
+        raise C2SError(f"未知的動作：{', '.join(bad)}（可用：{', '.join(MOTIONS)}，多個以逗號分隔）")
+    return names
 
 
 def _slopes(times, values):
@@ -197,8 +246,11 @@ def _animation(rig, motion, tuning=None, overrides=None):
     bones = {}
     holders = {parent_of[b] for b, r in rig["roles"].items() if r == "prop"}  # 單手拿著道具的手（道具掛在手下）
     rotations = {}  # 骨頭: (rotate 影格, 幅度係數)
+    hip_legs = sorted((b for b, r in rig["roles"].items() if r == "leg" and parent_of[b] == "hip"), key=lambda b: world[b][0])
+    # 踏步要兩腳交替：側身的角色兩隻腳可能都在身體同一側，改依兩腳的左右順序分配相位
+    stride = dict(zip(hip_legs, (-1, 1))) if motion == "walk" and len(hip_legs) == 2 else {}
     for bone, role in [("hip", "hip"), *((b, _template_role(rig, b, template)) for b in rig["roles"])]:
-        s = -1 if world[bone][0] < body_x else 1
+        s = stride.get(bone, -1 if world[bone][0] < body_x else 1)
         reach = 1.0
         if role == "arm" and motion == "happy":
             # 拿著東西的手只舉起展示，不把道具甩過頭砸到臉
@@ -222,17 +274,36 @@ def _animation(rig, motion, tuning=None, overrides=None):
             rotations[bone] = (frames, factor) if tl == "rotate" else rotations.get(bone)
         bones[bone] = tls
     hip = bones.get("hip", {}).get("translate", [])
-    if any(k.get("y", 0) < 0 for k in hip):
-        for bone in (b for b, r in rig["roles"].items() if r == "leg" and parent_of[b] == "hip"):
+    if stride and hip:
+        for bone, s in stride.items():
+            bones.setdefault(bone, {})["translate"] = _walk_legs(hip, s, rig["height"] * rig["motion"].get(bone, 1.0), period, count)
+    elif any(k.get("y", 0) < 0 for k in hip):
+        for bone in hip_legs:
             # 蹲下、落地時 hip 往下，腿是 hip 的子骨頭會一起沉進地面；hip 在地面以下的每一段取鏡像，腳留在地上
             # （Spine-SKILL：壓縮要抵著支撐面）。模板的 hip 在離地、著地的瞬間都有 y=0 的關鍵格，每一段不會跨過地面
             bones.setdefault(bone, {})["translate"] = _ground_lock(hip)
     for prop, (arm, (frames, _)) in ((p, (parent_of[p], rotations[parent_of[p]])) for p in bones
-                                     if rig["roles"].get(p) == "prop" and rotations.get(parent_of[p])):
-        # 單手拿的道具反向旋轉保持直立，只留 PROP_TILT 的傾斜：手往外舉時旗桿、托盤不會整根倒向頭
+                                     if rig["roles"].get(p) == "prop" and rig["roles"].get(parent_of[p]) == "arm"
+                                     and rotations.get(parent_of[p])):
+        # 單手拿的道具（掛在手下）反向旋轉保持直立，只留 PROP_TILT 的傾斜：手往外舉時旗桿、托盤不會整根倒向頭。
+        # 抱在身上的道具（掛在身體下）不適用：身體傾斜時它要跟著傾斜，否則會在懷裡轉動
         f = rotations[prop][1] if rotations.get(prop) else 1.0
         bones[prop]["rotate"] = _keys([(t, v * (PROP_TILT * f - 1)) for t, v in frames], CHANNELS["rotate"])
     return {"bones": bones}
+
+
+def _walk_legs(hip_keys, s, h, period, count, steps=16):
+    """踏步時一隻腳的 translate：抵銷 hip 的位移（腳留在原地），再加上輪到它時的抬腳。
+    hip 的曲線取樣成密集的關鍵格再對消，腳才不會在兩個關鍵格之間陷進地面或滑動。s：-1 的腳在每個週期的中段抬起。"""
+    from .preview import _sample
+    frames = []
+    for i in range(steps * count + 1):
+        t = round(i * period / steps, 4)
+        at = _sample(hip_keys, "translate", t)
+        phase = (t / period + (0.5 if s < 0 else 0.0)) % 1.0  # 抬到最高的時刻：s=-1 在半個週期，s=+1 在週期的頭尾
+        lift = WALK_LIFT * h * 0.5 * (1 + math.cos(4 * math.pi * phase)) if (phase < 0.25 or phase > 0.75) else 0.0
+        frames.append((t, -at["x"], -at["y"] + lift))
+    return _keys(frames, CHANNELS["translate"])
 
 
 def _ground_lock(hip_keys):
@@ -255,19 +326,20 @@ def _is_vertical(rotation_deg):
 
 
 def build_animations(workdir, motion="happy"):
-    """一律產生 idle；motion 另外指定要加上的動作。每次都從頭重建 animations.json。"""
+    """一律產生 idle；motion 另外指定要加上的動作（多個以逗號分隔）。每次都從頭重建 animations.json。
+    角色做不了的動作（半身的 walk、shake）不產生，列在回傳的 not_applicable。"""
     wd = Path(workdir)
-    if motion not in MOTIONS:
-        raise C2SError(f"未知的動作：{motion}（可用：{', '.join(MOTIONS)}）")
+    names = parse_motions(motion)
     if not (wd / "rig.json").exists():
         raise NeedsInput(f"{wd} 尚未建立骨架，請先執行 c2s rig")
     rig = load_json(wd / "rig.json")
     tuning = load_json(wd / "tuning.json") if (wd / "tuning.json").exists() else {}
     overrides = load_json(wd / "parts.json").get("motion_overrides", {}) if (wd / "parts.json").exists() else {}
-    anims = {m: _animation(rig, m, tuning, overrides) for m in dict.fromkeys(["idle", motion])}
+    anims = {m: _animation(rig, m, tuning, overrides) for m in names if applicable(rig, m)}
     save_json(wd / "animations.json", anims)
     (wd / "quality" / "quality_report.json").unlink(missing_ok=True)  # 動畫變了，舊的品質報告不再有效
-    return {"status": "ok", "animations": {n: duration(a) for n, a in anims.items()}}
+    return {"status": "ok", "animations": {n: duration(a) for n, a in anims.items()},
+            "not_applicable": [m for m in names if not applicable(rig, m)]}
 
 
 def duration(animation):

@@ -1,6 +1,6 @@
 """快取診斷：See-through 補圖候選不通過，是模型畫錯（圖層本身），還是整合取錯（歸屬、範圍）。只讀既有檔案，不啟動分解。
 
-python scripts/diagnose_candidates.py <工作目錄>... [--out diagnosis.md]
+python scripts/dev/diagnose_candidates.py <工作目錄>... [--out diagnosis.md]
 每個部件的每個 See-through 候選量四類證據（不只看顏色）：
   顏色：候選在部件看得見的實心像素上與原圖的平均誤差（同 fusion 的 visible_mae）
   結構：被遮區裡候選的連通區塊數、最大區塊佔比（碎成很多塊＝圖層把別的東西的碎片帶了進來）
@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from character_to_spine import load_json, material  # noqa: E402
 from character_to_spine.fusion import VISIBLE_MAE_MAX  # noqa: E402
 from character_to_spine.gen_repair import load_provenance, overrides_dir  # noqa: E402

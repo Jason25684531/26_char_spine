@@ -197,20 +197,17 @@ def test_separation_detected_without_constraint(tmp_path):
 # ---------- self-correction ----------
 
 def test_refine_fixes_and_records_rounds(workcopy):
-    """身體擠壓幅度 ×3，把不可靠的腿部補圖擠出來：歸因到 body、自動降低，但只因草稿露出時最多縮到 SHRINK_FLOOR；
-    仍露出的草稿改列人工補畫（不默默留在動畫裡），每輪紀錄都在。"""
+    """頭部擺幅 ×4，旗子甩進頭：歸因到 head、自動降低，最多縮到 SHRINK_FLOOR，每輪紀錄都在。
+    （v1.4.0 起露出的補圖不靠縮小動作處理，所以這裡用穿插當觸發條件。）"""
     wd = workcopy("synth_b")
     rig = load_json(wd / "rig.json")
-    rig["motion"]["body"] = 3.0
+    rig["motion"]["head"] = 4.0
     save_json(wd / "rig.json", rig)
     quality.refine(wd)
     q = load_json(wd / "quality" / "quality_report.json")
-    first = [a for a in q["rounds"][0]["anomalies"] if a["kind"] == "exposure"]
-    assert {a["subject"] for a in first} == {"leg_l", "leg_r"} and all(a["attributed_to"] == "body" for a in first)
-    final = q["rounds"][q["chosen_round"]]["anomalies"]
-    shown = {a["subject"] for a in final if a["kind"] == "exposure"}
-    assert shown <= set(q["downgraded_to_needs_manual"])
-    assert quality.SHRINK_FLOOR <= q["tuning"]["happy"]["body"] < 1 and load_json(wd / "tuning.json") == q["tuning"]
+    first = [a for a in q["rounds"][0]["anomalies"] if a["kind"] == "intrude"]
+    assert first and all(a["attributed_to"] == "head" for a in first)
+    assert quality.SHRINK_FLOOR <= q["tuning"]["happy"]["head"] < 1 and load_json(wd / "tuning.json") == q["tuning"]
     assert len(q["rounds"]) <= quality.MAX_ROUNDS + 1
 
 
@@ -218,12 +215,12 @@ def test_refine_does_not_over_reduce(workcopy):
     """「過度縮小動作」：refine 結束後，任何被縮小的骨頭再放大 √2 倍，總異常量都會變多（否則就是縮過頭了）。"""
     wd = workcopy("synth_b")
     rig = load_json(wd / "rig.json")
-    rig["motion"]["body"] = 3.0
+    rig["motion"]["head"] = 4.0
     save_json(wd / "rig.json", rig)
     quality.refine(wd)
     q = load_json(wd / "quality" / "quality_report.json")
     final = load_json(wd / "tuning.json")
-    assert final == q["tuning"] and final["happy"]["body"] < 1
+    assert final == q["tuning"] and final["happy"]["head"] < 1
     ctx = quality._context(wd)
     quality._prepare_context(ctx, build_skeleton(wd))
     score = lambda: sum(a["violation"] / a["threshold"] for a in quality.assess(ctx, build_skeleton(wd))[1])
@@ -336,7 +333,7 @@ def test_gap_joint_follows_skeleton_not_largest_contact(workcopy):
 def test_refine_is_deterministic_with_fixes(workcopy):
     wd = workcopy("synth_b")
     rig = load_json(wd / "rig.json")
-    rig["motion"]["body"] = 3.0
+    rig["motion"]["head"] = 4.0
     save_json(wd / "rig.json", rig)
     quality.refine(wd)
     first = load_json(wd / "tuning.json")
@@ -374,9 +371,13 @@ def test_sidecar_edit_requires_reanalyze(tmp_path):
         prepare(wd)
 
 
-def test_unreliable_exposure_within_threshold_is_reported(built):
+def test_unreliable_exposure_within_threshold_is_reported(workcopy):
     """不可靠的補圖即使露出量在門檻內，也要在報告與修補任務中列出，不能默默算成功。"""
-    wd = built("synth_b")
+    wd = workcopy("synth_b")
+    meta = load_json(wd / "metadata.json")
+    next(e for e in meta["parts"] if e["name"] == "hair_back")["exposed"]["reliable"] = False  # 露出圈補得不可靠
+    save_json(wd / "metadata.json", meta)
+    quality.refine(wd)
     watch = load_json(wd / "quality" / "quality_report.json")["unreliable_exposed_within_threshold"]
     assert watch and all(0 < v <= quality.THRESHOLDS["exposure"] for v in watch.values())
     assert "建議目視" in checks(wd)["animation_quality"]["detail"]

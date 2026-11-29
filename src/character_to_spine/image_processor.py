@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from . import C2SError, NeedsInput, exclusive, load_json, ownership, save_json
+from . import C2SError, NeedsInput, cleanliness, exclusive, load_json, ownership, save_json
 from .analyzer import ALPHA_MIN
 from . import gen_repair
 from .gen_repair import grant_consent, load_provenance, overrides_dir  # noqa: F401  （沿用舊的匯入位置）
@@ -138,6 +138,10 @@ def _cut(part, rgba, masks, parts, repair):
     x, y, w, h = _bbox(mine)
     crop = rgba[y:y + h, x:x + w].copy()
     vis, hid = visible[y:y + h, x:x + w], hidden[y:y + h, x:x + w]
+    # 緊貼前方部件的邊緣像素被反鋸齒混進了對方的顏色：換回自己的顏色，否則對方移開時留下一條色邊，補圖也會從這條邊往內抹
+    front = above[y:y + h, x:x + w] & fg[y:y + h, x:x + w]
+    crop[..., :3] = cleanliness.debleed(crop[..., :3], vis, front)
+    entry["bleed"] = round(cleanliness.bleed_ratio(crop[..., :3], vis, front), 4)
     solid = vis & (crop[..., 3] > 200)  # 半透明的邊緣像素混了背景色，不拿來當修補來源
     crop[..., 3] = np.where(vis, crop[..., 3], 0)
     ratio = hidden.sum() / mine.sum()
@@ -161,15 +165,14 @@ def _cut(part, rgba, masks, parts, repair):
     # 只用這個部件自己看得見的像素往被遮住的區域延伸，避免染到別的部件的顏色
     crop[..., :3] = repair(crop[..., :3], ~solid)
     crop[..., 3] = np.where(hid, 255, crop[..., 3])
+    entry["status"] = "auto_repaired"
     if ratio > MAX_AUTO_HIDDEN_RATIO:
-        entry.update(status="needs_manual", reason=f"被遮擋面積 {ratio:.0%} 超過自動修補上限 "
-                     f"{MAX_AUTO_HIDDEN_RATIO:.0%}，目前的填補只是草稿")
-    else:
-        entry["status"] = "auto_repaired"
+        # 整塊補不可信：只當草稿。animate 之後由 exposure.expose 裁到動畫會露出的那一圈，是否需要人工看那一圈補得好不好
+        entry["repair_reliable"] = False
     return crop, entry, hid
 
 
-def _repair_risk(rgb, solid, hid, region, deep_above, repair):
+def _repair_risk(rgb, solid, hid, region, deep_above, repair, narrow=False):
     """補圖可靠度的兩個實測值。
     holdout_error：在破洞外圍挖掉一圈（寬度＝破洞的厚度）看得見的像素，連同破洞一起補，量該圈與真值的平均誤差（0~1）。
         紋理越複雜，邊緣延伸越補不回來。
@@ -184,6 +187,11 @@ def _repair_risk(rgb, solid, hid, region, deep_above, repair):
     core = erode(solid, 2)  # 內縮 2px：部件自己的輪廓線與反鋸齒邊緣不算進紋理
     ring = core & (dist <= width + 2)
     known = core & ~ring
+    while narrow and width > 2 and known.sum() < max(50, ring.sum() // 2):
+        # 看得見的部分只有薄薄一圈（頭後面的頭髮）：挖窄一點的圈來驗證，不要因為量不到就判不可靠
+        width = max(2.0, width / 2)
+        ring = core & (dist <= width + 2)
+        known = core & ~ring
     if ring.sum() < 16 or known.sum() < max(50, ring.sum() // 2):
         holdout = 1.0  # 可見像素太少，無法驗證，也就不能宣稱可靠
     else:
@@ -215,6 +223,22 @@ def _apply_override(path, entry, canvas_size):
         raise C2SError(f"{path} 尺寸 {img.size[0]}x{img.size[1]} 無法定位，需要 {want}")
     entry.update(status="replaced", reason=None)
     return arr
+
+
+def _with_visible(layer, entry, rgba, masks, parts, part):
+    """圖層缺少的、這個部件看得見的原圖像素補回去（必要時擴大圖層範圍）。"""
+    above = np.zeros(rgba.shape[:2], bool)
+    for other in parts:
+        if other["z"] > part["z"]:
+            above |= masks[other["name"]]
+    full = np.zeros_like(rgba)
+    full[entry["y"]:entry["y"] + layer.shape[0], entry["x"]:entry["x"] + layer.shape[1]] = layer
+    missing = masks[part["name"]] & (rgba[..., 3] > ALPHA_MIN) & ~above & (full[..., 3] == 0)
+    full[missing] = rgba[missing]
+    full = cleanliness.fill_pinholes(full, masks[part["name"]] & above)  # 範圍後來補進的小洞（被前方部件蓋住）
+    x, y, w, h = _bbox(full[..., 3] > 0)
+    entry.update(x=x, y=y, w=w, h=h)
+    return full[y:y + h, x:x + w]
 
 
 def composite(layers, canvas_size):
@@ -505,9 +529,13 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
             generation_masks[n] = (fallback | (masks[n] & ~base)) & ~(base & ~masks[n])
     (wd / "quality" / "quality_report.json").unlink(missing_ok=True)  # 圖層變了，舊的品質報告不再有效
     (wd / "validation_report.json").unlink(missing_ok=True)  # 驗證報告也一樣；之後要重新 c2s run --resume
+    # 圖層會重寫成整個被遮區都補上的草稿：露出圈要重算（c2s run --resume 會從 expose 接著做）
+    (wd / "expose" / "state.json").unlink(missing_ok=True)
     if generated:
+        ring_path = wd / "masks" / f"{generated[0]}.exposed.png"  # 上一次 expose 算出的露出圈（還沒被這次 prepare 重寫）
         gen_repair.import_generated(generated, reference, strategy, rgba, parts, masks, odir, prov,
-                                    generation_masks=generation_masks)
+                                    generation_masks=generation_masks,
+                                    only=np.array(Image.open(ring_path)) > 0 if ring_path.exists() else None)
     if layers:
         _seethrough_repairs(wd, rgba, parts, masks, odir, prov, engine, only, layers, st_log, own)
     ref_log = _reference_repairs(wd, rgba, parts, masks, odir, prov, list(references), only, {}) \
@@ -516,6 +544,10 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
         for n in own["fallback"]:
             if not (odir / f"{n}.png").exists() and n not in replace:
                 masks[n] = generation_masks[n]
+    # 零碎小島歸給最近的其他部件（特效與影子本來就是散的，不處理）
+    solid_parts = [p["name"] for p in parts if (p.get("role") or default_role(p["name"])) not in ("ground", "effect") and p["name"] != FX]
+    cleanup = {"islands_moved_px": cleanliness.absorb_islands(masks, solid_parts, rgba[..., 3] > ALPHA_MIN),
+               "holes_closed_px": cleanliness.close_holes(masks, solid_parts, rgba[..., 3] > ALPHA_MIN)}
     repair = REPAIR_PROVIDERS["opencv"]
     results = []  # (entry, layer 或 None, 補圖遮罩或 None)
     for p in parts:
@@ -527,6 +559,9 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
         if override.exists() and not (engine == "legacy" and local and name not in replace):  # legacy＝v1.2.1，不用 See-through 的成果
             layer = _apply_override(override, entry, (w, h))  # 尺寸不對會在寫入任何檔案前就失敗
             filled = None  # 人工修補圖沒有「自動補的像素」
+            if name not in replace and (odir / "provenance.json").exists() and prov["parts"].get(name, {}).get("accepted") is not None:
+                # 補圖候選是用整理前的部件範圍做的：之後才歸給這個部件的像素（零碎小島）要從原圖補上，否則初始姿勢就有破洞
+                layer = _with_visible(layer, entry, rgba, masks, parts, p)
             rec = None if name in replace else prov["parts"].get(name, {})
             if rec and rec.get("accepted") is not None:
                 att = rec["attempts"][rec["accepted"]]
@@ -536,6 +571,8 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
             # 只有雲端生成用盡才強制轉人工；本機 See-through 試不出來時維持原有引擎的結果（不比 v1.2.1 差）
             entry.update(status="needs_manual", reason=f"生成式補圖連續 {gen_repair.MAX_ATTEMPTS} 次未通過品質判定"
                          "（量測值見 provenance.json），需要人工修補")
+        if layer is not None and entry["status"] != "replaced":
+            layer = cleanliness.drop_dust(layer)  # 反鋸齒邊緣的 1～3 px 碎屑（人工修補圖不動）
         if layer is not None:
             entry["file"] = f"layers/{name}.png"
             entry["pivot"] = p.get("pivot") or _default_pivot(p, entry, masks, preset["anchors"])
@@ -609,7 +646,7 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
         "unassigned_ratio": round(float(loose.sum() / fg.sum()), 4),
         "recompose_mae": round(masked_mae(recomposed, source), 5),
         "unassigned_regions": _unassigned_regions(loose, {k: m for k, m in masks.items() if k != FX}),
-        "mask_refine": mask_refine, "underlay_gaps": underlay, "engine": engine,
+        "mask_refine": mask_refine, "underlay_gaps": underlay, "engine": engine, "cleanup": cleanup,
         **({"reference": {"workdirs": [str(r) for r in references], "parts": ref_log}} if ref_log is not None else {}),
         **({"seethrough": st_log} if st_log is not None else {}),
         "parts": entries,
@@ -693,6 +730,9 @@ def write_reports(wd):
 
 def _write_repair_tasks(wd, missing_required, manual, entries, meta):
     lines = ["# 修補任務", "", "由 `c2s prepare` 產生。修完後不需要重新分析，照下方指令接續即可。", ""]
+    if meta.get("exposure_scope"):
+        lines += [f"**補圖只對這些動畫有效：{'、'.join(sorted(meta['exposure_scope']))}。** 被遮住的區域只補了動畫會露出的那一圈，"
+                  "其餘是透明的；新增動作、加大幅度、改圖層順序或單獨使用圖層之前，要重新執行 `c2s run --resume` 重算露出範圍。", ""]
     if missing_required:
         lines += ["## 缺少的必要部件", ""] + [f"- [ ] `{n}`：在 parts.json 補上 polygon 或 mask 後重新執行 `c2s prepare`" for n in missing_required] + [""]
     if meta.get("absent"):
@@ -719,9 +759,17 @@ def _write_repair_tasks(wd, missing_required, manual, entries, meta):
     if auto:
         lines += ["## 已自動填補（OpenCV 邊緣延伸）", ""]
         for e in auto:
-            note = "可靠" if e.get("repair_reliable", True) else (
-                f"**不可靠**（留出誤差 {e.get('holdout_error')}、被遮輪廓 {e.get('contour_hidden')}）"
-                + (f"，動畫中露出 {e['exposure']:.1%}（門檻內），建議目視" if e.get("exposure") else "，動畫中沒有露出"))
+            ring = e.get("exposed")
+            if e.get("repair_reliable", True):
+                note = "可靠"
+            elif ring and ring["reliable"]:
+                # 整塊補不可信，但只留下動畫會露出的那一圈，而那一圈補得可靠
+                note = (f"只保留動畫會露出的一圈（佔圖層 {ring['ratio']:.0%}），這一圈補得可靠；"
+                        f"只對 {'、'.join(sorted(ring['animations']))} 有效，換動作要重算")
+            else:
+                at = ring or e
+                note = (f"**不可靠**（留出誤差 {at.get('holdout_error')}、被遮輪廓 {at.get('contour_exposed', e.get('contour_hidden'))}）"
+                        + (f"，動畫中露出 {e['exposure']:.1%}（門檻內），建議目視" if e.get("exposure") else "，動畫中沒有露出"))
             lines.append(f"- `{e['name']}`：{note}")
         lines.append("")
     if meta["unassigned_ratio"] > 0.01:
