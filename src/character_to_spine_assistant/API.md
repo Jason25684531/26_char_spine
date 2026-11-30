@@ -35,9 +35,10 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 
 | 函式 | 做什麼 |
 |---|---|
-| `generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, ..., image=None)` | 傳工作目錄時原圖依序取 `image`、最近專案記下的圖、parts.json 的來源。完整流程（`pipeline.run(resume=True)`）。沒有 parts.json 回 `needs_input`，`next` 說明用 Agent（agent.make_parts）或提供 parts.json |
-| `apply_params(workdir, ...)` | animate → expose → export → viewer sync；`steps` 內有各階段結果 |
-| `replace_part(workdir, part, png, ...)` | 只換一個部件（prepare 的 replace）→ expose → export → viewer sync |
+| `generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, ..., image=None)` | 傳工作目錄時原圖依序取 `image`、最近專案記下的圖、parts.json 的來源。圖片旁沒有 `<圖名>.parts.json`、工作目錄也沒有 parts.json 時，**呼叫 pipeline 之前**就回 `needs_input`（需要 Agent 分析或提供 parts.json）。完整流程（`pipeline.run(resume=True)`）；`engine="auto"` 遇到 See-through 記憶體不足（核心刻意不自動退回）時改用 `legacy` 重跑，訊息註明「這次使用基本拆圖引擎」。`message` 分三種：`生成完成，驗收全部通過`（PASS）；`已產生可預覽的結果，但驗收有未通過／受限項目：…`（列出 FAIL／BLOCKED 項目，例如試用版 Spine 的 spine_import）；`生成失敗：…`（沒有 spine/character.json，status 改為 FAIL） |
+| `apply_params(workdir, ...)` | animate → expose → export → viewer sync；`steps` 內有各階段結果。任何階段失敗或取消：工作目錄（animations.json、expose/、spine/ 等）還原到開始前，parts.json 的 motion_overrides 回到 Viewer 目前顯示那一版（assistant_history.json 的 `published`），回 FAIL／cancelled，`message` 含「已還原到操作前」，`params` 為還原後的參數（UI 據此移回滑桿） |
+| `replace_part(workdir, part, png, ...)` | 替換一個部件（prepare 的 replace）→ expose → export → viewer sync。重算露出範圍時，與它相鄰、被它遮住的部件的補圖圈也可能改變（核心 `prepare --replace` 的行為）。任何階段失敗或取消：layers/、metadata.json、overrides/ 等全部還原到開始前，回 FAIL／cancelled 與「已還原到操作前」 |
+| `speed_note(workdir, motion, speed)` | 這個速度會讓動畫短於品質檢查下限（`validator.HAPPY_MIN_SECONDS`）時回提示文字，否則回空字串；UI 顯示在速度滑桿下方 |
 | `check(workdir)` | validate ＋ viewer validate；`checks: [{name, status, detail}]`；不改素材 |
 | `restore(workdir)` | Viewer 回到上一個發佈版本，參數一起回到該版；`params` 為還原後的參數 |
 | `export_assets(workdir, dest)` | 複製 spine/（JSON、Atlas、貼圖頁、images/）、layers/、validation_report.json 到 `dest/<角色名>/`；回 `{status, message, path, files}` |
@@ -71,3 +72,8 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 | `detect()` | `{"claude": {available, path, version, detail}, "codex": {...}}` |
 | `make_parts(image, workdir=None, hint="", which=None, timeout=600)` | 請 Agent 寫 `<圖片>.parts.json`，再以核心 analyze 驗證；`{status: ok/FAIL/BLOCKED, message, next, parts_file, agent}` |
 | `adjust_motion(workdir, text, which=None, timeout=300, motion=None)` | `motion`＝介面選取的動畫，需求沒點名其他動畫時只改它。請 Agent 把描述換成參數，夾在範圍內後以 set_param 寫入；`{status, message, params, changes}`。之後由 UI 呼叫 apply_params |
+
+## 已知限制
+
+- Codex 在 Windows 沙盒內啟動的程式，使用者桌面看不到；Assistant 內的 Skeleton Viewer 一律由 Assistant 自己開（`viewer_open`），不要交給 Agent 開。
+- 驗收參數 `--selftest <工作目錄> --out <資料夾>`（app.py）：以 UI 的同一條路徑跑 開啟→開 Viewer→Happy 幅度 130%→還原→匯出，結果寫 `<out>/selftest.json` 後結束（結束碼 0＝全部通過）。

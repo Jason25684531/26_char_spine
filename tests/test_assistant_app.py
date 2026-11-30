@@ -123,6 +123,25 @@ def test_slider_release_sends_last_value_once(win, calls):
     assert calls["apply_params"] == 1
 
 
+def test_failed_apply_moves_sliders_back_to_restored_params(win, calls, monkeypatch):
+    back = {"idle": dict(DEFAULTS), "happy": {**DEFAULTS, "energy": 1.2}}
+    monkeypatch.setattr(service, "apply_params", lambda wd, progress=None, cancelled=None: {
+        "status": "FAIL", "message": "export 壞了；已還原到操作前", "params": back})
+    drag(win.findChild(QtWidgets.QSlider, "sliderEnergy"), 200)
+    assert wait(lambda: win.job is None and calls["set_param"] and not win.debounce.isActive())
+    assert wait(lambda: win.findChild(QtWidgets.QSlider, "sliderEnergy").value() == 120)
+    assert "已還原到操作前" in win.labelError.text()
+
+
+def test_speed_note_warns_below_quality_minimum(win, monkeypatch):
+    monkeypatch.setattr(service, "speed_note", lambda wd, m, v: "此速度下 Happy 為 1.2 秒，低於品質檢查的 2.0 秒" if v > 1.6 else "")
+    note = win.findChild(QtWidgets.QLabel, "labelSpeedNote")
+    win.findChild(QtWidgets.QSlider, "sliderSpeed").setValue(200)
+    assert not note.isHidden() and "1.2 秒" in note.text()
+    win.findChild(QtWidgets.QSlider, "sliderSpeed").setValue(100)
+    assert note.isHidden()
+
+
 def test_adjust_during_job_keeps_only_last_and_reruns_after(win, calls):
     calls["apply_gate"] = gate = threading.Event()
     slider = win.findChild(QtWidgets.QSlider, "sliderHair")
@@ -247,3 +266,51 @@ def test_prompt_sends_selected_motion(win, calls, monkeypatch):
     win.btnPrompt.click()
     assert wait(lambda: win.job is None and got)
     assert got["motion"] == "idle"
+
+
+DENIED = ("Permission allow rule (--allowed-tools): Write(x) is not matched by file permission checks — "
+          "only Edit(path) rules are. Use Edit(...) instead")
+
+
+def _parts_call(monkeypatch, tmp_path, stderr=DENIED):
+    """假的 subprocess.run：--version 回版本；其他呼叫結束碼 0 但不寫檔（真機上 Write(路徑) 規則被忽略時的樣子）。"""
+    import subprocess
+
+    from PIL import Image
+    img = tmp_path / "hero.png"
+    Image.new("RGBA", (37, 53)).save(img)
+    monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.exe")
+    log = []
+
+    def run(cmd, **k):
+        log.append((cmd, k))
+        out = "9.9.9 (fake)\n" if cmd[-1] == "--version" else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "" if out else "line1\n" + stderr)
+    return agent.make_parts(img, tmp_path / "wd", which="claude", run=run), log
+
+
+def test_agent_claude_may_edit_only_the_target(tmp_path):
+    """真機：--allowedTools Write(路徑) 不被檔案權限檢查採用，Claude Code 結束碼 0 卻沒寫檔；要用 Edit(路徑)。"""
+    target = tmp_path / "a.parts.json"
+    cmd = agent.command("claude", "claude", "p", tmp_path, target)
+    assert cmd[cmd.index("--allowedTools") + 1:cmd.index("--disallowedTools")] == ["Read", f"Edit({target.as_posix()})"]
+    assert cmd[cmd.index("--disallowedTools") + 1:cmd.index("--permission-mode")] == ["Bash", "NotebookEdit"]
+    ro = agent.command("claude", "claude", "p", tmp_path)
+    assert ro[ro.index("--allowedTools") + 1:ro.index("--disallowedTools")] == ["Read"]
+
+
+def test_agent_make_parts_missing_file_shows_stderr(monkeypatch, tmp_path):
+    r, _ = _parts_call(monkeypatch, tmp_path)
+    assert r["status"] == "FAIL" and "沒有寫出 hero.parts.json" in r["message"]
+    assert "Use Edit(...) instead" in r["message"]
+
+
+def test_agent_subprocess_never_inherits_stdin(monkeypatch, tmp_path):
+    import subprocess
+    _, log = _parts_call(monkeypatch, tmp_path)
+    assert len(log) == 3 and all(k.get("stdin") is subprocess.DEVNULL for _, k in log)  # 2 次 --version + 1 次 -p
+
+
+def test_agent_parts_prompt_states_real_image_size(monkeypatch, tmp_path):
+    _, log = _parts_call(monkeypatch, tmp_path)
+    assert "寬 37、高 53 像素" in log[-1][0][2]

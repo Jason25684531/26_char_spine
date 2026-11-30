@@ -6,13 +6,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+from PIL import Image
+
 from character_to_spine import C2SError
 from character_to_spine.analyzer import analyze
 
 from . import service
 
 AGENTS = ("claude", "codex")
-PARTS_PROMPT = ("看圖片 {image}，依下面的格式說明寫出 {target}。只寫這一個檔，不要修改或建立其他檔案。{hint}\n\n"
+PARTS_PROMPT = ("看圖片 {image}（實際尺寸：寬 {width}、高 {height} 像素，座標以此為準），依下面的格式說明寫出 {target}。只寫這一個檔，不要修改或建立其他檔案。{hint}\n\n"
                 "===== parts.json 格式說明 =====\n{spec}")
 MOTION_PROMPT = ("把這段動作描述換成參數倍率，只輸出一段 JSON，不要其他文字、不要改任何檔案。"
                  "格式：{{\"<動作>\": {{\"energy\": 數字, \"hair\": 數字, \"body\": 數字, \"speed\": 數字}}}}。"
@@ -36,7 +38,8 @@ def detect(run=subprocess.run, which=None):
             out[name] = {"available": False, "path": None, "version": None, "detail": f"找不到 {name} 指令（未安裝或不在 PATH）"}
             continue
         try:
-            r = run([path, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+            r = run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=30)
             ver = (r.stdout or r.stderr).strip().splitlines()[0] if (r.stdout or r.stderr).strip() else ""
             ok = r.returncode == 0
             out[name] = {"available": ok, "path": path, "version": ver or None,
@@ -56,11 +59,12 @@ def _pick(which, run):
 
 
 def command(agent, exe, prompt, cwd, write_file=None):
-    """非互動指令。Claude：只允許讀檔與寫入指定的一個檔（--allowedTools 的路徑規則）、拒絕其他寫入與 Bash；
+    """非互動指令。Claude：只允許讀檔與寫入指定的一個檔（--allowedTools 的路徑規則）、拒絕 Bash 與 NotebookEdit；
+    檔案權限檢查只認 Edit(路徑)，Write(路徑) 會被忽略（結束碼 0 卻沒寫檔），所以用 Edit 規則放行寫檔。
     Codex：唯讀沙箱（只要它輸出文字時）或 workspace-write 沙箱、工作目錄限定為圖片所在資料夾。不用略過權限檢查的旗標。"""
     if agent == "claude":
-        tools = ["Read"] + ([f"Write({Path(write_file).as_posix()})"] if write_file else [])
-        return [exe, "-p", prompt, "--allowedTools", *tools, "--disallowedTools", "Bash", "Edit", "NotebookEdit",
+        tools = ["Read"] + ([f"Edit({Path(write_file).as_posix()})"] if write_file else [])
+        return [exe, "-p", prompt, "--allowedTools", *tools, "--disallowedTools", "Bash", "NotebookEdit",
                 "--permission-mode", "dontAsk", "--add-dir", str(cwd)]
     return [exe, "exec", "--skip-git-repo-check", "-C", str(cwd),
             "--sandbox", "workspace-write" if write_file else "read-only", prompt]
@@ -68,15 +72,16 @@ def command(agent, exe, prompt, cwd, write_file=None):
 
 def _call(agent, exe, prompt, cwd, write_file, timeout, run):
     try:
-        r = run(command(agent, exe, prompt, cwd, write_file), cwd=str(cwd), capture_output=True, text=True,
-                encoding="utf-8", errors="replace", timeout=timeout)
+        # stdin 不接 GUI 的主控台：沒有 stdin 時 CLI 可能等輸入而卡住
+        r = run(command(agent, exe, prompt, cwd, write_file), cwd=str(cwd), stdin=subprocess.DEVNULL, capture_output=True,
+                text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         return None, f"{agent} 超過 {timeout} 秒沒有完成"
     except OSError as e:
         return None, f"{agent} 無法執行：{e}"
     if r.returncode != 0:
         return None, f"{agent} 結束碼 {r.returncode}：{(r.stderr or r.stdout).strip()[-500:]}"
-    return r.stdout, None
+    return r, None
 
 
 def make_parts(image, workdir=None, hint="", which=None, timeout=600, run=subprocess.run):
@@ -85,13 +90,20 @@ def make_parts(image, workdir=None, hint="", which=None, timeout=600, run=subpro
     agent, exe = _pick(which, run)
     if not agent:
         return {"status": "BLOCKED", "message": f"沒有可用的 Agent：{exe}", "next": "安裝並登入 Claude Code 或 Codex，或手動提供 parts.json"}
-    prompt = PARTS_PROMPT.format(image=image, target=target, hint=f"使用者補充：{hint}" if hint else "",
-                                spec=parts_format())
-    _, err = _call(agent, exe, prompt, image.parent, target, timeout, run)
+    try:
+        with Image.open(image) as im:
+            width, height = im.size
+    except OSError as e:
+        return {"status": "FAIL", "message": f"無法讀取圖片：{e}", "next": "確認檔案是 PNG 或 JPG"}
+    prompt = PARTS_PROMPT.format(image=image, width=width, height=height, target=target,
+                                 hint=f"使用者補充：{hint}" if hint else "", spec=parts_format())
+    r, err = _call(agent, exe, prompt, image.parent, target, timeout, run)
     if err:
         return {"status": "FAIL", "message": err, "next": "重試一次，或手動提供 parts.json", "agent": agent}
     if not target.is_file():
-        return {"status": "FAIL", "message": f"{agent} 沒有寫出 {target.name}", "next": "重試一次，或手動提供 parts.json", "agent": agent}
+        tail = "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-5:])
+        return {"status": "FAIL", "message": f"{agent} 沒有寫出 {target.name}" + (f"：\n{tail}" if tail else ""),
+                "next": "重試一次，或手動提供 parts.json", "agent": agent}
     wd = Path(workdir) if workdir else Path(service.new_project(image)["workdir"])
     try:
         a = analyze(image, wd)
@@ -126,11 +138,11 @@ def adjust_motion(workdir, text, which=None, timeout=300, run=subprocess.run, mo
         return {"status": "BLOCKED", "message": f"沒有可用的 Agent：{exe}", "next": "安裝並登入 Claude Code 或 Codex，或直接拉滑桿"}
     current = service.get_params(wd)
     prompt = MOTION_PROMPT.format(motions="、".join(current), current=json.dumps(current, ensure_ascii=False), text=text)
-    out, err = _call(agent, exe, prompt, wd, None, timeout, run)
+    r, err = _call(agent, exe, prompt, wd, None, timeout, run)
     if err:
         return {"status": "FAIL", "message": err, "next": "重試一次，或直接拉滑桿", "agent": agent}
     try:
-        data = _parse(out)
+        data = _parse(r.stdout)
     except ValueError as e:
         return {"status": "FAIL", "message": f"{agent} 的輸出不是預期的 JSON（{e}）", "next": "換個說法再試，或直接拉滑桿", "agent": agent}
     changes = []

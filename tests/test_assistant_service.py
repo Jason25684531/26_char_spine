@@ -149,7 +149,7 @@ def test_agent_detect_and_make_parts(monkeypatch, synth, tmp_path):
     assert r["status"] == "ok", r
     cmd = calls[-1]
     assert cmd[1] == "-p" and "--allowedTools" in cmd and "bypassPermissions" not in cmd
-    assert any(c.startswith("Write(") and c.endswith(".parts.json)") for c in cmd)
+    assert any(c.startswith("Edit(") and c.endswith(".parts.json)") for c in cmd)
 
     (tmp_path / src.name).write_text(json.dumps({"parts": []}), encoding="utf-8")
     r = agent.make_parts(img, tmp_path / "wd", which="codex", run=_fake_run([""], []))
@@ -247,3 +247,120 @@ def test_apply_params_failure_tells_artist_to_lower_or_reset(workcopy, monkeypat
     monkeypatch.setattr(service, "expose", boom)
     r = service.apply_params(wd)
     assert r["status"] == "FAIL" and "3.8 曲線" in r["message"] and "還原" in r["next"]
+
+
+def _tree(wd):
+    skip = {"history", ".staging", ".assistant.lock", ".viewer.lock"}
+    return {p.relative_to(wd).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(Path(wd).rglob("*")) if p.is_file() and not skip & set(p.relative_to(wd).parts)}
+
+
+def test_replace_part_failure_restores_everything(workcopy, monkeypatch, tmp_path):
+    wd = workcopy("synth_a")
+    _fake_sync(monkeypatch, [])
+    from PIL import Image
+    im = Image.open(wd / "layers" / "arm_l.png").convert("RGBA")
+    im.putpixel((im.width // 2, im.height // 2), (0, 255, 0, 255))
+    png = tmp_path / "fixed.png"
+    im.save(png)
+    before = _tree(wd)
+
+    def boom(_wd):
+        raise service.C2SError("export 壞了")
+    monkeypatch.setattr(service, "export", boom)
+    r = service.replace_part(wd, "arm_l", png)
+    assert r["status"] == "FAIL" and "已還原到操作前" in r["message"], r
+    assert _tree(wd) == before
+
+
+def test_apply_params_failure_rolls_back_to_published_params(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+    (wd / service.HISTORY).write_text(json.dumps({"published": {"happy": {"energy": 1.2}}}), encoding="utf-8")
+    service._write_overrides(wd, {"happy": {"energy": 1.2}})
+    anims = (wd / "animations.json").read_bytes()
+    service.set_param(wd, "happy", "energy", 2.0)
+    monkeypatch.setattr(service, "expose", lambda _wd: (_ for _ in ()).throw(service.C2SError("expose 壞了")))
+    r = service.apply_params(wd)
+    assert r["status"] == "FAIL" and "已還原到操作前" in r["message"], r
+    assert (wd / "animations.json").read_bytes() == anims
+    assert service.get_params(wd)["happy"]["energy"] == 1.2 and r["params"]["happy"]["energy"] == 1.2
+
+
+def test_generate_new_image_without_parts_json_needs_input_before_pipeline(monkeypatch, tmp_path):
+    from PIL import Image
+    img = tmp_path / "新 圖" / "a.png"
+    img.parent.mkdir()
+    Image.new("RGBA", (8, 8)).save(img)
+    monkeypatch.setattr(service.pipeline, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("不該呼叫 pipeline")))
+    r = service.generate(tmp_path / "wd" if False else img)
+    assert r["status"] == "needs_input" and "parts.json" in r["message"] and "Agent" in r["message"], r
+
+
+def test_generate_falls_back_to_legacy_when_seethrough_short_of_memory(monkeypatch, tmp_path):
+    from PIL import Image
+    from character_to_spine import seethrough
+    img = tmp_path / "a.png"
+    Image.new("RGBA", (8, 8)).save(img)
+    (tmp_path / "a.parts.json").write_text("{}", encoding="utf-8")
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    engines = []
+
+    def run(image, motions, workdir, resume, engine, viewer):
+        engines.append(engine)
+        if engine != "legacy":
+            raise seethrough.ResourceShort("可用記憶體不足")
+        return {"status": "PASS", "steps": {}, "workdir": str(workdir)}
+    monkeypatch.setattr(service.pipeline, "run", run)
+    r = service.generate(wd, image=img, viewer=False)
+    assert engines == ["auto", "legacy"] and r["status"] == "PASS" and "基本拆圖引擎" in r["message"], r
+
+
+def test_generate_message_distinguishes_limited_result(monkeypatch, tmp_path):
+    from PIL import Image
+    img = tmp_path / "a.png"
+    Image.new("RGBA", (8, 8)).save(img)
+    (tmp_path / "a.parts.json").write_text("{}", encoding="utf-8")
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    (wd / "validation_report.json").write_text(json.dumps({"checks": [
+        {"check": "bones", "status": "PASS"}, {"check": "spine_import", "status": "BLOCKED", "detail": "試用版"}]}), encoding="utf-8")
+    (wd / "spine").mkdir()
+    (wd / "spine" / "character.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(service.pipeline, "run", lambda *a, **k: {"status": "BLOCKED", "steps": {}})
+    r = service.generate(wd, image=img, viewer=False)
+    assert "生成完成" not in r["message"] and "可預覽" in r["message"] and "spine_import" in r["message"], r
+
+
+def test_speed_note_uses_validator_minimum(workcopy):
+    wd = workcopy("synth_a")
+    from character_to_spine.validator import HAPPY_MIN_SECONDS
+    length = duration(load_json(wd / "animations.json")["happy"])
+    slow = length / (HAPPY_MIN_SECONDS - 0.1)
+    assert service.speed_note(wd, "happy", 1.0) == ""
+    note = service.speed_note(wd, "happy", slow)
+    assert f"{HAPPY_MIN_SECONDS}" in note and "Happy" in note
+    assert service.speed_note(wd, "idle", 2.0) == ""
+
+
+def test_viewer_open_records_published_params_so_first_restore_reverts(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+    service._write_overrides(wd, {"happy": {"energy": 1.1}})
+    monkeypatch.setattr(service.viewer_bridge, "open_viewer", lambda wd: {"status": "PASS"})
+    assert service.viewer_open(wd)["status"] == "PASS"
+    assert load_json(wd / service.HISTORY)["published"] == {"happy": {"energy": 1.1}}
+
+
+def test_export_step_leaves_published_files_for_sync_to_keep(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+    spine = wd / "spine"
+    (spine / "viewer_state.json").write_text(json.dumps({"published": {"files": {"character.json": "x", "character.png": "y"}}}), encoding="utf-8")
+    before = {n: (spine / n).read_bytes() for n in ("character.json", "character.png")}
+
+    def fake_export(_wd):
+        for n in before:
+            (spine / n).write_bytes(b"new")
+        return {"json": "x"}
+    monkeypatch.setattr(service, "export", fake_export)
+    service._export(wd)
+    assert {n: (spine / n).read_bytes() for n in before} == before  # 上一版留在發佈位置，_sync 才存得到它供還原

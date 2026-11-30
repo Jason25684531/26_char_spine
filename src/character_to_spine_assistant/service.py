@@ -17,13 +17,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from character_to_spine import C2SError, NeedsInput, exclusive, load_json, pipeline, save_json, spine38_runtime, viewer_bridge
-from character_to_spine.animation_builder import MOTIONS, build_animations
+from character_to_spine import C2SError, NeedsInput, exclusive, load_json, pipeline, save_json, seethrough, spine38_runtime, viewer_bridge
+from character_to_spine.animation_builder import MOTIONS, build_animations, duration
 from character_to_spine.doctor import doctor, shared_runtime
 from character_to_spine.exposure import expose
 from character_to_spine.image_processor import composite, prepare
 from character_to_spine.spine_exporter import export
-from character_to_spine.validator import validate
+from character_to_spine.validator import HAPPY_MIN_SECONDS, validate
 
 STAGES = ("analyze", "prepare", "rig", "animate", "expose", "export", "validate")
 OUTPUTS = {"analyze": "analysis.json", "prepare": "metadata.json", "rig": "rig.json", "animate": "animations.json",
@@ -92,6 +92,44 @@ def _steps(plan, progress, cancelled):
     if progress:
         progress("done", 1.0, "完成")
     return out, None
+
+
+_NOT_SNAPSHOT = {"history", ".staging", ".assistant.lock", ".viewer.lock", "viewer_state.json", HISTORY}
+ROLLED_BACK = "已還原到操作前"
+
+
+def _snapshot(wd):
+    """工作目錄所有會被階段改寫的檔案（Viewer 的發佈紀錄與歷史版本除外）。角色工作目錄約 20～30 MB，放記憶體。"""
+    return {p: p.read_bytes() for p in Path(wd).rglob("*")
+            if p.is_file() and not _NOT_SNAPSHOT & set(p.relative_to(wd).parts)}
+
+
+def _rollback(wd, snap):
+    for p in Path(wd).rglob("*"):
+        if p.is_file() and p not in snap and not _NOT_SNAPSHOT & set(p.relative_to(wd).parts):
+            p.unlink()
+    # character.json 最後寫：開著的 Viewer 不會讀到新 JSON 配舊 Atlas
+    for p, data in sorted(snap.items(), key=lambda kv: kv[0].name == "character.json"):
+        if not p.is_file() or p.read_bytes() != data:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+
+
+def _transaction(wd, plan, ok_msg, progress, cancelled, before=None):
+    """依序執行 plan；任何階段失敗或取消，就把工作目錄還原到開始前（before 再做額外的還原），回傳 FAIL／cancelled。"""
+    snap = _snapshot(wd)
+    try:
+        steps, stop = _steps(plan, progress, cancelled)
+        r = stop or _result(steps, ok_msg)
+    except Exception as e:  # noqa: BLE001 — 先還原再回報
+        r = {"status": "FAIL", "message": str(e) if isinstance(e, C2SError) else f"未預期的錯誤：{e}",
+             "next": "依訊息修正後再試", **({} if isinstance(e, C2SError) else {"detail": traceback.format_exc()})}
+    if r["status"] in ("FAIL", "cancelled"):
+        _rollback(wd, snap)
+        if before:
+            before()
+        r["message"] = f"{r['message']}；{ROLLED_BACK}，Viewer 仍顯示上一版"
+    return r
 
 
 # ---------- 設定檔 ----------
@@ -275,14 +313,40 @@ def set_param(workdir, motion, name, value):
 
 # ---------- 工作 ----------
 
+def _mark_published(wd, history=None):
+    """記下 Viewer 目前顯示那一版的參數；history＝這次發佈前被存起來的版本，記下它當時的參數，還原時用。"""
+    hist = Path(wd) / HISTORY
+    h = load_json(hist) if hist.exists() else {}
+    if history:
+        h.setdefault("by_history", {})[Path(history).name] = h.get("published")
+    pj = Path(wd) / "parts.json"
+    h["published"] = load_json(pj).get("motion_overrides", {}) if pj.exists() else {}
+    save_json(hist, h)
+
+
+def _open_viewer(wd):
+    r = viewer_bridge.open_viewer(wd)
+    if r.get("status") == "PASS" and Path(wd).is_dir():  # 開啟時發佈的就是目前參數：第一次同步後的還原才回得去
+        _mark_published(wd)
+    return r
+
+
+def _export(wd):
+    """export 直接寫 spine/（Viewer 讀的位置）。寫完把已發佈的檔案放回去，發佈交給 _sync：
+    它存進 history 的才是上一版，版本還原才回得去（實測：補圖後還原，Viewer 仍是新圖）。"""
+    spine = Path(wd) / "spine"
+    files = viewer_bridge._state(Path(wd)).get("published", {}).get("files", {})
+    keep = {r: (spine / r).read_bytes() for r in files if (spine / r).is_file()}
+    r = export(wd)
+    for rel, data in sorted(keep.items(), key=lambda kv: kv[0] == "character.json"):  # JSON 最後
+        (spine / rel).write_bytes(data)
+    return r
+
+
 def _sync(wd):
     r = viewer_bridge.sync(wd)
-    hist = Path(wd) / HISTORY
-    if r.get("status") == "PASS":  # 這次發佈前的版本存到 r["history"]：記下它當時的參數，還原時用
-        h = load_json(hist) if hist.exists() else {}
-        h.setdefault("by_history", {})[Path(r["history"]).name] = h.get("published")
-        h["published"] = load_json(Path(wd) / "parts.json").get("motion_overrides", {})
-        save_json(hist, h)
+    if r.get("status") == "PASS":
+        _mark_published(wd, r["history"])
     return r
 
 
@@ -304,14 +368,28 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
     wd, image = (p.resolve(), Path(image) if image else _image(p)) if p.is_dir() else (None, p)
     if image is None or not image.is_file():
         return {"status": "FAIL", "message": "找不到這個專案的原圖", "next": "用「匯入角色圖片」重新選擇這張圖"}
+    if not (image.with_name(image.stem + ".parts.json").is_file() or (wd and (wd / "parts.json").is_file())):
+        return {"status": "needs_input", "workdir": str(wd) if wd else None,
+                "message": "這張新圖片還沒有部件設定（parts.json）：需要 Agent（Claude Code／Codex）分析圖片，或提供 parts.json",
+                "next": "用「Agent 產生 parts.json」，或把 <圖片>.parts.json 放在圖片旁後重試"}
     wd = wd or Path(new_project(image)["workdir"])
     if cancelled and cancelled():
         return {"status": "cancelled", "message": "已取消，尚未開始", "done": []}
+    note = ""
     with _lock(wd):
         if progress:
             progress("analyze", 0.0, "產生中：分析、拆圖、骨架、動畫、輸出、驗證")
         # shortcut: pipeline.run 是一次呼叫，取消只在開始前生效；要逐階段取消需 pipeline 提供階段回呼
-        r = pipeline.run(image, ",".join(motions), workdir=wd, resume=True, engine=engine, viewer=False)
+        try:
+            r = pipeline.run(image, ",".join(motions), workdir=wd, resume=True, engine=engine, viewer=False)
+        except seethrough.ResourceShort as e:
+            if engine != "auto":
+                raise
+            # 核心 auto 遇到記憶體不足刻意不退回（不把暫時狀況當成做完）；Assistant 改用基本引擎並在訊息說明
+            note = f"（See-through 無法使用：{str(e)[:40]}…；這次使用基本拆圖引擎）"
+            if progress:
+                progress("analyze", 0.0, "See-through 記憶體不足，這次使用基本拆圖引擎")
+            r = pipeline.run(image, ",".join(motions), workdir=wd, resume=True, engine="legacy", viewer=False)
         if r["status"] == "needs_input":
             return {**r, "message": r["message"], "next": "用「Agent 產生 parts.json」，或把 <圖片>.parts.json 放在圖片旁後重試"}
         if r["status"] == "unsupported":
@@ -319,19 +397,35 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
         if viewer:
             if progress:
                 progress("viewer", 0.95, "同步到 Skeleton Viewer")
-            r["steps"]["viewer"] = _sync(wd) if viewer_bridge._running(viewer_bridge._state(wd)) else viewer_bridge.open_viewer(wd)
+            r["steps"]["viewer"] = _sync(wd) if viewer_bridge._running(viewer_bridge._state(wd)) else _open_viewer(wd)
         if progress:
             progress("done", 1.0, "完成")
-    ok = r["status"] in ("PASS", "BLOCKED")
-    return {**r, "message": "生成完成" if ok else "生成完成但驗證未通過",
-            **({} if ok else {"next": "按「品質檢查」查看未通過的項目"})}
+    if r["status"] == "PASS":
+        return {**r, "message": "生成完成，驗收全部通過" + note}
+    vr = load_json(wd / "validation_report.json") if (wd / "validation_report.json").exists() else {}
+    issues = [f"{c['check']}：{c['status']}" + (f"（{str(c.get('detail'))[:80]}）" if c.get("detail") else "")
+              for c in vr.get("checks", []) if c.get("status") in ("FAIL", "BLOCKED")]
+    if (wd / "spine" / "character.json").exists():
+        return {**r, "message": "已產生可預覽的結果，但驗收有未通過／受限項目：" + ("；".join(issues) or r["status"]) + note,
+                "next": "按「品質檢查」查看逐項結果"}
+    return {**r, "status": "FAIL", "message": "生成失敗：" + ("；".join(issues) or str(r.get("message", r["status"]))) + note,
+            "next": "按「品質檢查」查看原因"}
 
 
 def apply_params(workdir, progress=None, cancelled=None):
     r = _apply_params(workdir, progress, cancelled)
     if r["status"] == "FAIL" and "steps" not in r:  # 重算本身失敗（實測：Happy 速度 200% 時 3.8 曲線無法表示某段位移）
         r["next"] = "這組參數目前做不出來：把剛調整的滑桿調小一點，或按滑桿旁的「還原」。Viewer 仍顯示上一版"
+    if r["status"] in ("FAIL", "cancelled") and Path(workdir).is_dir():
+        r["params"] = get_params(workdir)  # UI 依此把滑桿同步回還原後的值
     return r
+
+
+def _published_overrides(wd):
+    """參數回到 Viewer 目前顯示那一版的值（set_param 在 apply_params 之前就寫了 parts.json）。"""
+    h = load_json(wd / HISTORY) if (wd / HISTORY).exists() else {}
+    if "published" in h and (wd / "parts.json").exists():
+        _write_overrides(wd, h["published"] or {})
 
 
 @_safe
@@ -339,22 +433,34 @@ def _apply_params(workdir, progress, cancelled):
     wd = Path(workdir)
     with _lock(wd):
         motions = ",".join(_motions(wd)) or "happy"
-        steps, stop = _steps([("animate", "重算動畫", lambda: build_animations(wd, motions)),
-                              ("expose", "重算露出範圍", lambda: expose(wd)),
-                              ("export", "輸出 Spine 3.8", lambda: export(wd)),
-                              ("viewer", "同步到 Viewer", lambda: _sync(wd))], progress, cancelled)
-    return stop or _result(steps, "已套用參數")
+        return _transaction(wd, [("animate", "重算動畫", lambda: build_animations(wd, motions)),
+                                 ("expose", "重算露出範圍", lambda: expose(wd)),
+                                 ("export", "輸出 Spine 3.8", lambda: _export(wd)),
+                                 ("viewer", "同步到 Viewer", lambda: _sync(wd))], "已套用參數", progress, cancelled,
+                            before=lambda: _published_overrides(wd))
+
+
+def speed_note(workdir, motion, speed):
+    """這個速度會讓動畫短於品質檢查下限時的提示；下限取自 validator（目前只有 happy 有下限）。"""
+    wd = Path(workdir)
+    if motion != "happy" or not speed or not (wd / "animations.json").exists():
+        return ""
+    anim = load_json(wd / "animations.json").get(motion)
+    if not anim:
+        return ""
+    length = duration(anim) * get_params(wd).get(motion, {}).get("speed", 1.0) / speed
+    return (f"此速度下 Happy 為 {length:.1f} 秒，低於品質檢查的 {HAPPY_MIN_SECONDS} 秒（品質檢查會判未通過）"
+            if length < HAPPY_MIN_SECONDS - 1e-6 else "")
 
 
 @_safe
 def replace_part(workdir, part, png, progress=None, cancelled=None):
     wd = Path(workdir)
     with _lock(wd):
-        steps, stop = _steps([("prepare", f"替換部件 {part}", lambda: prepare(wd, replace={part: str(png)})),
-                              ("expose", "重算露出範圍", lambda: expose(wd)),
-                              ("export", "輸出 Spine 3.8", lambda: export(wd)),
-                              ("viewer", "同步到 Viewer", lambda: _sync(wd))], progress, cancelled)
-    return stop or _result(steps, f"已替換部件 {part}")
+        return _transaction(wd, [("prepare", f"替換部件 {part}", lambda: prepare(wd, replace={part: str(png)})),
+                                 ("expose", "重算露出範圍", lambda: expose(wd)),
+                                 ("export", "輸出 Spine 3.8", lambda: _export(wd)),
+                                 ("viewer", "同步到 Viewer", lambda: _sync(wd))], f"已替換部件 {part}", progress, cancelled)
 
 
 @_safe
@@ -415,7 +521,7 @@ def export_assets(workdir, dest):
 
 @_safe
 def viewer_open(workdir):
-    r = viewer_bridge.open_viewer(Path(workdir))
+    r = _open_viewer(Path(workdir))
     return {**r, "message": r.get("detail") or ("Viewer 已開啟" if r["status"] == "PASS" else r["status"]),
             **({"next": "到「環境」頁安裝 Skeleton Viewer 與 Java"} if r["status"] == "BLOCKED" else {})}
 

@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -487,6 +490,9 @@ class MainWindow(QtWidgets.QMainWindow):
         grid.setColumnStretch(1, 1)
         grid.setHorizontalSpacing(10)
         self.sliders, self.value_labels = {}, {}
+        self.labelSpeedNote = _label("", "labelSpeedNote", wrap=True)
+        self.labelSpeedNote.setStyleSheet("color:#ffb74d;")
+        self.labelSpeedNote.hide()
         for r, key in enumerate(("energy", "speed", "hair", "body")):  # 與參考圖相同的順序
             spec = service.PARAMS[key]
             s = QtWidgets.QSlider(Qt.Horizontal, objectName=f"slider{_cap(key)}")
@@ -498,6 +504,8 @@ class MainWindow(QtWidgets.QMainWindow):
             reset = QtWidgets.QPushButton("還原", objectName=f"btnReset{_cap(key)}")
             reset.setToolTip(f"移除這段動畫的{spec['label']}覆寫，回到預設 {round(spec['default'] * 100)}%")
             s.valueChanged.connect(lambda v, lab=value: lab.setText(f"{v}%"))
+            if key == "speed":
+                s.valueChanged.connect(lambda _v: self._update_speed_note())
             s.sliderReleased.connect(lambda k=key: self._queue_param(k, self.sliders[k].value() / 100))
             s.actionTriggered.connect(lambda action, k=key: self._on_slider_action(k, action))
             reset.clicked.connect(lambda _=False, k=key: self._queue_param(k, None))
@@ -508,6 +516,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.sliders[key] = s
             self.value_labels[key] = value
         lay.addLayout(grid)
+        lay.addWidget(self.labelSpeedNote)
         lay.addWidget(_label("滑桿放開後自動重算並同步到 Viewer；範圍：幅度／頭髮／身體 0～250%，速度 50～200%。", "hint", wrap=True))
         prompt = QtWidgets.QHBoxLayout()
         self.editPrompt = QtWidgets.QLineEdit(objectName="editPrompt")
@@ -730,6 +739,20 @@ class MainWindow(QtWidgets.QMainWindow):
             s.blockSignals(False)
             self.value_labels[key].setText(f"{s.value()}%")
             s.setEnabled(motion is not None)
+        self._update_speed_note()
+
+    def _update_speed_note(self):
+        """速度會讓動畫短於品質檢查下限時提示（下限由 service 從 validator 取得）。"""
+        note = service.speed_note(self.workdir, self.comboAnim.currentData(), self.sliders["speed"].value() / 100) \
+            if getattr(self, "workdir", None) else ""
+        self.labelSpeedNote.setText(note)
+        self.labelSpeedNote.setVisible(bool(note))
+
+    def _after_apply(self, result):
+        """重算失敗時 service 已把參數還原成 Viewer 顯示的那一版：滑桿跟著回去。"""
+        if "params" in result:
+            self.params = result["params"]
+            self._load_params()
 
     # ---------- 工作 ----------
     def _update_enabled(self):
@@ -971,7 +994,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 return
             self.params = r.get("params", self.params)
             self._log(r.get("message", ""))
-        self._start("animate", lambda p, c: service.apply_params(wd, progress=p, cancelled=c))
+        self._start("animate", lambda p, c: service.apply_params(wd, progress=p, cancelled=c), after=self._after_apply)
 
     # ---------- 部件 ----------
     def _on_part_selected(self):
@@ -1073,10 +1096,118 @@ def _needs_setup(env):
     return any(i.get("name") in ESSENTIAL | {"環境檢查"} and i.get("status") != "PASS" for i in env)
 
 
+def selftest(win, workdir, out):
+    """驗收用：走 UI 的同一條路徑（按鈕、滑桿、工作佇列）開啟專案→開 Viewer→Happy 幅度 130%→還原→匯出，逐步寫 JSON。"""
+    app = QtWidgets.QApplication.instance()
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    rec = {"exe": sys.executable, "frozen": bool(getattr(sys, "frozen", False)), "pid": os.getpid(), "workdir": str(workdir),
+           "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "steps": []}
+
+    def save():
+        (out / "selftest.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    def wait(cond, timeout):
+        end = time.time() + timeout
+        while time.time() < end:
+            app.processEvents()
+            if cond():
+                return True
+            time.sleep(0.02)
+        return False
+
+    def run(click, timeout=300):
+        click()
+        wait(lambda: win.job is not None or win.pending or win.debounce.isActive(), 10)
+        ok = wait(lambda: win.job is None and not win.pending and not win.debounce.isActive(), timeout)
+        return win.labelResult.text() if ok else "逾時"
+
+    def step(name, fn):
+        t0 = time.time()
+        try:
+            r = fn()
+        except Exception as e:  # noqa: BLE001 — 記錄後繼續
+            r = {"result": "FAIL", "error": f"{type(e).__name__}: {e}"}
+        r.setdefault("result", "FAIL")
+        rec["steps"].append({"step": name, "seconds": round(time.time() - t0, 2), **r})
+        save()
+        return r
+
+    def parent_of(pid):
+        q = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').ParentProcessId"],
+                           capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return int(q.stdout.strip() or 0)
+
+    def s_open():
+        win.open_project(str(workdir))
+        return {"result": "PASS" if win.workdir and win.listParts.count() else "FAIL", "parts": win.listParts.count()}
+
+    def s_viewer():
+        label = run(win.btnViewer.click, 120)
+        st = service.viewer_status(workdir)
+        rec["viewer_pid"] = st["pid"]
+        parent = parent_of(st["pid"]) if st["pid"] else None
+        return {"result": "PASS" if st["running"] and parent == os.getpid() else "FAIL", "label": label, "viewer_pid": st["pid"],
+                "viewer_parent_pid": parent, "app_pid": os.getpid()}
+
+    def s_energy():
+        win.comboAnim.setCurrentIndex(win.comboAnim.findData("happy"))
+        s = win.sliders["energy"]
+
+        def go():
+            s.setSliderDown(True)
+            s.setValue(130)
+            s.setSliderDown(False)
+        label = run(go)
+        params = service.get_params(workdir)["happy"]
+        st = service.viewer_status(workdir)
+        ok = label == "成功" and params["energy"] == 1.3 and st["pid"] == rec.get("viewer_pid")
+        return {"result": "PASS" if ok else "FAIL", "label": label, "energy": params["energy"], "viewer_pid": st["pid"],
+                "error": None if ok else win.labelError.text()}
+
+    def s_restore():
+        label = run(win.btnRestore.click)
+        st = service.viewer_status(workdir)
+        params = service.get_params(workdir)["happy"]
+        ok = label == "成功" and params["energy"] != 1.3 and st["pid"] == rec.get("viewer_pid")
+        return {"result": "PASS" if ok else "FAIL", "label": label, "energy_after": params["energy"],
+                "slider": win.sliders["energy"].value(), "viewer_pid": st["pid"]}
+
+    def s_export():
+        dest = out / "exported"
+        orig = QtWidgets.QFileDialog.getExistingDirectory
+        QtWidgets.QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: str(dest))
+        try:
+            label = run(win.btnExport.click)
+        finally:
+            QtWidgets.QFileDialog.getExistingDirectory = orig
+        root = dest / Path(workdir).name
+        ver = json.loads((root / "character.json").read_text(encoding="utf-8"))["skeleton"].get("spine")
+        same = (root / "character.json").read_bytes() == (Path(workdir) / "spine" / "character.json").read_bytes()
+        files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+        ok = label == "成功" and ver == "3.8.99" and same and "character.atlas" in files
+        return {"result": "PASS" if ok else "FAIL", "label": label, "spine": ver, "json_matches_workdir": same,
+                "files": len(files), "path": str(root)}
+
+    for name, fn in (("開啟專案", s_open), ("開啟 Viewer", s_viewer), ("Happy 幅度 130%", s_energy),
+                     ("版本還原", s_restore), ("匯出", s_export)):
+        step(name, fn)
+    win.grab().save(str(out / "selftest.png"))
+    alive = service.viewer_status(workdir)["running"]
+    rec["viewer_pid_unchanged"] = all(s.get("viewer_pid") in (None, rec.get("viewer_pid")) for s in rec["steps"])
+    rec["viewer_close"] = service.viewer_close(workdir).get("status") if alive else "not_running"
+    rec["result"] = "PASS" if all(s["result"] == "PASS" for s in rec["steps"]) and rec["viewer_pid_unchanged"] else "FAIL"
+    rec["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    save()
+    return 0 if rec["result"] == "PASS" else 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="character_to_spine_assistant")
     parser.add_argument("--open", dest="open_dir", help="啟動後開啟這個角色工作目錄")
     parser.add_argument("--screenshot", help="開啟後把整個視窗存成這張 PNG 並結束（驗收用）")
+    parser.add_argument("--selftest", help="驗收用：對這個工作目錄跑 開啟→Viewer→調幅度→還原→匯出，結果寫到 --out 後結束")
+    parser.add_argument("--out", help="--selftest 的結果資料夾")
     args = parser.parse_args(argv)
     QtGui.QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
@@ -1087,7 +1218,19 @@ def main(argv=None):
     avail = win.screen().availableGeometry()  # 1080p＋150% 只剩約 1280×670：最小尺寸跟著螢幕縮，內容由捲動區吸收
     win.setMinimumSize(min(1100, avail.width()), min(720, avail.height() - 40))
     win.resize(min(1440, avail.width()), min(900, avail.height() - 40))
+    if args.selftest or args.screenshot:  # 驗收用：不搶焦點、不蓋住使用者的視窗；有第二螢幕就放過去，否則最小化
+        win.setAttribute(Qt.WA_ShowWithoutActivating)
+        other = [sc for sc in QtGui.QGuiApplication.screens() if sc != QtGui.QGuiApplication.primaryScreen()]
+        if other:
+            win.move(other[0].availableGeometry().topLeft())
+        else:
+            win.setWindowState(Qt.WindowMinimized)
     win.show()
+    if args.selftest:
+        os.environ.setdefault("C2S_VIEWER_BACKGROUND", "1")
+        code = selftest(win, Path(args.selftest).resolve(), args.out or ".")
+        win.close()
+        return code
     if args.open_dir:
         win.open_project(args.open_dir)
     if args.screenshot:
