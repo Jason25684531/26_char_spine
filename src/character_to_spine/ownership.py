@@ -2,7 +2,7 @@
 
 依據是本機分解的圖層（哪個圖層在這個像素畫出了原圖的顏色）；parts.json 的多邊形只是提示：
 用來辨識圖層屬於哪個部件、把共用的圖層（兩隻手、兩隻腳）分給左右，以及在沒有圖層證據的地方當作退路。
-多邊形不參與 Amodal 的形狀。設計見 openspec/changes/skill-v1-3-1-ownership-decomposition/design.md D2。
+多邊形不參與 Amodal 的形狀。設計見 openspec/changes/archive/2026-11-30-skill-v1-3-1-ownership-decomposition/design.md D2。
 """
 import cv2
 import numpy as np

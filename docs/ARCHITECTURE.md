@@ -1,6 +1,6 @@
 # 架構
 
-完整設計與決策理由見 `openspec/changes/character-to-spine-mvp/design.md`。這份是摘要。
+完整設計與決策理由見 `openspec/changes/archive/2026-11-30-character-to-spine-mvp/design.md`。這份是摘要。
 
 ## 分工
 
@@ -52,4 +52,4 @@ refine    逐格品質檢查。露出不靠縮小動作處理；關節縫隙的�
 validate  exposure_scope：動畫或圖層順序和補圖當時不同就 FAIL；layer_cleanliness：圖層雜訊
 ```
 
-設計理由見 `docs/DECISIONS.md` D-90～D-96；規格在 `openspec/changes/skill-v1-4-0-exposure-driven-pipeline/`（歸檔後在 `openspec/specs/`）。
+設計理由見 `docs/DECISIONS.md` D-90～D-96；規格在 `openspec/specs/`（變更原文在 `openspec/changes/archive/2026-11-30-skill-v1-4-0-exposure-driven-pipeline/`）。

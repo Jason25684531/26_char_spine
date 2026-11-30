@@ -1,6 +1,6 @@
 # 需求與假設
 
-Grill Me 結果（2026-11-23）。正式規格以 `openspec/changes/character-to-spine-mvp/` 為準，這份文件是需求共識的摘要；決策原文見 `docs/DECISIONS.md`。
+Grill Me 結果（2026-11-23）。正式規格以 `openspec/changes/archive/2026-11-30-character-to-spine-mvp/` 為準，這份文件是需求共識的摘要；決策原文見 `docs/DECISIONS.md`。
 
 ## 目標
 

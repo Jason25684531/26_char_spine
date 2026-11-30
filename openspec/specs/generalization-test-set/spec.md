@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change character-generalization. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: 固定的五類測試集
 系統 SHALL 以 `examples/generalization/manifest.json` 定義泛化測試集，至少包含 A 正面 Q 版人形、B 3/4 側面人形、C 手持道具、D 複雜遮擋、E 不同身形或非人形五個案例。每個案例 MUST 記錄來源類別（user／public／synthetic）、來源網址或提供者、授權、SHA-256、圖片特徵與預期範圍。
 
@@ -36,9 +38,16 @@ TBD - created by archiving change character-generalization. Update Purpose after
 - **THEN** 矩陣中 E 的真實素材欄為 BLOCKED，合成結果另列一欄並標示 SYNTHETIC
 
 ### Requirement: 使用者圖片不外傳
-處理測試集的任何步驟 MUST NOT 把使用者提供的圖片傳送到外部服務。
+處理測試集的任何步驟 MUST NOT 把使用者提供的圖片傳送到外部服務，除非使用者已對該角色明確許可雲端圖像生成，且許可已記錄在該角色的來源紀錄中。泛化測試執行器本身 MUST NOT 發出任何對外的網路請求；經許可的雲端處理只能由 Agent 層的內建圖像生成工具進行，並在報告中揭露。
 
 #### Scenario: 執行完整測試
 - **WHEN** 執行器處理 origin 為 user 的案例
 - **THEN** 過程中沒有任何對外的網路請求
 
+#### Scenario: 未許可的角色
+- **WHEN** 某個 origin 為 user 的角色沒有雲端處理許可紀錄
+- **THEN** 該角色只經過本機流程，報告中生成式補圖一欄為 NOT_TESTED
+
+#### Scenario: 已許可的角色
+- **WHEN** 某個角色有許可紀錄並使用了生成式補圖
+- **THEN** 報告列出該角色哪些部件經過雲端生成
