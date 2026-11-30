@@ -186,7 +186,10 @@ def _sync(wd, state):
     spine = wd / "spine"
     inputs = _inputs(wd)
     old = state.get("published", {}).get("inputs")
-    if old == inputs and all((spine / f).exists() for f in PUBLISHED):
+    files = state.get("published", {}).get("files", {})
+    # 發佈位置被別的指令改寫（例如 c2s export）時也要重新發佈，否則 Viewer 會停在不是這次輸入產生的內容
+    intact = bool(files) and all((spine / r).exists() and _sha(spine / r) == h for r, h in files.items())
+    if old == inputs and intact:
         return {"status": "unchanged", "changes": [], "detail": "rig.json、animations.json、layers/ 都沒有變更，沒有改寫任何檔案"}
     changes = sorted(k for k in set(inputs) | set(old or {}) if (old or {}).get(k) != inputs.get(k)) if old else ["首次發佈"]
     stage = spine / ".staging"

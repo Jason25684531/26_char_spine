@@ -179,3 +179,12 @@ def test_open_respects_caller_user_home(wd, tmp_path, monkeypatch):
     k = _launch(wd, monkeypatch)
     assert k["env"] is None  # 繼承呼叫者的環境
     assert not (tmp_path / "c2s" / "viewer_home").exists()
+
+
+def test_overwritten_published_file_is_republished(wd):
+    vb.sync(wd)
+    target = wd / "spine" / "character.json"
+    good = target.read_bytes()
+    target.write_text("{}", encoding="utf-8")  # 別的指令改寫了發佈位置，輸入沒有變
+    assert vb.sync(wd)["status"] == "PASS"
+    assert target.read_bytes() == good
