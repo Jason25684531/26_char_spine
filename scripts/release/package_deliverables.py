@@ -49,7 +49,8 @@ def package(chars, out, reports=(), evidence=(), viewer_evidence=VIEWER_EVIDENCE
         src, dst = Path(src), out / dst
         if src.is_dir():
             for f in sorted(p for p in src.rglob("*")
-                            if p.is_file() and p.suffix != ".log" and "roundtrip" not in p.relative_to(src).parts):
+                            if p.is_file() and p.suffix != ".log" and not {"roundtrip", "history", ".staging"} & set(p.relative_to(src).parts)
+                            and p.name != "viewer_state.json"):
                 copy(f, Path(dst.relative_to(out)) / f.relative_to(src))
             return
         dst.parent.mkdir(parents=True, exist_ok=True)
