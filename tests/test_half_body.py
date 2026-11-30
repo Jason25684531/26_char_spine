@@ -80,5 +80,5 @@ def test_bust_happy_is_lively_and_loops(bust):
 def test_bust_arm_actually_waves(bust):
     skel = load_json(bust[0] / "spine" / "character.json")
     tl = skel["animations"]["happy"]["bones"]
-    peaks = [max(abs(k.get("value", 0)) for k in tl[a]["rotate"]) for a in ("arm_l", "arm_r") if "rotate" in tl.get(a, {})]
+    peaks = [max(abs(k.get("angle", 0)) for k in tl[a]["rotate"]) for a in ("arm_l", "arm_r") if "rotate" in tl.get(a, {})]
     assert peaks and max(peaks) >= 30
