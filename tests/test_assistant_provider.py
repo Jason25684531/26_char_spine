@@ -281,13 +281,18 @@ def test_failed_validation_is_not_cached(art, own_config):
 
 
 def test_adjust_motion_writes_once_and_counts_calls(workcopy, monkeypatch):
+    """Agent 只把描述換成參數、不寫檔；套用時在 apply_params 的交易裡一次寫入。"""
     wd = workcopy("synth_a")
+    monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "unchanged"})
     writes = []
     real = service._write_overrides
     monkeypatch.setattr(service, "_write_overrides", lambda *a: writes.append(1) or real(*a))
     r = agent.adjust_motion(wd, "更活潑", which="codex",
                             run=fake_run(['{"happy": {"energy": 9, "speed": 1.5}, "idle": {"hair": 1.2}}'], []))
-    assert r["status"] == "ok" and r["agent_calls"] == 1 and len(writes) == 1, r
+    assert r["status"] == "ok" and r["agent_calls"] == 1 and not writes, r
+    assert {(c["motion"], c["name"], c["value"]) for c in r["changes"]} == {("happy", "energy", 2.5), ("happy", "speed", 1.5),
+                                                                            ("idle", "hair", 1.2)}
+    assert service.apply_params(wd, changes=r["updates"])["status"] == "ok" and len(writes) == 1
     assert load_json(wd / "parts.json")["motion_overrides"] == {"happy": {"energy": 2.5, "speed": 1.5}, "idle": {"hair": 1.2}}
 
 

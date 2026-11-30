@@ -58,20 +58,18 @@ def calls(monkeypatch, qapp):
         "params": {"idle": dict(DEFAULTS), "happy": dict(DEFAULTS)},
         "viewer": {"running": True, "pid": 4321, "last_sync": "2026-11-30T10:00:00", "reload": "hot"}})
 
-    def set_params(wd, changes):
-        log["set_param"] += [(wd, m, k, v) for m, t in changes.items() for k, v in t.items()]
-        log.setdefault("writes", []).append(changes)
-        return {"status": "ok", "message": "ok", "params": {"idle": dict(DEFAULTS), "happy": dict(DEFAULTS)}}
-
-    def apply_params(wd, progress=None, cancelled=None):
+    def apply_params(wd, progress=None, cancelled=None, changes=None):
+        if changes:  # 參數在 apply_params 的交易裡一次寫入
+            log["set_param"] += [(wd, m, k, v) for m, t in changes.items() for k, v in t.items()]
+            log.setdefault("writes", []).append(changes)
         log["apply_params"] += 1
         gate = log.get("apply_gate")
         if gate:
             gate.wait(5)
         return {"status": "ok", "message": "已套用參數"}
 
-    monkeypatch.setattr(service, "set_param", lambda *a, **k: pytest.fail("批次套用只寫一次：用 set_params"))
-    monkeypatch.setattr(service, "set_params", set_params)
+    monkeypatch.setattr(service, "set_param", lambda *a, **k: pytest.fail("批次套用只寫一次：交給 apply_params"))
+    monkeypatch.setattr(service, "set_params", lambda *a, **k: pytest.fail("在交易外寫參數，失敗或取消時還原不了"))
     monkeypatch.setattr(service, "apply_params", apply_params)
     monkeypatch.setattr(agent, "detect", lambda: {"claude": {"available": False, "detail": "找不到 claude"},
                                                   "codex": {"available": False, "detail": "找不到 codex"}})
@@ -159,7 +157,8 @@ def test_failed_apply_keeps_pending_for_retry(win, calls, monkeypatch):
     back = {"idle": dict(DEFAULTS), "happy": {**DEFAULTS, "energy": 1.2}}
     results = [{"status": "FAIL", "message": "export 壞了；已還原到操作前", "params": back},
                {"status": "ok", "message": "已套用參數"}]
-    monkeypatch.setattr(service, "apply_params", lambda wd, progress=None, cancelled=None: results.pop(0))
+    monkeypatch.setattr(service, "apply_params", lambda wd, progress=None, cancelled=None, changes=None:
+                        calls["set_param"].append(changes) or results.pop(0))
     drag(win.sliders["energy"], 200)
     win.btnApply.click()
     assert wait(lambda: win.job is None and calls["set_param"])
@@ -336,6 +335,17 @@ def test_prompt_sends_selected_motion(win, calls, monkeypatch):
     win.btnPrompt.click()
     assert wait(lambda: win.job is None and got)
     assert got["motion"] == "idle"
+
+
+def test_prompt_params_are_written_inside_the_apply(win, calls, monkeypatch):
+    """AI 換出的參數不先寫檔：交給 apply_params 在同一個交易裡寫，取消或失敗時一起還原。"""
+    win._set_agent({"claude": {"available": True, "path": "claude"}})
+    monkeypatch.setattr(agent, "adjust_motion", lambda *a, **k: {"status": "ok", "message": "已更新 1 個參數", "agent_calls": 1,
+                                                                 "updates": {"happy": {"energy": 1.4}}})
+    win.editPrompt.setText("更活潑")
+    win.btnPrompt.click()
+    assert wait(lambda: win.job is None and calls["apply_params"] == 1)
+    assert calls["writes"] == [{"happy": {"energy": 1.4}}]
 
 
 DENIED = ("Permission allow rule (--allowed-tools): Write(x) is not matched by file permission checks — "

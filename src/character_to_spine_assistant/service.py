@@ -188,8 +188,8 @@ def _keep_workdir(wd, snap, keep):
     save_json(keep / WD_CREATED, created)
 
 
-def _transaction(wd, plan, ok_msg, progress, cancelled, before=None):
-    """依序執行 plan；任何階段失敗或取消，就把工作目錄還原到開始前（before 再做額外的還原），回傳 FAIL／cancelled。
+def _transaction(wd, plan, ok_msg, progress, cancelled):
+    """依序執行 plan；任何階段失敗或取消，就把工作目錄還原到開始前，回傳 FAIL／cancelled。
     Viewer 同步成功時，把操作前的版本存進這次的 history（_fix_history）。"""
     snap, old_files = _snapshot(wd), _published_files(wd)
     try:
@@ -200,11 +200,6 @@ def _transaction(wd, plan, ok_msg, progress, cancelled, before=None):
              "next": "依訊息修正後再試", **({} if isinstance(e, C2SError) else {"detail": traceback.format_exc()})}
     if r["status"] in ("FAIL", "cancelled"):
         failed = _rollback(wd, snap)
-        if before:
-            try:
-                before()
-            except OSError:
-                failed.append("parts.json（參數）")
         if failed:
             r["status"] = "FAIL"
             r["message"] = (f"{r['message']}；還原時這些檔案沒有還原成功（可能被其他程式開著）：{'、'.join(failed)}。"
@@ -396,28 +391,46 @@ def set_param(workdir, motion, name, value):
             "params": get_params(wd)}
 
 
-@_safe
-def set_params(workdir, changes):
-    """批次套用：changes＝{motion: {name: 數值或 None（回到預設）}}，數值夾在範圍內，一次寫入 parts.json；不重算動畫。"""
-    wd = Path(workdir)
+def _refuse_params(wd, changes):
+    """changes 不能寫入時回結果 dict，可以時回 None。"""
     bad = [f"{m}.{n}" for m, t in changes.items() for n in t if m not in MOTIONS or n not in PARAMS]
     if bad:
         return {"status": "FAIL", "message": f"不支援的參數：{'、'.join(bad)}", "next": "重新開啟專案後再調整"}
     if not (wd / "parts.json").exists():
         return {"status": "needs_input", "message": "還沒有部件設定，無法調整參數", "next": "先按「一鍵生成角色」"}
+    return None
+
+
+def clamp(name, value):
+    spec = PARAMS[name]
+    return round(min(spec["max"], max(spec["min"], float(value))), 3)
+
+
+def _write_params(wd, changes):
+    """changes 夾在範圍內合併進 parts.json 的 motion_overrides，一次寫入。呼叫者持有專案鎖。"""
+    ov = load_json(wd / "parts.json").get("motion_overrides", {})
+    for motion, table in changes.items():
+        cur = ov.setdefault(motion, {})
+        for name, value in table.items():
+            if value is None:
+                cur.pop(name, None)
+            else:
+                cur[name] = clamp(name, value)
+        if not cur:
+            ov.pop(motion)
+    _write_overrides(wd, ov)
+
+
+@_safe
+def set_params(workdir, changes):
+    """批次寫入：changes＝{motion: {name: 數值或 None（回到預設）}}，數值夾在範圍內，一次寫入 parts.json；不重算動畫。
+    要重算並同步時改用 apply_params(changes=...)：參數在同一個交易裡寫，失敗或取消時一起還原。"""
+    wd = Path(workdir)
+    refused = _refuse_params(wd, changes)
+    if refused:
+        return refused
     with _lock(wd):
-        ov = load_json(wd / "parts.json").get("motion_overrides", {})
-        for motion, table in changes.items():
-            cur = ov.setdefault(motion, {})
-            for name, value in table.items():
-                spec = PARAMS[name]
-                if value is None:
-                    cur.pop(name, None)
-                else:
-                    cur[name] = round(min(spec["max"], max(spec["min"], float(value))), 3)
-            if not cur:
-                ov.pop(motion)
-        _write_overrides(wd, ov)
+        _write_params(wd, changes)
     return {"status": "ok", "message": f"已寫入 {sum(map(len, changes.values()))} 項參數", "params": get_params(wd)}
 
 
@@ -553,9 +566,14 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
             "next": "按「品質檢查」查看原因"}
 
 
-def apply_params(workdir, progress=None, cancelled=None, no_cache=False):
-    """改過的參數一次套用：一個交易、一次匯出、一次 Viewer 同步。輸入沒變的階段沿用（incremental）；no_cache＝全部重做。"""
-    r = _apply_params(workdir, progress, cancelled, no_cache)
+def apply_params(workdir, progress=None, cancelled=None, no_cache=False, changes=None):
+    """改過的參數一次套用：一個交易、一次匯出、一次 Viewer 同步。輸入沒變的階段沿用（incremental）；no_cache＝全部重做。
+    changes（同 set_params）在交易裡寫入 parts.json：失敗或取消時 parts.json 跟著快照回到操作前。"""
+    if changes:
+        refused = _refuse_params(Path(workdir), changes)
+        if refused:
+            return refused
+    r = _apply_params(workdir, progress, cancelled, no_cache, changes)
     if r["status"] == "FAIL" and "steps" not in r:  # 重算本身失敗（實測：Happy 速度 200% 時 3.8 曲線無法表示某段位移）
         r["next"] = "這組參數目前做不出來：把剛調整的滑桿調小一點，或按滑桿旁的「還原」。Viewer 仍顯示上一版"
     if r["status"] in ("FAIL", "cancelled") and Path(workdir).is_dir():
@@ -563,25 +581,22 @@ def apply_params(workdir, progress=None, cancelled=None, no_cache=False):
     return r
 
 
-def _published_overrides(wd):
-    """參數回到 Viewer 目前顯示那一版的值（set_param 在 apply_params 之前就寫了 parts.json）。"""
-    h = load_json(wd / HISTORY) if (wd / HISTORY).exists() else {}
-    if "published" in h and (wd / "parts.json").exists():
-        _write_overrides(wd, h["published"] or {})
-
-
 @_safe
-def _apply_params(workdir, progress, cancelled, no_cache=False):
+def _apply_params(workdir, progress, cancelled, no_cache=False, changes=None):
     wd = Path(workdir)
     with _lock(wd):
         motions = ",".join(_motions(wd)) or "happy"
+
+        def update():
+            if changes:  # 快照之後才寫：還原時 parts.json 回到操作前
+                _write_params(wd, changes)
+            return incremental.update(wd, progress, cancelled, no_cache, motions)
 
         def viewer():
             if progress:
                 progress("viewer", 0.95, "同步到 Viewer")
             return _sync(wd)
-        r = _transaction(wd, [("update", "", lambda: incremental.update(wd, progress, cancelled, no_cache, motions)),
-                              ("viewer", "", viewer)], "已套用參數", None, cancelled, before=lambda: _published_overrides(wd))
+        r = _transaction(wd, [("update", "", update), ("viewer", "", viewer)], "已套用參數", None, cancelled)
     steps = r.get("steps") or {}
     if "update" in steps:  # 各階段（重做或沿用）攤平成 animate／expose／export，與 viewer 並列
         inner = steps.pop("update")

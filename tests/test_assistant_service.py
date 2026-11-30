@@ -183,7 +183,8 @@ def test_agent_adjust_motion_clamps_into_parts_json(workcopy, monkeypatch):
     r = agent.adjust_motion(wd, "更活潑", which="codex",
                             run=_fake_run(['好的：{"happy": {"energy": 9, "speed": 1.5}, "nope": {}}'], []))
     assert r["status"] == "ok", r
-    assert load_json(wd / "parts.json")["motion_overrides"]["happy"] == {"energy": 2.5, "speed": 1.5}
+    assert {(c["name"], c["value"]) for c in r["changes"] if c["motion"] == "happy"} == {("energy", 2.5), ("speed", 1.5)}
+    assert "nope" not in r["updates"] and not load_json(wd / "parts.json").get("motion_overrides")  # 套用時才寫
 
 
 def test_recent_skips_entries_without_workdir(monkeypatch, tmp_path):
@@ -293,17 +294,32 @@ def test_replace_part_failure_restores_everything(workcopy, monkeypatch, tmp_pat
     assert _tree(wd) == before
 
 
-def test_apply_params_failure_rolls_back_to_published_params(workcopy, monkeypatch):
+def test_apply_params_failure_rolls_back_to_previous_params(workcopy, monkeypatch):
     wd = workcopy("synth_a")
-    (wd / service.HISTORY).write_text(json.dumps({"published": {"happy": {"energy": 1.2}}}), encoding="utf-8")
     service._write_overrides(wd, {"happy": {"energy": 1.2}})
     anims = (wd / "animations.json").read_bytes()
-    service.set_param(wd, "happy", "energy", 2.0)
     monkeypatch.setattr(service.incremental.exposure, "expose", lambda _wd, **_: (_ for _ in ()).throw(service.C2SError("expose 壞了")))
-    r = service.apply_params(wd)
+    r = service.apply_params(wd, changes={"happy": {"energy": 2.0}})
     assert r["status"] == "FAIL" and "已還原到操作前" in r["message"], r
     assert (wd / "animations.json").read_bytes() == anims
     assert service.get_params(wd)["happy"]["energy"] == 1.2 and r["params"]["happy"]["energy"] == 1.2
+
+
+def test_cancel_after_blocked_sync_keeps_the_params_that_were_there(workcopy, monkeypatch):
+    """沒開 Viewer（同步 BLOCKED、沒有 assistant_history.json）時套用 1.5，再套用 2.0 並取消：
+    parts.json 要留在 1.5（spine/ 的輸出也還是 1.5），下次套用才不會把沒人確認過的 2.0 偷偷發佈出去。"""
+    wd = workcopy("synth_a")
+    monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "BLOCKED", "detail": "沒有 Java"})
+    assert service.apply_params(wd, changes={"happy": {"energy": 1.5}})["status"] == "BLOCKED"
+    assert not (wd / service.HISTORY).exists()
+    out = (wd / "spine" / "character.json").read_bytes()
+    checks = iter(range(99))
+    r = service.apply_params(wd, cancelled=lambda: next(checks) >= 2, changes={"happy": {"energy": 2.0}})
+    assert r["status"] == "cancelled" and "已還原到操作前" in r["message"], r
+    assert service.get_params(wd)["happy"]["energy"] == 1.5 and r["params"]["happy"]["energy"] == 1.5
+    assert (wd / "spine" / "character.json").read_bytes() == out
+    bad = service.apply_params(wd, changes={"happy": {"nope": 1}})
+    assert bad["status"] == "FAIL" and service.get_params(wd)["happy"]["energy"] == 1.5
 
 
 def test_generate_new_image_without_parts_json_needs_input_before_pipeline(monkeypatch, tmp_path):

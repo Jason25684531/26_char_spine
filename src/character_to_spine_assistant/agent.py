@@ -246,7 +246,8 @@ def _parse(text):
 
 
 def adjust_motion(workdir, text, which=None, timeout=300, run=subprocess.run, motion=None, model=None, retries=0):
-    """motion：使用者在介面選取的動畫；需求沒有點名其他動畫時只改這一段。參數一次寫入（service.set_params）。"""
+    """motion：使用者在介面選取的動畫；需求沒有點名其他動畫時只改這一段。不寫檔：回傳的 updates 交給
+    service.apply_params(changes=...)，在同一個交易裡寫入並重算，失敗或取消時一起還原。"""
     wd = Path(workdir)
     if motion:
         text = f"（目前選取的動畫：{motion}；需求沒有點名其他動畫時只調整 {motion}）{text}"
@@ -276,10 +277,7 @@ def adjust_motion(workdir, text, which=None, timeout=300, run=subprocess.run, mo
                 if not changes:
                     problem = f"{NAMES[name]} 沒有給出可用的參數"
                     continue
-                res = service.set_params(wd, changes)
-                if res["status"] != "ok":
-                    return {**res, "agent": name, "agent_calls": calls}
-                done = [{"motion": m, "name": k, "value": res["params"][m][k]} for m, t in changes.items() for k in t]
+                done = [{"motion": m, "name": k, "value": service.clamp(k, v)} for m, t in changes.items() for k, v in t.items()]
                 return {"status": "ok", "message": f"已更新 {len(done)} 個參數", "agent": name, "agent_calls": calls,
-                        "changes": done, "params": res["params"]}
+                        "changes": done, "updates": changes}
     return {"status": "FAIL", "message": problem, "next": "換個說法再試，或直接拉滑桿", "agent": name, "agent_calls": calls}

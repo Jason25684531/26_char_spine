@@ -958,10 +958,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.param_state[key] = "processing"
         wd = self.workdir
 
-        def work(p, c):
-            r = service.set_params(wd, changes)
-            return service.apply_params(wd, progress=p, cancelled=c) if _ok(r) else r
-        self._start("animate", work, after=lambda r: self._after_apply(r, batch))
+        self._start("animate", lambda p, c: service.apply_params(wd, progress=p, cancelled=c, changes=changes),
+                    after=lambda r: self._after_apply(r, batch))
         self._show_param_states()
 
     def _after_apply(self, result, batch):
@@ -1224,7 +1222,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                     timeout=ai["timeout"], retries=ai["retries"], model=ai["model"] or None)
             if not _ok(r) or c():
                 return r
-            applied = service.apply_params(wd, progress=p, cancelled=c)
+            applied = service.apply_params(wd, progress=p, cancelled=c, changes=r["updates"])
             return {**applied, "message": f"{r.get('message', '')}；{applied.get('message', '')}", "agent_calls": r.get("agent_calls")} \
                 if _ok(applied) else applied
         if self._start("prompt", work, after=lambda r: self._reload()):
