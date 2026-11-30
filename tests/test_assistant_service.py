@@ -150,6 +150,7 @@ def _fake_run(outputs, calls):
 
 
 def test_agent_detect_and_make_parts(monkeypatch, synth, tmp_path):
+    service.give_consent(agent.AGENTS)  # 送圖前一定要有同意
     monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.exe")
     calls = []
     found = agent.detect(_fake_run([], calls), which=lambda n: f"C:/bin/{n}.exe" if n == "claude" else None)
@@ -495,6 +496,7 @@ def test_replace_part_publishes_new_image_without_reverting_spine_and_restore_go
 
 
 def test_agent_prompt_goes_through_stdin_and_unsafe_paths_are_refused(monkeypatch, synth, tmp_path):
+    service.give_consent(agent.AGENTS)  # 送圖前一定要有同意
     monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.cmd")
     image, _ = synth("synth_b")
     seen = []
@@ -522,6 +524,7 @@ def test_agent_prompt_goes_through_stdin_and_unsafe_paths_are_refused(monkeypatc
 
 
 def test_make_parts_fails_when_agent_leaves_old_parts_json_untouched(monkeypatch, synth, tmp_path):
+    service.give_consent(agent.AGENTS)  # 送圖前一定要有同意
     monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.exe")
     image, _ = synth("synth_b")
     img = tmp_path / image.name

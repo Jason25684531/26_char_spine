@@ -351,6 +351,7 @@ def _parts_call(monkeypatch, tmp_path, stderr=DENIED):
     Image.new("RGBA", (37, 53)).save(img)
     monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.exe")
     log = []
+    service.give_consent(["claude"])  # 送圖前一定要有同意
 
     def run(cmd, **k):
         log.append((cmd, k))

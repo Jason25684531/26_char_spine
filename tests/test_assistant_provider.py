@@ -51,6 +51,7 @@ def art(synth, tmp_path):
     img = tmp_path / "art" / image.name
     img.parent.mkdir()
     img.write_bytes(image.read_bytes())
+    service.give_consent(agent.AGENTS)  # 送圖前一定要有同意；不同意的情境另外測
     return img, image.with_name(image.stem + ".parts.json").read_text(encoding="utf-8")
 
 
@@ -113,6 +114,31 @@ def test_auto_tries_agents_in_order(art):
     r = agent.make_parts(img, img.parent / "wd", retries=0, run=fake_run(["沒有 JSON", parts], log))
     assert r["status"] == "ok" and r["agent"] == "codex" and r["agent_calls"] == 2, r
     assert [Path(c[0]).stem for c in agent_calls(log)] == ["claude", "codex"]
+
+
+def test_auto_never_sends_the_image_to_an_ai_without_consent(art, own_config):
+    """啟動時只有 Claude 可用、只同意了 Claude；之後 Codex 也登入了（沒按重新檢查）。Claude 失敗時不能改把圖片交給 Codex。"""
+    img, parts = art
+    (own_config / "assistant.json").unlink()
+    service.give_consent(["claude"])
+    log = []
+    r = agent.make_parts(img, img.parent / "wd", retries=0,
+                         run=fake_run([subprocess.CompletedProcess([], 1, "", "boom"), parts], log))
+    assert [Path(c[0]).stem for c in agent_calls(log)] == ["claude"], r
+    assert r["status"] == "FAIL" and "Codex" in r["message"] and "同意" in r["message"], r
+    (own_config / "assistant.json").unlink()  # 一家都沒同意：完全不呼叫，白話說明
+    log.clear()
+    r = agent.make_parts(img, img.parent / "wd", retries=0, run=fake_run([parts], log))
+    assert r["status"] == "BLOCKED" and not agent_calls(log) and "同意" in r["message"] and "c2s" not in r["message"], r
+
+
+def test_send_point_refuses_an_image_without_consent(art, own_config):
+    """送圖的出口自己把關：呼叫者忘了檢查同意也送不出去。"""
+    img, _ = art
+    (own_config / "assistant.json").unlink()
+    log = []
+    out, problem, _ = agent._call("codex", "C:/bin/codex.exe", "看圖", img.parent, 5, fake_run(["{}"], log), image=img)
+    assert not log and out == "" and "同意" in problem
 
 
 # ---------- 6. Agent 只讀、本機寫檔 ----------

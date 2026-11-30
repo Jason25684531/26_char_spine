@@ -111,7 +111,10 @@ def _unsafe(*paths):
 
 
 def _call(agent, exe, prompt, cwd, timeout, run, image=None, model=None):
-    """回傳 (標準輸出, 錯誤說明, 給進階紀錄的細節)；逾時丟 _Timeout（逾時不自動重試，交給使用者決定）。"""
+    """回傳 (標準輸出, 錯誤說明, 給進階紀錄的細節)；逾時丟 _Timeout（逾時不自動重試，交給使用者決定）。
+    送圖的唯一出口：使用者沒有同意交給這個 Agent 就不送（呼叫者忘了檢查也一樣）。"""
+    if image is not None and not service.consented([agent]):
+        return "", _no_consent([agent]), ""
     try:
         r = run(command(agent, exe, cwd, image, model), input=prompt, cwd=str(cwd), capture_output=True,
                 text=True, encoding="utf-8", errors="replace", timeout=timeout, **NO_WINDOW)
@@ -123,6 +126,10 @@ def _call(agent, exe, prompt, cwd, timeout, run, image=None, model=None):
     if r.returncode != 0:
         return "", f"{NAMES[agent]} 執行失敗", f"exit={r.returncode}\n{tail}"
     return r.stdout or "", None, tail
+
+
+def _no_consent(names):
+    return f"還沒有同意把圖片交給 {'、'.join(NAMES[n] for n in names)}，沒有把圖片送給它"
 
 
 def _check(image, doc):
@@ -181,9 +188,13 @@ def make_parts(image, workdir=None, hint="", which=None, timeout=600, run=subpro
         return _save_parts(image, target, doc, workdir, {**base, "cache": "hit",
                                                          "message": "這張圖分析過了：沿用上次的結果，沒有呼叫 AI"})
     order, why = _candidates(which, run)
+    # 偵測是現在做的，可能多出啟動後才登入、使用者沒同意過的 AI：只交給同意過的
+    refused = [n for n, _ in order if not service.consented([n])]
+    order = [(n, exe) for n, exe in order if n not in refused]
     if not order:
-        return {**base, "status": "BLOCKED", "message": f"沒有可用的 AI：{why}",
-                "next": "到「AI 設定」檢查，或改為提供這張圖的部件設定檔（<圖名>.parts.json）"}
+        return {**base, "status": "BLOCKED", "message": _no_consent(refused) if refused else f"沒有可用的 AI：{why}",
+                "next": "到「AI 設定」按「重新檢查」後，再按「一鍵生成角色」同意把圖片交給它；或改為提供這張圖的部件設定檔（<圖名>.parts.json）"
+                if refused else "到「AI 設定」檢查，或改為提供這張圖的部件設定檔（<圖名>.parts.json）"}
     prompt = PARTS_PROMPT.format(image=image, width=width, height=height,
                                  hint=f"使用者補充：{hint}" if hint else "", spec=parts_format())
     calls, problem, detail = 0, "", ""
@@ -207,7 +218,8 @@ def make_parts(image, workdir=None, hint="", which=None, timeout=600, run=subpro
                 return _save_parts(image, target, doc, workdir, {
                     **base, "agent": name, "agent_calls": calls,
                     "message": f"{NAMES[name]} 已分析完成並通過檢查" + (f"（呼叫 {calls} 次，含失敗重試）" if calls > 1 else "")})
-    return {**base, "status": "FAIL", "message": problem, "next": "按「重試」再試一次，或改為提供 parts.json",
+    return {**base, "status": "FAIL", "message": problem + (f"；{_no_consent(refused)}" if refused else ""),
+            "next": "按「重試」再試一次，或改為提供 parts.json",
             "agent": name, "agent_calls": calls, "detail": detail}
 
 
