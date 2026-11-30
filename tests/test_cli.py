@@ -102,3 +102,53 @@ def test_tiny_and_unreadable_inputs_are_clean_errors(tmp_path):
     Image.new("RGB", (1, 1), (9, 9, 9)).save(tiny)
     code, _, err = c2s("analyze", tiny, cwd=tmp_path)
     assert code == 1 and json.loads(err)["status"] == "error"  # 不是 unexpected_error
+
+
+def _fake_viewer(monkeypatch, **results):
+    """viewer_bridge 由另一個模組提供；CLI 只依賴 open_viewer／sync／validate／close 回傳含 status 的 dict。"""
+    import types
+    import character_to_spine
+    calls = []
+
+    def fn(name):
+        def call(wd, **kw):
+            calls.append((name, Path(wd), kw))
+            r = results.get(name, {"status": "PASS"})
+            if isinstance(r, Exception):
+                raise r
+            return dict(r)
+        return call
+    fake = types.SimpleNamespace(**{n: fn(n) for n in ("open_viewer", "sync", "validate", "close")})
+    monkeypatch.setitem(sys.modules, "character_to_spine.viewer_bridge", fake)
+    monkeypatch.setattr(character_to_spine, "viewer_bridge", fake, raising=False)
+    return calls
+
+
+def test_viewer_commands_dispatch_and_exit_codes(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    wd = tmp_path / "w"
+    calls = _fake_viewer(monkeypatch, validate={"status": "FAIL", "checks": {"atlas": {"status": "FAIL", "detail": "缺 region"}}},
+                         close={"status": "BLOCKED", "detail": "沒有開啟中的 Viewer"})
+    assert cli.main(["viewer", "open", "-w", str(wd)]) == 0
+    assert cli.main(["viewer", "sync", "--restore"]) == 0, "不指定工作目錄時沿用上一次的"
+    assert cli.main(["viewer", "validate"]) == 1 and "缺 region" in (wd / "c2s_error.log").read_text(encoding="utf-8")
+    assert cli.main(["viewer", "close"]) == 2, "BLOCKED 比照 c2s spine 回 2"
+    assert [(n, w, kw) for n, w, kw in calls] == [("open_viewer", wd, {}), ("sync", wd, {"restore": True}),
+                                                    ("validate", wd, {}), ("close", wd, {})]
+    _fake_viewer(monkeypatch, sync={"status": "unchanged"})
+    capsys.readouterr()
+    assert cli.main(["viewer", "sync"]) == 0 and json.loads(capsys.readouterr().out)["status"] == "unchanged"
+
+
+def test_run_viewer_blocked_still_succeeds(synth, tmp_path, monkeypatch, capsys):
+    img, _ = synth("synth_b")
+    monkeypatch.chdir(tmp_path)
+    calls = _fake_viewer(monkeypatch, open_viewer=FileNotFoundError("java"))
+    assert cli.main(["run", str(img), "--motion", "happy", "-w", str(tmp_path / "w"), "--viewer"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] != "FAIL" and out["steps"]["viewer"]["status"] == "BLOCKED"
+    assert "install.ps1 -Viewer" in out["steps"]["viewer"]["fix"] and calls[0][0] == "open_viewer"
+    calls.clear()
+    _fake_viewer(monkeypatch)  # 已開啟時由 open_viewer 自己改成同步；續跑也一定會呼叫
+    assert cli.main(["run", str(img), "--motion", "happy", "-w", str(tmp_path / "w"), "--resume", "--viewer"]) == 0
+    assert json.loads(capsys.readouterr().out)["steps"]["viewer"]["status"] == "PASS"

@@ -8,6 +8,24 @@
 - 看不清楚就判「不確定」，不要猜通過。
 - 用使用者的語言（中文）回報。
 
+## 狀態與四層
+
+最後彙整時，每一項除了「通過／不通過／不確定／無法檢查」，也對應到下列狀態（只用這四種）：
+
+- `PASS`：親眼看過證據檔，符合要求。沒有證據檔的不是 PASS。
+- `FAIL`：看到問題，寫出證據。
+- `BLOCKED`：外部條件缺少而無法執行（例如沒有 Java／Skeleton Viewer、沒有完整版 Spine），寫出缺什麼。
+- `NOT_TESTED`：可以做但沒有做或無法判定（含「不確定」「無法檢查」）。
+
+四層驗收：
+
+| 層 | 看什麼 | 對應本清單 |
+|---|---|---|
+| Technical | JSON 是 Spine 3.8.99 格式、Atlas 與貼圖頁正確、圖片引用齊全 | 第 3 項、第 6 項 |
+| Animation | 循環、跳動、部件脫離、腳沉進地面 | 第 1 項 |
+| Visual | 白縫、破洞、雜點、圖層錯位 | 第 1、2、5 項 |
+| Integration | 官方 Viewer 實際載入並播放、同步後顯示最新結果 | 第 6 項 |
+
 ## 1. 預覽動畫（每一個 `preview/*.gif` 都要看）
 
 這些 GIF 是 Python Simulation Preview（不是 Spine 算圖）。每個檔案先以正常速度連續看 3 個循環，再逐格看（可用任何能抽出 GIF 影格的工具，例如 Pillow 的 `ImageSequence`，放大到 2 倍以上看）。逐項判定：
@@ -49,6 +67,12 @@
 - `missing_parts.json` 的 `needs_manual` 每個部件，都要有 `manual/<部件>/` 與 `report/repair_<部件>.png`。
 - 你在第 1、2 項看到有問題、但不在 `needs_manual` 的部件，列出來。
 
+## 6. Spine 3.8.99 與 Skeleton Viewer
+
+- `spine/character.json` 的 `skeleton.spine` 是 `3.8.99`；`spine/character.atlas` 與 `spine/character.png` 存在、可開啟。
+- `validation_report.json` 或 `c2s viewer validate` 的結果（若輸出資料夾內有 Viewer 截圖或證據檔，逐張看）：角色在畫面中、沒有大面積白色或洋紅方塊、動畫有在動。
+- 沒有 Viewer 證據時判 `BLOCKED` 或 `NOT_TESTED` 並說明，不要以 GIF 代替。
+
 ## 回報格式
 
-逐項列出（1～5 的每個子項）：`通過`／`不通過`／`不確定`／`無法檢查`，以及證據（檔名、影格、部件、看到什麼）。最後一行寫總結：「全部通過」或「有 N 項不通過」。
+逐項列出（1～6 的每個子項）：`通過`／`不通過`／`不確定`／`無法檢查`，並標出四層各自的狀態（PASS／FAIL／BLOCKED／NOT_TESTED），以及證據（檔名、影格、部件、看到什麼）。最後一行寫總結：「全部通過」或「有 N 項不通過」。

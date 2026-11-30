@@ -1,0 +1,336 @@
+"""官方 Skeleton Viewer 3.8.99 橋接：開啟、同步（staging → 驗證 → 保存 → 發佈 → 回復）、驗證、關閉。
+
+Viewer 每 0.25 秒檢查 JSON 與 Atlas 的修改時間，任一改變就重新載入 JSON、Atlas 與全部貼圖頁並保留目前的動畫名稱；
+只改貼圖頁不會觸發（docs/DECISIONS.md v1.5.0 原型）。所以發佈順序是圖片 → 貼圖頁 → Atlas → JSON，
+Atlas 沿用舊的修改時間，只讓最後寫入的 JSON 觸發一次重新載入，Viewer 不會讀到新 Atlas 配舊 JSON。
+"""
+import ctypes
+import hashlib
+import html
+import os
+import re
+import shutil
+import subprocess
+import time
+from datetime import datetime
+from pathlib import Path
+
+from PIL import Image
+
+from . import _alive, exclusive, load_json, save_json
+from . import atlas
+from .spine38_runtime import detect, sample
+
+INSTALL_HINT = ("缺少{what}。執行 install.ps1 -Viewer 安裝 Java 與 Skeleton Viewer 3.8.99"
+                "（或設定環境變數 C2S_JAVA、C2S_SKELETON_VIEWER 指向既有的檔案）")
+PUBLISHED = ("character.json", "character.atlas")
+# Viewer 的偏好檔（libgdx Preferences，位置跟著 user.home）：載入後依 animationName 自動播放
+PREFS = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd">
+<properties>
+<entry key="premultiplied">true</entry>
+<entry key="debugBones">false</entry><entry key="debugPoints">false</entry><entry key="debugPaths">false</entry>
+<entry key="debugClipping">false</entry><entry key="debugRegions">false</entry>
+<entry key="speed">1.0</entry><entry key="loop">true</entry><entry key="scale">1.0</entry>
+<entry key="zoom">{zoom}</entry><entry key="animationName">{anim}</entry>
+</properties>
+"""
+
+
+def _sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _inputs(wd):
+    files = [wd / "rig.json", wd / "animations.json", *sorted((wd / "layers").glob("*.png"))]
+    return {f.relative_to(wd).as_posix(): _sha(f) for f in files if f.is_file()}
+
+
+def _state_path(wd):
+    return Path(wd) / "spine" / "viewer_state.json"
+
+
+def _state(wd):
+    p = _state_path(wd)
+    return load_json(p) if p.exists() else {}
+
+
+def _proc_image(pid):
+    """回傳 (執行檔路徑, 建立時間)；行程不存在回 (None, None)。用來確認 PID 沒有被別的程式重用。"""
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x1000, False, pid)
+    if not h:
+        return None, None
+    try:
+        buf, n = ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024)
+        k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n))
+        t = [ctypes.c_ulonglong() for _ in range(4)]
+        k32.GetProcessTimes(h, *(ctypes.byref(x) for x in t))
+        return buf.value, t[0].value
+    finally:
+        k32.CloseHandle(h)
+
+
+def _running(state):
+    pid = state.get("pid")
+    if not pid or not _alive(pid):
+        return False
+    return list(_proc_image(pid)) == [state.get("exe"), state.get("created")]
+
+
+def _components():
+    """回傳 (detect 結果, 問題 dict 或 None)。"""
+    info = detect()
+    missing = [w for w, k in (("Java", "java"), ("Skeleton Viewer 3.8.99 jar", "jar")) if not info.get(k)]
+    if missing:
+        return info, {"status": "BLOCKED", "detail": INSTALL_HINT.format(what="、".join(missing))}
+    if not info.get("jar_ok"):
+        return info, {"status": "FAIL", "detail": f"{info['jar']} 的 SHA-256 不是官方 Skeleton Viewer 3.8.99，請重新執行 install.ps1 -Viewer"}
+    return info, None
+
+
+def _check(spine_dir):
+    """逐項檢查一組 JSON＋Atlas＋貼圖頁：{項目: {"status", "detail"}}。"""
+    spine_dir = Path(spine_dir)
+    items = {}
+    j = spine_dir / "character.json"
+    try:
+        data = load_json(j)
+        ver = str(data.get("skeleton", {}).get("spine", ""))
+        items["json_3_8"] = {"status": "PASS" if ver.startswith("3.8") else "FAIL", "detail": f"spine 版本 {ver or '（無）'}"}
+    except (OSError, ValueError) as e:
+        return {"json_3_8": {"status": "FAIL", "detail": f"{j.name} 無法讀取：{e}"}}
+    r = sample(j, fps=10)
+    st = r.get("status", "PASS") if isinstance(r, dict) else "PASS"
+    items["runtime_parse"] = {"status": st, "detail": r.get("detail", "官方 3.8 runtime 解析成功") if isinstance(r, dict) else ""}
+    want = {n: (a.get("width"), a.get("height")) for skin in data.get("skins", []) for slot in skin.get("attachments", {}).values()
+            for n, a in slot.items()}
+    try:
+        regions = atlas.read(spine_dir / "character.atlas")
+    except OSError as e:
+        regions, items["atlas"] = {}, {"status": "FAIL", "detail": f"Atlas 無法讀取：{e}"}
+    if "atlas" not in items:
+        bad = [f"缺 {n}" for n in want if n not in regions] + [f"多出 {n}" for n in regions if n not in want]
+        bad += [f"{n} 尺寸 {regions[n].get('size')} ≠ 附件 {want[n]}" for n in want if n in regions and regions[n].get("size") != want[n]]
+        items["atlas"] = {"status": "FAIL" if bad else "PASS", "detail": "；".join(bad) or f"{len(want)} 個附件都有同尺寸的 region"}
+    bad = []
+    for page in sorted({r["page"] for r in regions.values()}):
+        try:
+            with Image.open(spine_dir / page) as im:
+                im.load()
+        except Exception as e:  # 解碼失敗的種類很多（截斷、不是 PNG、不存在），全部視為壞頁
+            bad.append(f"{page}：{e}")
+    items["pages"] = {"status": "FAIL" if bad or not regions else "PASS", "detail": "；".join(bad) or "貼圖頁可解碼"}
+    return items
+
+
+def _overall(items):
+    sts = [v["status"] for v in items.values()]
+    return "FAIL" if "FAIL" in sts else "BLOCKED" if "BLOCKED" in sts else "PASS"
+
+
+def _replace(src, dst, tries=20):
+    for i in range(tries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:  # Viewer 正在讀檔時 Windows 會短暫拒絕替換
+            if i == tries - 1:
+                raise
+            time.sleep(0.05)
+
+
+def _publish(spine, staged, keep):
+    """staged：[(暫存檔, 發佈相對路徑)] 依序發佈；先把現行檔存到 keep。失敗時還原已替換的檔案後重新拋出。"""
+    done = []
+    try:
+        for src, rel in staged:
+            dst = spine / rel
+            if dst.exists():
+                (keep / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dst, keep / rel)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            _replace(src, dst)
+            done.append(rel)
+    except Exception:
+        for rel in reversed(done):
+            if (keep / rel).exists():
+                tmp = spine / f".{Path(rel).name}.c2s-tmp"
+                shutil.copy2(keep / rel, tmp)
+                _replace(tmp, spine / rel)
+            else:
+                (spine / rel).unlink(missing_ok=True)
+        raise
+
+
+def _order(spine_dir, names):
+    """發佈順序：images 中有變的 PNG → 貼圖頁 → Atlas → JSON。"""
+    spine_dir = Path(spine_dir)
+    pages = sorted(spine_dir.glob("character*.png"), key=lambda p: (len(p.name), p.name))
+    return ([f"images/{n}.png" for n in names] + [p.name for p in pages] + ["character.atlas", "character.json"])
+
+
+def sync(wd, restore=False):
+    wd = Path(wd)
+    spine = wd / "spine"
+    with exclusive(spine / ".viewer.lock", "Viewer 同步"):
+        state = _state(wd)
+        try:
+            return _restore(wd, state) if restore else _sync(wd, state)
+        finally:
+            shutil.rmtree(spine / ".staging", ignore_errors=True)
+
+
+def _sync(wd, state):
+    from .spine_exporter import build_skeleton
+    spine = wd / "spine"
+    inputs = _inputs(wd)
+    old = state.get("published", {}).get("inputs")
+    if old == inputs and all((spine / f).exists() for f in PUBLISHED):
+        return {"status": "unchanged", "changes": [], "detail": "rig.json、animations.json、layers/ 都沒有變更，沒有改寫任何檔案"}
+    changes = sorted(k for k in set(inputs) | set(old or {}) if (old or {}).get(k) != inputs.get(k)) if old else ["首次發佈"]
+    stage = spine / ".staging"
+    shutil.rmtree(stage, ignore_errors=True)
+    (stage / "images").mkdir(parents=True)
+    try:
+        data = build_skeleton(wd)
+        names = [s["attachment"] for s in data["slots"] if s.get("attachment")]
+        for n in names:
+            shutil.copyfile(wd / "layers" / f"{n}.png", stage / "images" / f"{n}.png")
+        save_json(stage / "character.json", data)
+        atlas.pack(stage, names)
+    except Exception as e:  # 產生失敗時不發佈，原因原樣回報
+        return {"status": "FAIL", "changes": changes, "detail": f"產生暫存輸出失敗：{e}"}
+    items = _check(stage)
+    if _overall(items) != "PASS":
+        return {"status": "FAIL" if _overall(items) == "FAIL" else "BLOCKED", "changes": changes, "checks": items,
+                "detail": "暫存輸出沒有通過驗證，沒有發佈任何檔案；Viewer 仍顯示上一個版本"}
+    rels = [r for r in _order(stage, names)
+            if not (r.startswith("images/") and (spine / r).exists() and _sha(spine / r) == _sha(stage / r))]
+    if (spine / "character.atlas").exists():  # 沿用舊修改時間：只讓 JSON 觸發重新載入
+        mt = (spine / "character.atlas").stat().st_mtime
+        os.utime(stage / "character.atlas", (mt, mt))
+    keep = spine / "history" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    keep.mkdir(parents=True)
+    save_json(keep / "inputs.json", old or {})
+    try:
+        _publish(spine, [(stage / r, r) for r in rels], keep)
+    except Exception as e:  # 任何替換失敗都已還原，回報原因
+        return {"status": "FAIL", "changes": changes, "detail": f"發佈中途失敗，已還原上一版：{e}", "history": str(keep)}
+    for stale in set(p.name for p in spine.glob("character*.png")) - {r for r in rels if "/" not in r} - {"character.png"}:
+        (spine / stale).unlink()  # 頁數變少時刪掉多出來的舊頁
+    shutil.rmtree(stage, ignore_errors=True)
+    state["published"] = {"inputs": inputs, "time": datetime.now().isoformat(timespec="seconds"),
+                          "files": {r: _sha(spine / r) for r in _order(spine, names)}}
+    save_json(_state_path(wd), state)
+    return {"status": "PASS", "changes": changes, "published": rels, "history": str(keep), "checks": items}
+
+
+def _restore(wd, state):
+    spine = wd / "spine"
+    saved = sorted(d for d in (spine / "history").glob("*") if d.is_dir() and not d.name.endswith(".restored")
+                   and (d / "character.json").exists())
+    if not saved:
+        return {"status": "BLOCKED", "detail": "沒有可還原的上一個發佈版本"}
+    src = saved[-1]
+    data = load_json(src / "character.json")
+    names = [s["attachment"] for s in data["slots"] if s.get("attachment")]
+    rels = [r for r in _order(src, names) if (src / r).exists()]
+    keep = spine / "history" / (datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".before-restore")
+    keep.mkdir(parents=True)
+    save_json(keep / "inputs.json", state.get("published", {}).get("inputs", {}))
+    stage = spine / ".staging"
+    shutil.rmtree(stage, ignore_errors=True)
+    for r in rels:
+        (stage / r).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src / r, stage / r)
+    os.utime(stage / "character.json")  # 還原的 JSON 必須比現行的新，Viewer 才會重新載入
+    try:
+        _publish(spine, [(stage / r, r) for r in rels], keep)
+    except Exception as e:  # 已還原到還原前的狀態
+        return {"status": "FAIL", "detail": f"還原中途失敗，已回到還原前：{e}"}
+    shutil.rmtree(stage, ignore_errors=True)
+    os.replace(src, src.with_name(src.name + ".restored"))  # 下次還原取更早一版
+    state["published"] = {"inputs": load_json(src.with_name(src.name + ".restored") / "inputs.json"),
+                          "time": datetime.now().isoformat(timespec="seconds"), "files": {r: _sha(spine / r) for r in rels}}
+    save_json(_state_path(wd), state)
+    return {"status": "PASS", "restored_from": src.name, "published": rels}
+
+
+def zoom_for(skel):
+    top = max(1.0, float(skel.get("y", 0)) + float(skel.get("height", 400)))
+    return round(min(1.0, 360.0 / top), 3)  # 根骨頭在畫面中央，上方約 450 px，留邊給動作與粒子
+
+
+def _viewer_env(wd):
+    """回傳 Viewer 子行程的 env：C2S 專用 user.home 與偏好檔（自動播放、1.0×、無骨頭線），不動使用者的 ~/.prefs。
+    呼叫者已在 JAVA_TOOL_OPTIONS 指定 user.home 時照用（回 None＝繼承），也不覆寫它的偏好檔。"""
+    opts = os.environ.get("JAVA_TOOL_OPTIONS", "")
+    if "-Duser.home=" in opts:
+        return None
+    from .doctor import shared_runtime
+    home = shared_runtime().parent / "viewer_home"  # shortcut: 路徑含空白時 JAVA_TOOL_OPTIONS 會切斷，預設 LOCALAPPDATA 沒有空白
+    pref = home / ".prefs" / "spine-skeletonviewer"
+    data = load_json(wd / "spine" / "character.json")
+    anims = list(data.get("animations", {}))
+    m = re.search(r'key="animationName">([^<]*)<', pref.read_text(encoding="utf-8")) if pref.exists() else None
+    anim = html.unescape(m.group(1)) if m and html.unescape(m.group(1)) in anims else (anims[0] if anims else "")
+    pref.parent.mkdir(parents=True, exist_ok=True)
+    pref.write_text(PREFS.format(zoom=zoom_for(data.get("skeleton", {})), anim=html.escape(anim)), encoding="utf-8")
+    return {**os.environ, "JAVA_TOOL_OPTIONS": f"{opts} -Duser.home={home}".strip()}
+
+
+def open_viewer(wd):
+    wd = Path(wd)
+    info, problem = _components()
+    if problem:
+        return problem
+    state = _state(wd)
+    if _running(state):
+        r = sync(wd)
+        return {**r, "status": r["status"], "reused": True, "pid": state["pid"],
+                "detail": f"Viewer 已開著（PID {state['pid']}），沿用並同步：{r.get('detail', r['status'])}"}
+    r = sync(wd)
+    if r["status"] not in ("PASS", "unchanged"):
+        return r
+    java = Path(info["java"])
+    gui = java.with_name("javaw.exe")
+    exe = str(gui if gui.is_file() else java)
+    # 中文路徑不經過命令列：cwd = spine/、參數只傳檔名（cp950 無法表示簡體字）
+    si = None
+    if os.environ.get("C2S_VIEWER_BACKGROUND") == "1":  # 驗收腳本用：視窗不啟用、不搶焦點
+        si = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)  # SW_SHOWNOACTIVATE
+    p = subprocess.Popen([exe, "-jar", info["jar"], "character.json"], cwd=wd / "spine", env=_viewer_env(wd), startupinfo=si,
+                         stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+    time.sleep(1.0)
+    if p.poll() is not None:
+        return {"status": "FAIL", "detail": f"Viewer 啟動後立即結束（exit={p.returncode}）"}
+    image, created = _proc_image(p.pid)
+    state = _state(wd)
+    state.update({"pid": p.pid, "exe": image, "created": created, "started": datetime.now().isoformat(timespec="seconds"),
+                  "java": exe, "jar": info["jar"], "file": str(wd / "spine" / "character.json")})
+    save_json(_state_path(wd), state)
+    return {"status": "PASS", "reused": False, "pid": p.pid, "sync": r["status"], "file": state["file"]}
+
+
+def close(wd):
+    state = _state(wd)
+    pid = state.get("pid")
+    was = _running(state)
+    if was:
+        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+    for k in ("pid", "exe", "created", "started", "java", "jar", "file"):
+        state.pop(k, None)
+    if _state_path(wd).exists():
+        save_json(_state_path(wd), state)
+    return {"status": "ok", "closed": pid if was else None,
+            "detail": f"已結束 Viewer（PID {pid}）" if was else "沒有開著的 Viewer，已清除狀態"}
+
+
+def validate(wd):
+    wd = Path(wd)
+    items = _check(wd / "spine")
+    _, problem = _components()
+    items["viewer"] = problem or {"status": "PASS", "detail": "Java 與 Skeleton Viewer 3.8.99 可用"}
+    return {"status": _overall(items), "checks": items}

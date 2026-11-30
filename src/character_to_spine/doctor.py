@@ -61,7 +61,24 @@ def inpaint_checks():
     return [_check("本機補圖模型", "PASS", f"MI-GAN（{h}，SHA-256 {sha[:16]}）")]
 
 
-def doctor(run=_run, which=shutil.which, spine=None):
+def viewer_checks(found=None):
+    """Java 與官方 Skeleton Viewer 3.8.99（c2s viewer 與 run --viewer 用）：沒有也能輸出 3.8.99 JSON 與 Atlas。"""
+    from . import spine38_runtime
+    d = spine38_runtime.detect() if found is None else found
+    fix = "執行 Skill 資料夾內的 install.ps1 -Viewer（下載官方 Skeleton Viewer 3.8.99；沒有 Java 時一併下載可攜式 Temurin JRE）"
+    out = [_check("Java", "PASS", f"{d['java']}（{d.get('java_version') or '版本未知'}）") if d.get("java") else
+           _check("Java", "BLOCKED", "找不到 Java：無法開啟 Skeleton Viewer（仍會輸出 3.8.99 JSON 與 Atlas）", fix)]
+    if not d.get("jar"):
+        out.append(_check("Skeleton Viewer", "BLOCKED", "找不到 skeletonViewer-3.8.99.jar：c2s viewer 無法使用", fix))
+    elif not d.get("jar_ok"):
+        out.append(_check("Skeleton Viewer", "FAIL", f"{d['jar']} 的 SHA-256 與官方 3.8.99 不同（檔案損壞或版本不符）",
+                          "重新執行 install.ps1 -Viewer 下載，或用 -ViewerJar 指定官方原始檔"))
+    else:
+        out.append(_check("Skeleton Viewer", "PASS", f"{d['jar']}（SHA-256 {spine38_runtime.VIEWER_SHA256[:16]}）"))
+    return out
+
+
+def doctor(run=_run, which=shutil.which, spine=None, viewer=None):
     checks = []
     v = sys.version.split()[0]
     checks.append(_check("Python", "PASS", v) if sys.version_info >= (3, 11) else
@@ -115,6 +132,7 @@ def doctor(run=_run, which=shutil.which, spine=None):
 
     checks += seethrough_checks()
     checks += inpaint_checks()
+    checks += viewer_checks(viewer)
 
     shared = shared_runtime() / ".venv"
     here = Path(sys.prefix)

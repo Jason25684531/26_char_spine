@@ -158,3 +158,42 @@ def test_seethrough_install_is_skipped_when_up_to_date_and_uninstall_removes_onl
     assert "See-through 已是最新" in out
     install(SKILL / "install.ps1", *flat(r), "-Uninstall", "-SeeThrough", "-SeeThroughRoot", st)
     assert sorted(p.name for p in st.iterdir()) == ["keep.txt"]
+
+
+LOCAL_VIEWER = Path(r"C:\Software\spine\skeletonViewer-3.8.99\skeletonViewer-3.8.99.jar")
+
+
+def run_ps(script, *args):
+    r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), *map(str, args)],
+                       capture_output=True, timeout=600)
+    return r.returncode, r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")
+
+
+def test_viewer_jar_hash_mismatch_is_deleted_and_skill_still_installed(tmp_path):
+    r = roots(tmp_path)
+    bad = tmp_path / "skeletonViewer-3.8.99.jar"
+    bad.write_bytes(b"not the official jar")
+    code, out = run_ps(SKILL / "install.ps1", *flat(r), "-SkipRuntime", "-Viewer", "-ViewerJar", bad)
+    viewer = tmp_path / "viewer"  # RuntimeRoot（tmp_path/runtime）的上層
+    assert code == 1 and "SHA-256 不符" in out and "-ViewerJar" in out
+    assert not list(viewer.glob("*.jar*")), "不符的檔案（含 .part）要刪掉"
+    assert (r["-SkillRoot"] / "character-to-spine" / "SKILL.md").exists(), "Viewer 失敗不影響 Skill 本身的安裝"
+    code, out = run_ps(SKILL / "install.ps1", *flat(r), "-SkipRuntime", "-Viewer", "-ViewerJar", tmp_path / "missing.jar")
+    assert code == 1 and "找不到" in out
+
+
+@pytest.mark.skipif(not LOCAL_VIEWER.exists(), reason="需要本機的官方 skeletonViewer-3.8.99.jar")
+def test_viewer_from_local_jar_reinstall_and_uninstall(tmp_path):
+    r = roots(tmp_path)
+    jar = tmp_path / "viewer" / "skeletonViewer-3.8.99.jar"
+    java = tmp_path / "java" / "jdk-17.0.21.1+2-jre" / "bin" / "java.exe"
+    java.parent.mkdir(parents=True)
+    java.write_bytes(b"")  # 代表先前安裝的可攜式 Java：沿用，不下載
+    code, out = run_ps(SKILL / "install.ps1", *flat(r), "-SkipRuntime", "-Viewer", "-ViewerJar", LOCAL_VIEWER)
+    assert code == 0, out
+    assert hashlib.sha256(jar.read_bytes()).hexdigest() == "754b7d396ede3d7bba2daf898e601e31e9f6d4b89a8eec75410c0b07c4cddeea"
+    assert "沿用" in out and "下載" not in out.replace("不下載", "")
+    code, out = run_ps(SKILL / "install.ps1", *flat(r), "-SkipRuntime", "-Viewer")
+    assert code == 0 and "已是最新" in out and "下載官方" not in out, "雜湊正確就不重新下載"
+    install(SKILL / "install.ps1", *flat(r), "-Uninstall")
+    assert not (tmp_path / "viewer").exists() and not (tmp_path / "java").exists()

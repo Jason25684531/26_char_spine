@@ -6,7 +6,7 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 
-__version__ = "1.4.1"
+__version__ = "1.5.0"
 
 
 class C2SError(Exception):

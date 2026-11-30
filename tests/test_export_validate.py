@@ -12,7 +12,16 @@ from character_to_spine.preview import write_previews
 from character_to_spine.spine_exporter import build_skeleton, export
 from character_to_spine.validator import validate
 
-OFFICIAL = json.loads((Path(__file__).parent / "fixtures" / "spine43_keys.json").read_text(encoding="utf-8"))
+# spine-libgdx 3.8 SkeletonJson 讀取的鍵（readSkeletonData／readAttachment／readAnimation）
+OFFICIAL = {"top": ["skeleton", "bones", "slots", "ik", "transform", "path", "skins", "events", "animations"],
+            "skeleton": ["hash", "spine", "x", "y", "width", "height", "fps", "images", "audio"],
+            "bone": ["name", "parent", "length", "rotation", "x", "y", "scaleX", "scaleY", "shearX", "shearY", "transform", "skin", "color"],
+            "slot": ["name", "bone", "color", "dark", "attachment", "blend"],
+            "skin": ["name", "attachments", "bones", "ik", "transform", "path"],
+            "region": ["path", "type", "x", "y", "scaleX", "scaleY", "rotation", "width", "height", "color"],
+            "animation": ["slots", "bones", "ik", "transform", "path", "deform", "drawOrder", "events"],
+            "bone_timeline": ["rotate", "translate", "scale", "shear"],
+            "bone_key": ["time", "angle", "x", "y", "curve", "c2", "c3", "c4"]}
 
 
 def skel(wd):
@@ -32,8 +41,8 @@ def test_structure_and_image_sizes(built):
 
 
 def test_spine_version_option(built):
-    assert build_skeleton(built("synth_a"), "4.2.43")["skeleton"]["spine"] == "4.2.43"
-    assert skel(built("synth_a"))["skeleton"]["spine"].startswith("4.3")
+    assert build_skeleton(built("synth_a"), "3.8.1")["skeleton"]["spine"] == "3.8.1"
+    assert skel(built("synth_a"))["skeleton"]["spine"] == "3.8.99"
 
 
 def test_keys_exist_in_official_export(built):

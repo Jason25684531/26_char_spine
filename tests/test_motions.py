@@ -9,6 +9,7 @@ from character_to_spine import C2SError, load_json
 from character_to_spine import animation_builder as ab
 from character_to_spine.analyzer import check_motion_overrides
 from character_to_spine.preview import _sample, world_matrices
+from character_to_spine.spine_exporter import convert_animations
 
 
 def _anims(workcopy, motion):
@@ -98,9 +99,9 @@ def test_a_hugged_prop_leans_with_the_body():
 # ---- v1.4.1 擠壓伸展（expressive-motion） ----
 
 def _skel(wd, anims):
-    """匯出的骨架配上這次建的動畫（匯出時動畫原樣複製）。"""
+    """匯出的骨架配上這次建的動畫（照匯出器轉成 3.8 格式）。"""
     skel = load_json(wd / "spine" / "character.json")
-    skel["animations"] = anims
+    skel["animations"] = convert_animations(anims)[0]
     return skel
 
 

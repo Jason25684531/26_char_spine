@@ -70,8 +70,9 @@ def _files(*paths):
 
 
 def run(image, motion="happy", workdir=None, parts=None, preset=None,
-        spine_version=DEFAULT_SPINE_VERSION, spine_exe=None, resume=False, engine="auto", references=()):
+        spine_version=DEFAULT_SPINE_VERSION, spine_exe=None, resume=False, engine="auto", references=(), viewer=False):
     """analyze → prepare → rig → animate → expose → refine（含 export）→ validate → preview → report。缺資料時停在那一步並回報接續方式。
+    viewer：流程完成後開啟官方 Skeleton Viewer（已開啟則同步）；結果放在 steps["viewer"]，失敗或 BLOCKED 不影響整體狀態。
     resume：讀 run_state.json，跳過指紋相同（輸入與參數都沒變）而且輸出還在的階段；中斷後接續用。
     每個階段的指紋＝前一階段的指紋＋它自己的外部輸入，所以上游改了，下游一定重做。"""
     wd = resolve_workdir(image, workdir)
@@ -121,9 +122,21 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
         stage("report", "report/visual_check.png", lambda: str(report(wd)))  # 修補優先順序、三格對照、視覺驗收總覽
     except NeedsInput as e:
         return {"status": "needs_input", "workdir": str(wd), "stopped_after": list(steps), "message": str(e), "steps": steps}
+    if viewer:  # 不是階段：每次都要讓 Viewer 顯示最新結果，不跳過
+        steps["viewer"] = _open_viewer(wd)
     out = {"status": steps["validate"]["status"], "workdir": str(wd), "steps": steps}
     if steps["expose"].get("needs_generation"):  # 本機來源都沒補好、可以由 Agent 雲端生圖的部件與輸入圖；匯入後 --resume
         out["needs_generation"] = steps["expose"]["needs_generation"]
     if resume:
         out["skipped"] = skipped
     return out
+
+
+def _open_viewer(wd):
+    """Viewer 是選用元件：缺 Java／Viewer 或開啟失敗只記在這一步，不讓整個流程失敗。"""
+    try:
+        from . import viewer_bridge
+        return viewer_bridge.open_viewer(wd)
+    except Exception as e:  # noqa: BLE001 — 包含 viewer_bridge 本身載入失敗
+        return {"status": "BLOCKED", "detail": f"無法開啟 Skeleton Viewer：{e}",
+                "fix": "執行 Skill 資料夾內的 install.ps1 -Viewer 後再執行 c2s viewer open"}

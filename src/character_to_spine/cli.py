@@ -93,6 +93,9 @@ def _parser():
     s.add_argument("--restore", action="store_true", help="sync：還原這個部件的上一版圖片")
     s.add_argument("--project", help="open：指定專案檔（預設最新版本）")
     s.add_argument("--spine-exe")
+    s = cmd("viewer", "官方 Skeleton Viewer 3.8.99：open 開啟（已開啟則同步）、sync 發佈最新輸出、validate 檢查 Viewer 用的輸出、close 關閉")
+    s.add_argument("action", choices=["open", "sync", "validate", "close"])
+    s.add_argument("--restore", action="store_true", help="sync：回到上一個發佈版本")
 
     s = cmd("run", "一次跑完整個流程", "required")
     s.add_argument("--motion", default="happy", type=_motions, help="idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
@@ -105,6 +108,7 @@ def _parser():
     s.add_argument("--resume", action="store_true", help="中斷後接續：跳過輸入沒變、輸出還在的階段（run_state.json）")
     s.add_argument("--reference", action="append", default=[], metavar="WORKDIR",
                    help="同角色、已處理過的工作目錄（可重複）：被遮住的部件以它看得見的像素對位補上，只在本機處理")
+    s.add_argument("--viewer", action="store_true", help="完成後在官方 Skeleton Viewer 顯示（已開啟則同步）")
     return p
 
 
@@ -166,8 +170,13 @@ def _dispatch(a, wd):
         if not a.part:
             raise C2SError("c2s spine sync 需要 --part <部件名稱>")
         return spine_bridge.sync_image(wd, a.part, a.restore)
+    if a.command == "viewer":
+        from . import viewer_bridge
+        if a.action == "sync":
+            return viewer_bridge.sync(wd, restore=a.restore)
+        return getattr(viewer_bridge, {"open": "open_viewer"}.get(a.action, a.action))(wd)
     return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, a.spine_version, a.spine_exe, a.resume, a.engine,
-                        a.reference)
+                        a.reference, viewer=a.viewer)
 
 
 def main(argv=None):
@@ -197,14 +206,16 @@ def main(argv=None):
     print(json.dumps(result, ensure_ascii=False, indent=2))
     status = result.get("status")
     if status == "FAIL":
-        failed = [c for c in result.get("checks", result.get("steps", {}).get("validate", {}).get("checks", []))
-                  if c["status"] == "FAIL"]
+        checks = result.get("checks", result.get("steps", {}).get("validate", {}).get("checks", []))
+        if isinstance(checks, dict):  # c2s viewer：{項目: {status, detail}}
+            checks = [{"check": k, **v} for k, v in checks.items()]
+        failed = [c for c in checks if c["status"] == "FAIL"]
         _write_log(wd, argv, "驗證失敗：\n" + json.dumps(failed, ensure_ascii=False, indent=2))
         return 1
     (Path(wd) / "c2s_error.log").unlink(missing_ok=True)  # 成功後不留上一次失敗的紀錄
     if status == "unsupported":
         return 3
-    if a.command == "spine" and status == "BLOCKED":  # 只限 spine：validate 的 BLOCKED 維持結束碼 0
+    if a.command in ("spine", "viewer") and status == "BLOCKED":  # 只限 spine／viewer：validate 的 BLOCKED 維持結束碼 0
         return 2
     return 2 if status in ("needs_input", "needs_parts") else 0
 

@@ -1,6 +1,8 @@
 """不依賴 Spine 的骨架求值與預覽算圖：讀 Spine JSON，算出指定時間的畫面。
 
 用途是檢查自己的輸出（圖層位置、順序、動畫方向），不是 Spine 的算圖結果。
+3.8 JSON 以 3.8 runtime 的規則取樣（_sample38）；4.x 解法（_sample、_solve、_bezier）只供 animations.json、
+匯出器的細分誤差與 v1.4.1 基準比對使用。
 """
 import math
 from pathlib import Path
@@ -51,6 +53,50 @@ def _solve(t0, t1, t2, t3, t):
     return (lo + hi) / 2
 
 
+def curve38(curve, percent):
+    """spine-libgdx 3.8 CurveTimeline：setCurve 以 10 段前向差分存 9 個點，getCurvePercent 在
+    (0,0)、9 個點、(1,1) 之間線性內插。percent 可為 numpy 陣列。"""
+    cx1, cy1, cx2, cy2 = curve
+    tmpx, tmpy = (-cx1 * 2 + cx2) * 0.03, (-cy1 * 2 + cy2) * 0.03
+    dddfx, dddfy = ((cx1 - cx2) * 3 + 1) * 0.006, ((cy1 - cy2) * 3 + 1) * 0.006
+    ddfx, ddfy = tmpx * 2 + dddfx, tmpy * 2 + dddfy
+    dfx, dfy = cx1 * 0.3 + tmpx + dddfx * 0.16666667, cy1 * 0.3 + tmpy + dddfy * 0.16666667
+    xs, ys, x, y = [0.0], [0.0], dfx, dfy
+    for _ in range(9):
+        xs.append(x)
+        ys.append(y)
+        dfx, dfy, ddfx, ddfy = dfx + ddfx, dfy + ddfy, ddfx + dddfx, ddfy + dddfy
+        x, y = x + dfx, y + dfy
+    return np.interp(np.clip(percent, 0, 1), xs + [1.0], ys + [1.0])
+
+
+def wrap180(r):
+    """3.8 RotateTimeline 把差值折回 ±180°（最短路徑）。"""
+    return r - (16384 - int(16384.499999999996 - r / 360)) * 360
+
+
+DEFAULTS38 = {"rotate": {"angle": 0}, "translate": {"x": 0, "y": 0}, "scale": {"x": 1, "y": 1}}
+
+
+def _sample38(keys, kind, t):
+    """3.8 runtime 的取樣：曲線是正規化的 curve/c2/c3/c4（x、y 共用）或 "stepped"，rotate 走最短路徑。"""
+    base = DEFAULTS38[kind]
+    vals = [{c: k.get(c, d) for c, d in base.items()} for k in keys]
+    times = [k.get("time", 0) for k in keys]
+    if t < times[0]:
+        return vals[0]
+    if t >= times[-1]:
+        return vals[-1]
+    i = next(i for i in range(len(keys) - 1) if t < times[i + 1])
+    c = keys[i].get("curve")
+    p = 0.0 if c == "stepped" else (t - times[i]) / (times[i + 1] - times[i])
+    if c is not None and c != "stepped":
+        p = float(curve38((c, keys[i].get("c2", 0), keys[i].get("c3", 1), keys[i].get("c4", 1)), p))
+    if kind == "rotate":
+        return {"angle": vals[i]["angle"] + wrap180(vals[i + 1]["angle"] - vals[i]["angle"]) * p}
+    return {ch: vals[i][ch] + (vals[i + 1][ch] - vals[i][ch]) * p for ch in base}
+
+
 def _matrix(x, y, rotation, sx=1.0, sy=1.0):
     r = math.radians(rotation)
     c, s = math.cos(r), math.sin(r)
@@ -59,12 +105,14 @@ def _matrix(x, y, rotation, sx=1.0, sy=1.0):
 
 def world_matrices(skel, animation=None, t=0.0):
     timelines = skel["animations"][animation]["bones"] if animation else {}
+    # 3.8 JSON 用 3.8 規則；其他版本（v1.4.1 的 4.x 基準）用原本的三次 bezier 解法
+    sample, angle = (_sample38, "angle") if str(skel["skeleton"].get("spine", "")).startswith("3.8") else (_sample, "value")
     world = {}
     for b in skel["bones"]:
         tl = timelines.get(b["name"], {})
-        rot = _sample(tl["rotate"], "rotate", t)["value"] if "rotate" in tl else 0
-        tr = _sample(tl["translate"], "translate", t) if "translate" in tl else {"x": 0, "y": 0}
-        sc = _sample(tl["scale"], "scale", t) if "scale" in tl else {"x": 1, "y": 1}
+        rot = sample(tl["rotate"], "rotate", t)[angle] if "rotate" in tl else 0
+        tr = sample(tl["translate"], "translate", t) if "translate" in tl else {"x": 0, "y": 0}
+        sc = sample(tl["scale"], "scale", t) if "scale" in tl else {"x": 1, "y": 1}
         local = _matrix(b.get("x", 0) + tr["x"], b.get("y", 0) + tr["y"], b.get("rotation", 0) + rot,
                         b.get("scaleX", 1) * sc["x"], b.get("scaleY", 1) * sc["y"])
         world[b["name"]] = world[b["parent"]] @ local if "parent" in b else local

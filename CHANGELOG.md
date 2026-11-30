@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.5.0（2026-11-30）— Spine 3.8.99 輸出、官方 Skeleton Viewer 即時預覽、自主驗收
+
+### 變更（BREAKING）
+- **正式輸出改為 Spine 3.8.99 JSON**：`--spine-version` 預設 `3.8.99`，只接受 3.8.x，傳入 4.x 會被拒絕。rotate 鍵名 `angle`、正規化曲線；x／y 無法共用一條曲線的區段在匯出時細分，不改成線性，`rig.json`、`animations.json` 與圖片不變。Spine 4.3 輸出不再維護，只保留在 v1.4.1。
+
+### 新增
+- **Atlas**：`c2s export` 一併產生 `spine/character.atlas` 與 `spine/character.png`（不旋轉、不裁邊），`spine/images/` 原始 PNG 逐位元不變。
+- **官方 Skeleton Viewer 3.8.99**：`c2s viewer open|sync|validate|close`（`sync --restore` 回到上一版）、`c2s run … --viewer`。同步先在暫存區驗證，通過才發佈，失敗自動回復；需要重開 Viewer 才生效的情況標為 fallback。結束碼 0 PASS、1 FAIL、2 BLOCKED；沒有 Java 或 Viewer 時 `run --viewer` 其餘流程照常完成，Viewer 步驟 BLOCKED。
+- **`c2s doctor`**：新增「Java」與「Skeleton Viewer」兩項（缺少 BLOCKED 並附安裝指令；jar 雜湊不符 FAIL）。
+- **`install.ps1 -Viewer`／`-ViewerJar <路徑>`**：從官方下載 Skeleton Viewer 3.8.99 jar（核對 SHA-256）；機器沒有可用 Java 時下載 Temurin 17 JRE（版本與 SHA-256 釘選）。放在 `%LOCALAPPDATA%\character-to-spine\viewer`、`java`，不改 PATH、不需要系統管理員；`-Uninstall` 一併移除。兩者都不放進發佈包。
+- **Skill**：自主流程（理解需求 → 檢查環境與既有資產 → 生成或局部修改 → 3.8.99 JSON → Atlas → 開啟／同步 Viewer → 品質檢查 → 定位修正重驗 → 交付）；`references/user-requests.md` 加入四類自然語言操作的指令順序；新增 `references/viewer.md`；`references/qa-checklist.md` 加入四層驗收（Technical／Animation／Visual／Integration）與 PASS／FAIL／BLOCKED／NOT_TESTED 定義；`scripts/summary.py` 回報 Viewer 狀態。Claude Code 與 Codex 共用同一份。
+- **發佈**：`Character-to-Spine-v1.5.0.zip`，每個角色含 `character.json`、`character.atlas`、`character.png`、`images/`、`validation_report.json` 與 Viewer 證據；附 `CHANGELOG.md`、`LICENSES.md`、`SHA256SUMS.txt`。`release_gate.py` 掃描發佈包：不得有第三方 `.jar`（本專案取樣器除外）、金鑰樣式字串、開發機絕對路徑。
+
+### 驗收
+- 見 `docs/acceptance/v1.5.0/ACCEPTANCE_REPORT.md`。
+
+### 已知限制
+- Spine Editor 的 `.spine` 匯入、儲存、編輯仍為 BLOCKED（只有試用版）。
+
 ## 1.4.1（2026-11-30，候選版本）— 品質補強、補圖備援、活潑感、Skill 正規化、發佈包
 
 ### 新增

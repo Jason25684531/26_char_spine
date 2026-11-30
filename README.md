@@ -4,17 +4,17 @@
 
 | 項目 | 內容 |
 |---|---|
-| 版本 | **1.4.1**（2026-11-30，候選版本） |
-| 用法 | 一條指令 `c2s run <圖片>`，或在 Codex／Claude Code 對 Skill 說一句話 |
-| 交付 | Spine JSON（4.3 格式）＋部件圖片＋分層 PNG＋預覽 GIF＋驗收報告 |
+| 版本 | **1.5.0**（2026-11-30）：輸出 Spine 3.8.99、官方 Skeleton Viewer 自動開啟與同步 |
+| 用法 | 一條指令 `c2s run <圖片> --viewer`，或在 Codex／Claude Code 對 Skill 說一句話 |
+| 交付 | Spine JSON（3.8.99 格式）＋Atlas＋部件圖片＋分層 PNG＋預覽 GIF＋驗收報告 |
 | 環境 | Windows、Python 3.11 以上；不需要 API Key |
-| 狀態 | 程式量測 18 段動畫全部 PASS；AI 盲審 7／18 通過，**未全數通過**（見[驗收結果](#v141-驗收結果)） |
+| 狀態 | v1.5.0 驗收結果見 `docs/acceptance/v1.5.0/ACCEPTANCE_REPORT.md`；以下 v1.4.1 成品與數字保留作為基準 |
 
 | 人（Happy） | 人物 拷贝（Happy） | 转场2（Happy） | 预中奖（Walk） |
 |---|---|---|---|
 | ![人 Happy](docs/img/v1.4.1/c01_happy.gif) | ![人物 拷贝 Happy](docs/img/v1.4.1/c02_happy.gif) | ![转场2 Happy](docs/img/v1.4.1/c03_happy.gif) | ![预中奖 Walk](docs/img/v1.4.1/c04_walk.gif) |
 
-> 預覽 GIF 是 Python 模擬（Python Simulation Preview），不是 Spine 算圖。原生 `.spine` 專案需要完整版 Spine，本機只有試用版，這一項是 BLOCKED；交付的是 Spine JSON＋圖片，可在完整版 Spine 用 Import Data 匯入。
+> 預覽 GIF 是 Python 模擬（Python Simulation Preview），不是 Spine 算圖；官方播放請用 Skeleton Viewer 3.8.99（`c2s viewer open`，見[官方 Skeleton Viewer](#官方-skeleton-viewer)）。原生 `.spine` 專案需要完整版 Spine，本機只有試用版，這一項是 BLOCKED；交付的是 Spine 3.8.99 JSON＋Atlas＋圖片。Spine 4.3 輸出不再維護，只保留在 v1.4.1。
 
 ## 目錄
 
@@ -169,8 +169,10 @@ powershell -ExecutionPolicy Bypass -File skill\character-to-spine\install.ps1
 |---|---|
 | `-Inpaint` | 另外安裝本機補圖模型 MI-GAN（約 170 MB，只用 CPU） |
 | `-SeeThrough` | 另外安裝本機拆補圖模型 See-through（NVIDIA 顯卡 8 GB 以上，約 14 GB 磁碟） |
+| `-Viewer` | 另外安裝官方 Skeleton Viewer 3.8.99 與可攜式 Java（已有 Java 就沿用；核對 SHA-256，不改 PATH） |
+| `-ViewerJar <路徑>` | 搭配 `-Viewer`，用自己已有的 Viewer jar（一樣核對雜湊），不下載 |
 | `-SkipRuntime` | 只放 Skill，不建立執行環境 |
-| `-Uninstall` | 移除 |
+| `-Uninstall` | 移除（含 viewer 與 java 資料夾） |
 
 ## 使用
 
@@ -178,6 +180,7 @@ powershell -ExecutionPolicy Bypass -File skill\character-to-spine\install.ps1
 
 ```powershell
 c2s run hero.png --resume                       # Idle + Happy
+c2s run hero.png --resume --viewer              # 完成後在官方 Skeleton Viewer 顯示
 c2s run hero.png --resume --motion happy,walk   # 再加 Walk
 c2s run hero.png --resume --motion happy,shake  # 再加 Shake
 ```
@@ -195,6 +198,17 @@ c2s run hero.png --resume --motion happy,shake  # 再加 Shake
 |---|---|---|
 | ![人 Shake](docs/img/v1.4.1/c01_shake.gif) | ![人物 拷贝 Walk](docs/img/v1.4.1/c02_walk.gif) | ![人 Idle](docs/img/v1.4.1/c01_idle.gif) |
 
+### 官方 Skeleton Viewer
+
+| 指令 | 作用 |
+|---|---|
+| `c2s viewer open` | 開啟 Viewer 並載入目前的角色（已開啟就改為同步） |
+| `c2s viewer sync` | 發佈最新輸出，Viewer 不重啟就重新載入；失敗自動回到上一版。`--restore` 回到上一版 |
+| `c2s viewer validate` | 檢查 3.8 JSON、Atlas 與貼圖頁 |
+| `c2s viewer close` | 關閉 |
+
+結束碼 0 PASS、1 FAIL、2 BLOCKED（沒有 Java 或 Viewer，執行 `install.ps1 -Viewer`）。細節見 [viewer.md](skills/character-to-spine/references/viewer.md)。
+
 ### 在 Codex／Claude Code 用 Skill
 
 把角色圖片放進專案資料夾，說一句話：
@@ -207,6 +221,10 @@ c2s run hero.png --resume --motion happy,shake  # 再加 Shake
 | 「加一段左右搖擺」 | 加上 Shake |
 | 「動作更活潑」「頭髮多擺一點」 | 調整幅度後重跑，回報倍率 |
 | 「用 fixed_body.png 取代 body」 | 匯回補畫的部件並重新產生動畫 |
+| 「完成後直接在 Skeleton Viewer 顯示」 | `c2s run … --viewer` |
+| 「讓 Happy 幅度增加 20%，並同步更新預覽」 | 改 `motion_overrides` → `c2s animate` → `c2s export` → `c2s viewer sync`，圖片不變 |
+| 「只修正後髮破圖，完成後更新 Viewer」 | 只動該部件 → `c2s expose` → `c2s export` → `c2s viewer sync` |
+| 「檢查所有動畫…修正後重新驗收」 | `c2s refine`、`c2s validate`、`c2s viewer validate`，修正後重驗 |
 | 「請輸出 Spine 動畫專案」 | 有完整版 Spine 時另存 `.spine`；沒有時回報 BLOCKED，只交付 Spine JSON |
 
 ### 自己補畫一個部件
@@ -224,7 +242,8 @@ c2s run hero.png -w output\hero --resume
 
 | 檔案 | 內容 |
 |---|---|
-| `spine/character.json`、`spine/images/` | Spine JSON 與部件圖片（Spine 4.3 格式） |
+| `spine/character.json`、`spine/images/` | Spine JSON 與部件圖片（Spine 3.8.99 格式） |
+| `spine/character.atlas`、`spine/character.png` | Skeleton Viewer 用的 Atlas 與貼圖頁 |
 | `layers/*.png` | 交付的部件圖層：看得見的像素＋露出圈 |
 | `preview/*_python_simulation_preview.gif` | 每段動畫的預覽（Python 模擬） |
 | `validation_report.json` | 每個檢查項目的結果；`animations` 是逐動作結論 |

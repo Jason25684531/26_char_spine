@@ -5,9 +5,11 @@ Character-to-Spine 一鍵安裝（Windows PowerShell 5.1 以上，不需要系�
   powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Uninstall   移除
   加上 -SeeThrough：另外安裝本機 See-through 圖層分解（NVIDIA GPU 8 GB 以上，約 14 GB：環境 8 GB、模型 5.4 GB 於第一次執行時下載）
   加上 -Inpaint：另外安裝本機補圖模型 MI-GAN（只用 CPU，模型約 28 MB、onnxruntime 環境約 150 MB）
+  加上 -Viewer：另外安裝官方 Skeleton Viewer 3.8.99（約 2 MB）；機器上沒有 Java 時一併下載可攜式 Temurin 17 JRE（約 44 MB）
+  加上 -Viewer -ViewerJar <路徑>：改用自己已下載的 skeletonViewer-3.8.99.jar（核對 SHA-256 後複製，不下載）
 
 只寫入三個位置：<SkillRoot>\character-to-spine（Codex）、<ClaudeSkillRoot>\character-to-spine（該資料夾已存在時，Claude Code）、
-<RuntimeRoot>（共用執行環境）。不下載或安裝 Spine、Codex，不更改執行原則或任何安全設定。
+<RuntimeRoot>（共用執行環境）；-Viewer 另寫入 <RuntimeRoot 的上層>iewer 與 \java。不下載或安裝 Spine、Codex，不更改執行原則或任何安全設定。
 #>
 param(
     [string]$SkillRoot = (Join-Path $HOME '.agents\skills'),
@@ -18,7 +20,9 @@ param(
     [switch]$SeeThrough,
     [string]$SeeThroughRoot = $(if ($env:C2S_SEETHROUGH) { $env:C2S_SEETHROUGH } else { Join-Path $env:LOCALAPPDATA 'character-to-spine\seethrough' }),
     [switch]$Inpaint,
-    [string]$InpaintRoot = $(if ($env:C2S_INPAINT) { $env:C2S_INPAINT } else { Join-Path $env:LOCALAPPDATA 'character-to-spine\inpaint' })
+    [string]$InpaintRoot = $(if ($env:C2S_INPAINT) { $env:C2S_INPAINT } else { Join-Path $env:LOCALAPPDATA 'character-to-spine\inpaint' }),
+    [switch]$Viewer,
+    [string]$ViewerJar = ''
 )
 $SeeThroughCommit = 'fc4440db7c076518e313f378e28b1504e9886a95'  # 實測通過的官方 commit（docs/acceptance/v1.3.0/hardware.json）
 # MI-GAN（Picsart AI Research，程式與權重皆 MIT）官方 README 指向的 ONNX pipeline。固定 revision，下載後核對 SHA-256
@@ -26,6 +30,85 @@ $SeeThroughCommit = 'fc4440db7c076518e313f378e28b1504e9886a95'  # 實測通過�
 $InpaintModelUrl = 'https://huggingface.co/andraniksargsyan/migan/resolve/406830d0fa60666da0071c342ad2fbc8f30c5c64/migan_pipeline_v2.onnx'
 $InpaintModelSha = '6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b'
 $InpaintPackages = @('onnxruntime==1.32.0', 'numpy==2.4.6', 'pillow==13.0.0')
+
+# 官方 Skeleton Viewer 3.8.99（Esoteric Software，不隨發佈包散布）。SHA-256 與 character_to_spine/spine38_runtime.py 的 VIEWER_SHA256 相同
+$ViewerUrl = 'https://esotericsoftware.com/files/sv/skeletonViewer-3.8.99.jar'
+$ViewerSha = '754b7d396ede3d7bba2daf898e601e31e9f6d4b89a8eec75410c0b07c4cddeea'
+# 可攜式 Java：Eclipse Temurin 17 JRE（GPLv2 + Classpath Exception），版本與雜湊取自 api.adoptium.net 並固定
+$JreName = 'jdk-17.0.21.1+2-jre'
+$JreUrl = 'https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jre_x64_windows_hotspot_17.0.21.1_2.zip'
+$JreSha = '739d8f2fd286dc2736d55cc8c9260980baefd275ad48cda242335bb0f08e0795'
+# 與 doctor.shared_runtime().parent 相同：RuntimeRoot 被改向時，viewer 與 java 跟著它的上層走
+$SharedRoot = Split-Path -Parent $RuntimeRoot
+$ViewerDir = Join-Path $SharedRoot 'viewer'
+$JavaDir = Join-Path $SharedRoot 'java'
+
+function Get-Sha256($path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLower() }
+
+function Find-Java {
+    if ($env:C2S_JAVA -and (Test-Path -LiteralPath $env:C2S_JAVA)) { return $env:C2S_JAVA }
+    $own = Get-ChildItem -Path (Join-Path $JavaDir '*\bin\java.exe') -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($own) { return $own.FullName }
+    $cmd = Get-Command java -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($d in 'Eclipse Adoptium', 'Java') {
+        $hit = Get-ChildItem -Path (Join-Path $env:ProgramFiles "$d\*\bin\java.exe") -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
+        if ($hit) { return $hit.FullName }
+    }
+    return $null
+}
+
+function Install-Viewer {
+    $ProgressPreference = 'SilentlyContinue'  # PowerShell 5.1 的進度列會讓大檔下載慢數十倍
+    New-Item -ItemType Directory -Force -Path $ViewerDir | Out-Null
+    $jar = Join-Path $ViewerDir 'skeletonViewer-3.8.99.jar'
+    if ((Test-Path -LiteralPath $jar) -and (Get-Sha256 $jar) -eq $ViewerSha) {
+        Write-Host "Skeleton Viewer 3.8.99 已是最新：$jar"
+    } else {
+        $part = "$jar.part"
+        if ($ViewerJar) {
+            if (-not (Test-Path -LiteralPath $ViewerJar)) { Write-Host "找不到 -ViewerJar 指定的檔案：$ViewerJar"; return 1 }
+            Copy-Item -LiteralPath $ViewerJar -Destination $part -Force
+        } else {
+            Write-Host "下載官方 Skeleton Viewer 3.8.99（約 2 MB）：$ViewerUrl"
+            try { Invoke-WebRequest -UseBasicParsing -Uri $ViewerUrl -OutFile $part } catch {
+                Remove-Item -LiteralPath $part -ErrorAction SilentlyContinue
+                Write-Host "Skeleton Viewer 下載失敗：$($_.Exception.Message)。請確認網路後重新執行 install.ps1 -Viewer，或從官網下載後用 -ViewerJar <路徑> 指定"
+                return 1
+            }
+        }
+        $got = Get-Sha256 $part
+        if ($got -ne $ViewerSha) {
+            Remove-Item -LiteralPath $part
+            Write-Host "Skeleton Viewer 的 SHA-256 不符（$got，應為 $ViewerSha），已刪除：檔案不完整或不是官方 3.8.99 版。請重新執行 install.ps1 -Viewer，或改用官方原始檔 -ViewerJar <路徑>"
+            return 1
+        }
+        Move-Item -LiteralPath $part -Destination $jar -Force
+        Write-Host "Skeleton Viewer 3.8.99 已安裝：$jar"
+    }
+    $java = Find-Java
+    if ($java) { Write-Host "Java：沿用 $java（不下載）"; return 0 }
+    New-Item -ItemType Directory -Force -Path $JavaDir | Out-Null
+    $zip = Join-Path $JavaDir "$JreName.zip"
+    Write-Host "下載可攜式 Java（Temurin $JreName，約 44 MB）"
+    $part = "$zip.part"
+    try { Invoke-WebRequest -UseBasicParsing -Uri $JreUrl -OutFile $part } catch {
+        Remove-Item -LiteralPath $part -ErrorAction SilentlyContinue
+        Write-Host "Java 下載失敗：$($_.Exception.Message)。請確認網路後重新執行 install.ps1 -Viewer，或自行安裝 Java 8 以上後設定使用者環境變數 C2S_JAVA 指向 java.exe"
+        return 1
+    }
+    $got = Get-Sha256 $part
+    if ($got -ne $JreSha) {
+        Remove-Item -LiteralPath $part
+        Write-Host "Java 壓縮檔的 SHA-256 不符（$got，應為 $JreSha），已刪除：請確認網路後重新執行 install.ps1 -Viewer"
+        return 1
+    }
+    Move-Item -LiteralPath $part -Destination $zip -Force  # Expand-Archive 只接受 .zip 副檔名
+    Expand-Archive -LiteralPath $zip -DestinationPath $JavaDir -Force
+    Remove-Item -LiteralPath $zip
+    Write-Host "可攜式 Java 已安裝：$(Join-Path $JavaDir "$JreName\bin\java.exe")（不改 PATH）"
+    return 0
+}
 
 function Install-Inpaint {
     $venv = Join-Path $InpaintRoot 'venv'
@@ -116,6 +199,11 @@ if ($Uninstall) {
             if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force; Write-Host "已移除 $p" }
         }
     }
+    # Viewer：資料夾裡有官方 jar 才是本 Skill 建立的；Java 只刪自己下載的 JRE（機器原有的 Java 不動）
+    if (Test-Path -LiteralPath (Join-Path $ViewerDir 'skeletonViewer-3.8.99.jar')) { Remove-Item -LiteralPath $ViewerDir -Recurse -Force; Write-Host "已移除 $ViewerDir" }
+    $jre = Join-Path $JavaDir $JreName
+    if (Test-Path -LiteralPath $jre) { Remove-Item -LiteralPath $jre -Recurse -Force; Write-Host "已移除 $jre" }
+    if ((Test-Path -LiteralPath $JavaDir) -and -not (Get-ChildItem -LiteralPath $JavaDir -Force)) { Remove-Item -LiteralPath $JavaDir }
     Write-Host '移除完成。專案資料夾、圖片與輸出沒有變動。'
     exit 0
 }
@@ -157,9 +245,12 @@ if ($Inpaint) {
     if ($code) { exit $code }
 }
 
+$viewerCode = 0  # Viewer 失敗不中斷：Skill 與執行環境照常安裝，最後以結束碼 1 回報
+if ($Viewer) { $viewerCode = Install-Viewer }
+
 if ($SkipRuntime) {
     Write-Host '已略過執行環境（-SkipRuntime）：第一次執行 c2s 時啟動器會自行建立。'
-    exit 0
+    exit $viewerCode
 }
 
 $whl = Get-ChildItem -LiteralPath (Join-Path $Src 'core') -Filter *.whl -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
@@ -195,4 +286,4 @@ if ($RuntimeRoot.TrimEnd('\') -ne $default) {
 Write-Host ''
 Write-Host '環境檢查（c2s doctor）：'
 & $vpy -m character_to_spine.cli doctor
-exit 0
+exit $viewerCode

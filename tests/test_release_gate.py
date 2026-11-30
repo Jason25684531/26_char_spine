@@ -44,3 +44,23 @@ def test_package_without_license_or_with_weights_fails(tmp_path):
             f.writestr(f"character-to-spine/{n}", t)
     status, note = release_gate.check_package(z)
     assert status == "FAIL" and "seethrough-licenses" in note and "模型權重" in note
+
+
+def test_package_scan_rejects_third_party_jar_secret_and_dev_path(tmp_path):
+    import io
+    import zipfile
+    sys.path.insert(0, str(ROOT / "scripts" / "release"))
+    import release_gate
+    whl = io.BytesIO()
+    with zipfile.ZipFile(whl, "w") as w:
+        w.writestr("character_to_spine/tools/spine38-sampler.jar", "own")  # 本專案的取樣器可以
+        w.writestr("character_to_spine/tools/skeletonViewer-3.8.99.jar", "esoteric")
+    z = tmp_path / "p.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("character-to-spine/core/c2s-1.whl", whl.getvalue())
+        f.writestr("character-to-spine/jre/bin/java.exe", "x")
+        f.writestr("character-to-spine/notes.md", "key sk-" + "a" * 32 + "\n路徑 C:" + "\\" + "Project" + "\\" + "x")
+        f.writestr("character-to-spine/ok.md", "%LOCALAPPDATA%" + "\\" + "character-to-spine" + "\\" + "viewer")
+    problems = "；".join(release_gate.scan_zip(zipfile.ZipFile(z)))
+    assert "skeletonViewer-3.8.99.jar" in problems and "java.exe" in problems and "spine38-sampler" not in problems
+    assert "notes.md 含有開發機的絕對路徑" in problems and "notes.md 含有金鑰樣式的字串" in problems and "ok.md" not in problems

@@ -1,0 +1,181 @@
+import hashlib
+import json
+import os
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from character_to_spine import spine_exporter, viewer_bridge as vb
+
+OK = {"java": "C:/java/bin/java.exe", "java_version": "17", "jar": "C:/v/skeletonViewer-3.8.99.jar", "jar_ok": True}
+
+
+def _skeleton(wd, *a, **k):
+    names = sorted(p.stem for p in (wd / "layers").glob("*.png"))
+    att = {n: {n: {"width": Image.open(wd / "layers" / f"{n}.png").width,
+                   "height": Image.open(wd / "layers" / f"{n}.png").height}} for n in names}
+    return {"skeleton": {"spine": "3.8.99"}, "bones": [{"name": "root"}],
+            "slots": [{"name": n, "bone": "root", "attachment": n} for n in names],
+            "skins": [{"name": "default", "attachments": att}],
+            "animations": json.loads((wd / "animations.json").read_text(encoding="utf-8"))}
+
+
+@pytest.fixture
+def wd(tmp_path, monkeypatch):
+    w = tmp_path / "人物 拷贝"
+    (w / "layers").mkdir(parents=True)
+    (w / "spine").mkdir()
+    (w / "rig.json").write_text("{}", encoding="utf-8")
+    (w / "animations.json").write_text('{"idle": {}}', encoding="utf-8")
+    for i, c in enumerate([(255, 0, 0, 255), (0, 255, 0, 128)]):
+        Image.new("RGBA", (20 + i, 30), c).save(w / "layers" / f"p{i}.png")
+    monkeypatch.setattr(spine_exporter, "build_skeleton", _skeleton)
+    monkeypatch.setattr(vb, "sample", lambda path, fps=60, env=None: {"animations": {}})
+    monkeypatch.setattr(vb, "detect", lambda: dict(OK))
+    monkeypatch.setenv("C2S_RUNTIME", str(tmp_path / "c2s" / "runtime"))
+    monkeypatch.delenv("JAVA_TOOL_OPTIONS", raising=False)
+    return w
+
+
+def _digest(spine):
+    return {p.relative_to(spine).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(spine.rglob("*")) if p.is_file() and "history" not in p.parts and p.name != "viewer_state.json"}
+
+
+def test_blocked_without_components(wd, monkeypatch):
+    monkeypatch.setattr(vb, "detect", lambda: {"java": None, "java_version": None, "jar": None, "jar_ok": False})
+    r = vb.open_viewer(wd)
+    assert r["status"] == "BLOCKED" and "install.ps1 -Viewer" in r["detail"]
+    monkeypatch.setattr(vb, "detect", lambda: {**OK, "jar_ok": False})
+    assert vb.open_viewer(wd)["status"] == "FAIL"
+
+
+def test_first_sync_then_unchanged(wd):
+    r = vb.sync(wd)
+    assert r["status"] == "PASS" and r["published"][-1] == "character.json"
+    spine = wd / "spine"
+    assert {"character.json", "character.atlas", "character.png"} <= {p.name for p in spine.iterdir()}
+    before = {p: os.stat(spine / p).st_mtime_ns for p in ("character.json", "character.atlas", "character.png")}
+    assert vb.sync(wd)["status"] == "unchanged"
+    assert before == {p: os.stat(spine / p).st_mtime_ns for p in before}
+    assert vb.validate(wd)["status"] == "PASS"
+
+
+def test_image_change_republishes_atlas_and_touches_json(wd):
+    vb.sync(wd)
+    spine = wd / "spine"
+    j0 = os.stat(spine / "character.json").st_mtime_ns
+    atlas_mtime = os.stat(spine / "character.atlas").st_mtime
+    p1 = (spine / "images" / "p1.png").read_bytes()
+    Image.new("RGBA", (20, 30), (255, 0, 255, 255)).save(wd / "layers" / "p0.png")
+    r = vb.sync(wd)
+    assert r["status"] == "PASS" and r["changes"] == ["layers/p0.png"]
+    assert "images/p0.png" in r["published"] and "images/p1.png" not in r["published"]
+    assert os.stat(spine / "character.json").st_mtime_ns > j0
+    assert os.stat(spine / "character.atlas").st_mtime == atlas_mtime  # 只讓 JSON 觸發重新載入
+    assert (spine / "images" / "p1.png").read_bytes() == p1
+    page = np.asarray(Image.open(spine / "character.png"))
+    assert ((page[..., 0] == 255) & (page[..., 1] == 0) & (page[..., 2] == 255)).any()
+
+
+def test_validation_failure_publishes_nothing(wd, monkeypatch):
+    vb.sync(wd)
+    before = _digest(wd / "spine")
+    (wd / "animations.json").write_text('{"idle": {}, "happy": {}}', encoding="utf-8")
+    monkeypatch.setattr(vb, "sample", lambda path, fps=60, env=None: {"status": "FAIL", "detail": "bad"})
+    r = vb.sync(wd)
+    assert r["status"] == "FAIL" and r["checks"]["runtime_parse"]["status"] == "FAIL"
+    assert _digest(wd / "spine") == before
+
+
+def test_publish_failure_midway_rolls_back(wd, monkeypatch):
+    vb.sync(wd)
+    before = _digest(wd / "spine")
+    Image.new("RGBA", (20, 30), (0, 0, 255, 255)).save(wd / "layers" / "p0.png")
+    (wd / "animations.json").write_text('{"idle": {}, "x": {}}', encoding="utf-8")
+    real = vb._replace
+
+    def flaky(src, dst, tries=20):
+        if dst.name == "character.json" and ".c2s-tmp" not in src.name:
+            raise PermissionError("locked")
+        real(src, dst, tries)
+    monkeypatch.setattr(vb, "_replace", flaky)
+    r = vb.sync(wd)
+    assert r["status"] == "FAIL"
+    assert _digest(wd / "spine") == before
+
+
+def test_restore_previous_version(wd):
+    vb.sync(wd)
+    v1 = _digest(wd / "spine")
+    (wd / "animations.json").write_text('{"idle": {}, "walk": {}}', encoding="utf-8")
+    assert vb.sync(wd)["status"] == "PASS"
+    assert _digest(wd / "spine") != v1
+    r = vb.sync(wd, restore=True)
+    assert r["status"] == "PASS"
+    assert _digest(wd / "spine") == v1
+    assert vb.sync(wd)["status"] == "PASS"  # 輸入仍是新版：再同步會重新發佈
+
+
+class FakeProc:
+    pid = 4242
+    returncode = None
+
+    def poll(self):
+        return None
+
+
+def test_open_reuses_running_viewer(wd, monkeypatch):
+    launched = []
+    monkeypatch.setattr(vb.subprocess, "Popen", lambda *a, **k: launched.append(a) or FakeProc())
+    monkeypatch.setattr(vb.time, "sleep", lambda s: None)
+    monkeypatch.setattr(vb, "_alive", lambda pid: pid == 4242)
+    monkeypatch.setattr(vb, "_proc_image", lambda pid: ("C:/java/bin/javaw.exe", 123) if pid == 4242 else (None, None))
+    r = vb.open_viewer(wd)
+    assert r["status"] == "PASS" and r["reused"] is False and len(launched) == 1
+    assert launched[0][0][-1] == "character.json"
+    r = vb.open_viewer(wd)
+    assert r["reused"] is True and r["pid"] == 4242 and r["status"] == "unchanged" and len(launched) == 1
+    # PID 被別的程式重用：不視為同一個 Viewer
+    monkeypatch.setattr(vb, "_proc_image", lambda pid: ("C:/other.exe", 999))
+    killed = []
+    monkeypatch.setattr(vb.subprocess, "run", lambda *a, **k: killed.append(a))
+    assert vb.close(wd)["closed"] is None and not killed
+    assert "pid" not in json.loads((wd / "spine" / "viewer_state.json").read_text(encoding="utf-8"))
+
+
+def _launch(wd, monkeypatch):
+    calls = []
+    monkeypatch.setattr(vb.subprocess, "Popen", lambda *a, **k: calls.append(k) or FakeProc())
+    monkeypatch.setattr(vb.time, "sleep", lambda s: None)
+    monkeypatch.setattr(vb, "_proc_image", lambda pid: ("C:/java/bin/javaw.exe", 123))
+    assert vb.open_viewer(wd)["status"] == "PASS"
+    (wd / "spine" / "viewer_state.json").unlink()  # 下一次 open 重新啟動
+    return calls[0]
+
+
+def test_open_autoplays_with_own_prefs(wd, tmp_path, monkeypatch):
+    (wd / "animations.json").write_text('{"idle": {}, "happy": {}}', encoding="utf-8")
+    home = tmp_path / "c2s" / "viewer_home"
+    pref = home / ".prefs" / "spine-skeletonviewer"
+    k = _launch(wd, monkeypatch)
+    assert k["env"]["JAVA_TOOL_OPTIONS"] == f"-Duser.home={home}"
+    text = pref.read_text(encoding="utf-8")
+    for e in ('"animationName">idle<', '"speed">1.0<', '"debugBones">false<', '"loop">true<'):
+        assert e in text
+    # 既有偏好檔的動畫是這個角色有的 → 保留；沒有的 → 換成第一段
+    pref.write_text(text.replace(">idle<", ">happy<").replace('"speed">1.0<', '"speed">0.3<'), encoding="utf-8")
+    _launch(wd, monkeypatch)
+    text = pref.read_text(encoding="utf-8")
+    assert '"animationName">happy<' in text and '"speed">1.0<' in text
+    pref.write_text(text.replace(">happy<", ">walk<"), encoding="utf-8")
+    _launch(wd, monkeypatch)
+    assert '"animationName">idle<' in pref.read_text(encoding="utf-8")
+
+
+def test_open_respects_caller_user_home(wd, tmp_path, monkeypatch):
+    monkeypatch.setenv("JAVA_TOOL_OPTIONS", f"-Duser.home={tmp_path / 'caller'}")
+    k = _launch(wd, monkeypatch)
+    assert k["env"] is None  # 繼承呼叫者的環境
+    assert not (tmp_path / "c2s" / "viewer_home").exists()

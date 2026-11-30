@@ -38,3 +38,12 @@ def test_summary_of_empty_folder_reports_not_tested(tmp_path):
     code, out = summary(tmp_path)
     assert code == 0
     assert "整體狀態：NOT_TESTED" in out and "（不存在）" in out
+
+
+def test_summary_reports_viewer_state(tmp_path):
+    assert "NOT_TESTED：尚未在 Skeleton Viewer 開啟" in summary(tmp_path)[1]
+    (tmp_path / "spine").mkdir()
+    state = {"pid": 4321, "started": "2026-11-30T10:00:00", "published": {"time": "2026-11-30T10:00:01", "files": {"character.json": "x"}}}
+    (tmp_path / "spine" / "viewer_state.json").write_text(json.dumps(state), encoding="utf-8")
+    out = summary(tmp_path)[1]
+    assert "最後發佈：2026-11-30T10:00:01（1 個檔案）" in out and "PID 4321" in out and "c2s viewer validate" in out

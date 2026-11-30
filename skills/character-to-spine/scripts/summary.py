@@ -2,14 +2,14 @@
 
 python scripts/summary.py <工作目錄>      例：python scripts/summary.py output/hero
 
-讀 validation_report.json、metadata.json、missing_parts.json，輸出：整體狀態、每個檢查項目、逐動作結論、
-需要人工補畫的部件與原因、補圖有效的動畫。結束碼一律 0：缺檔時照實寫出缺什麼，狀態以 NOT_TESTED 表示。
+讀 validation_report.json、metadata.json、missing_parts.json、spine/viewer_state.json，輸出：整體狀態、每個檢查項目、
+逐動作結論、需要人工補畫的部件與原因、補圖有效的動畫、Skeleton Viewer 的開啟與發佈狀態。結束碼一律 0：缺檔時照實寫出缺什麼，狀態以 NOT_TESTED 表示。
 """
 import json
 import sys
 from pathlib import Path
 
-OUTPUTS = ("layers", "spine/character.json", "preview", "validation_report.json", "report/visual_check.png",
+OUTPUTS = ("layers", "spine/character.json", "spine/character.atlas", "spine/character.png", "preview", "validation_report.json", "report/visual_check.png",
            "report/repair_priority.md", "repair_tasks.md", "manual")
 
 
@@ -29,6 +29,18 @@ def animation_verdicts(block):
         reasons = a.get("reasons") or a.get("reason") or a.get("detail") or ""
         out.append((name, a.get("status") or a.get("verdict") or "NOT_TESTED",
                     "；".join(map(str, reasons)) if isinstance(reasons, list) else str(reasons)))
+    return out
+
+
+def viewer_lines(state):
+    """spine/viewer_state.json（c2s viewer 寫的紀錄）；目前畫面是否正常以 c2s viewer validate 為準。"""
+    if not state:
+        return ["- NOT_TESTED：尚未在 Skeleton Viewer 開啟（c2s viewer open，或 c2s run … --viewer）"]
+    pub = state.get("published") or {}
+    out = [f"- 最後發佈：{pub.get('time') or '尚未發佈'}" + (f"（{len(pub.get('files', {}))} 個檔案）" if pub.get("files") else "")]
+    if state.get("pid"):
+        out.append(f"- Viewer 行程：PID {state['pid']}，{state.get('started', '?')} 啟動（關閉後這筆紀錄不會自動清除）")
+    out.append("- 目前狀態請執行 c2s viewer validate（PASS／FAIL／BLOCKED）")
     return out
 
 
@@ -62,6 +74,8 @@ def summarize(wd):
         lines.append("- 優先順序見 report/repair_priority.md，素材包在 manual/<部件>/，文字清單在 repair_tasks.md")
     if missing.get("missing_required"):
         lines += ["", "## 缺少的必要部件", "", "- " + "、".join(missing["missing_required"])]
+
+    lines += ["", "## Skeleton Viewer 3.8.99", ""] + viewer_lines(load(wd / "spine" / "viewer_state.json"))
 
     lines += ["", "## 輸出位置", ""]
     lines += [f"- {p}" + ("" if (wd / p).exists() else "（不存在）") for p in OUTPUTS]

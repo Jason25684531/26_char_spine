@@ -16,13 +16,29 @@ def test_package_from_real_outputs(built, tmp_path):
     a, b = built("synth_a"), built("synth_b")
     evidence = tmp_path / "compare.md"
     evidence.write_text("# 比較表\n", encoding="utf-8")
+    viewer = tmp_path / "viewer_evidence" / "synth_b"
+    viewer.mkdir(parents=True)
+    (viewer / "frame_000.png").write_bytes(b"png")
     args = ([a, b], tmp_path / "deliv")
-    out = package(*args, reports=[tmp_path / "no_such_report.pdf"], evidence=[evidence])
-    assert sorted(p.name for p in out.iterdir()) == sorted(DIRS + ["README.md", "MANIFEST.json"])
+    out = package(*args, reports=[tmp_path / "no_such_report.pdf"], evidence=[evidence], viewer_evidence=viewer.parent)
+    assert sorted(p.name for p in out.iterdir()) == sorted(DIRS + ["README.md", "MANIFEST.json", "CHANGELOG.md", "LICENSES.md",
+                                                                   "SHA256SUMS.txt"])
 
-    # 檔案複製自實際輸出
+    # 檔案複製自實際輸出；每個角色含驗收報告，有 Viewer 證據的角色才有 viewer/
     char = out / "03_Characters" / "02_synth_b"
     assert (char / "spine" / "character.json").read_bytes() == (b / "spine" / "character.json").read_bytes()
+    assert (char / "validation_report.json").read_bytes() == (b / "validation_report.json").read_bytes()
+    assert (char / "viewer" / "frame_000.png").read_bytes() == b"png"
+    assert not (out / "03_Characters" / "01_synth_a" / "viewer").exists()
+
+    # SHA256SUMS.txt 列出其他每個檔案且全部相符；同層壓出 Character-to-Spine-v<版本>.zip
+    sums = dict(reversed(ln.split("  ", 1)) for ln in (out / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines())
+    assert set(sums) == {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file() and p.name != "SHA256SUMS.txt"}
+    assert all(hashlib.sha256((out / k).read_bytes()).hexdigest() == v for k, v in sums.items())
+    import zipfile
+    from package_deliverables import __version__
+    with zipfile.ZipFile(out.parent / f"Character-to-Spine-v{__version__}.zip") as z:
+        assert f"deliv/03_Characters/02_synth_b/validation_report.json" in z.namelist()
     assert list((char / "preview").glob("*_python_simulation_preview.gif")) and list((char / "layers").glob("*.png"))
     assert list((out / "02_Skill").glob("character-to-spine-skill-v*.zip"))
     assert (out / "05_Evidence" / "compare.md").read_text(encoding="utf-8") == "# 比較表\n"
@@ -37,12 +53,13 @@ def test_package_from_real_outputs(built, tmp_path):
     # 清單：每個檔案都有雜湊、大小；複製的檔案有專案相對的來源；重跑雜湊不變
     manifest = json.loads((out / "MANIFEST.json").read_text(encoding="utf-8"))
     listed = {f["path"]: f for f in manifest["files"]}
-    assert set(listed) == {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file() and p.name != "MANIFEST.json"}
+    assert set(listed) == {p.relative_to(out).as_posix() for p in out.rglob("*")
+                           if p.is_file() and p.name not in ("MANIFEST.json", "SHA256SUMS.txt")}
     for path, f in listed.items():
         assert f["sha256"] == hashlib.sha256((out / path).read_bytes()).hexdigest() and f["size"] == (out / path).stat().st_size
     assert listed["02_Skill/" + next((out / "02_Skill").iterdir()).name]["source"].startswith("dist/")
     before = (out / "MANIFEST.json").read_bytes()
-    package(*args, reports=[tmp_path / "no_such_report.pdf"], evidence=[evidence])
+    package(*args, reports=[tmp_path / "no_such_report.pdf"], evidence=[evidence], viewer_evidence=viewer.parent)
     assert (out / "MANIFEST.json").read_bytes() == before
 
 

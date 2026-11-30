@@ -95,6 +95,8 @@ def validate(workdir):
 
     anims = skel.get("animations", {})
     p = [] if "idle" in anims else ["缺少動畫 idle"]
+    if not str(skel.get("skeleton", {}).get("spine", "")).startswith("3.8."):
+        p.append(f"skeleton.spine 應為 3.8.x，實際 {skel.get('skeleton', {}).get('spine')}")
     for name, anim in anims.items():
         if not anim.get("bones"):
             p.append(f"{name} 沒有任何骨頭關鍵影格")
@@ -112,8 +114,11 @@ def validate(workdir):
                     p.append(f"{name}/{bone}/{tl}: 時間沒有遞增")
                 for k in keys:
                     c = k.get("curve")
-                    if c is not None and c != "stepped" and len(c) != 4 * len(CHANNELS[tl]):
-                        p.append(f"{name}/{bone}/{tl}: curve 應有 {4 * len(CHANNELS[tl])} 個數字，實際 {len(c)}")
+                    if "value" in k:
+                        p.append(f"{name}/{bone}/{tl}: 3.8 的關鍵格不可有 value（rotate 用 angle）")
+                    if c is not None and c != "stepped" and not all(
+                            isinstance(k.get(f), (int, float)) and not isinstance(k.get(f), bool) for f in ("curve", "c2", "c3", "c4")):
+                        p.append(f"{name}/{bone}/{tl}: 曲線應為 \"stepped\" 或 curve/c2/c3/c4 四個數字，實際 {c!r}")
     if "happy" in anims and duration(anims["happy"]) < HAPPY_MIN_SECONDS:
         p.append(f"happy 長度 {duration(anims['happy'])} 秒，不足 {HAPPY_MIN_SECONDS} 秒")
     add("animations", p, "；".join(f"{n} {duration(a)} 秒、{sum(len(k) for t in a['bones'].values() for k in t.values())} 個關鍵影格"

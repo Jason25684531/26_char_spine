@@ -1,21 +1,140 @@
-"""組出 Spine JSON，並在有完整版 Spine CLI 時匯入成可編輯的 .spine 專案。
+"""組出 Spine 3.8.99 JSON，並在有完整版 Spine CLI 時匯入成可編輯的 .spine 專案。
 
-JSON 結構依官方 spine-runtimes 4.2／4.3 的 spineboy 匯出檔比對：只使用兩版相同的子集
-（bones、slots、region attachment、rotate/translate/scale timeline、絕對座標 bezier）。
+設計來源 animations.json 是 4.x 語意（rotate 用 value、每個 channel 一條絕對座標 bezier），只在這裡轉成 3.8：
+rotate 鍵名 angle、曲線為正規化的 curve/c2/c3/c4（x、y 共用一條）。無法用一條曲線表示的區段在中點細分，
+直到 3.8 runtime 的取樣（preview.curve38）與原曲線的差在 TOLERANCE 內（design D2、D3）。
 """
 import shutil
 import subprocess
 from pathlib import Path
 
-from . import NeedsInput, load_json, save_json, spine_bridge
+import numpy as np
+
+from . import C2SError, NeedsInput, atlas, load_json, save_json, spine_bridge
+from .preview import _bezier, _solve, curve38, wrap180
 from .spine_bridge import _is_trial
 
-DEFAULT_SPINE_VERSION = "4.3.26"  # 試用版 Launcher 實際下載的 Editor 版本（~/SpineTrial/updates）；用 --spine-version 配合實際匯入的 Editor
+DEFAULT_SPINE_VERSION = "3.8.99"  # 官方 Skeleton Viewer 3.8.99 能讀的格式；只接受 3.8.x
 TRIAL_NOTE = ("偵測到的是 Spine 試用版：2026-11-23 實測 SpineTrial.com（Launcher 4.3.08，Editor 4.3.26）的 CLI 沒有 -i/-o/-r/-e 參數，"
               "官方也說明試用版不能儲存專案與匯出資料，無法產生 .spine")
+CHANNELS = {"rotate": ("value",), "translate": ("x", "y"), "scale": ("x", "y")}
+OUT_KEYS = {"rotate": ("angle",), "translate": ("x", "y"), "scale": ("x", "y")}
+# 細分門檻（°／px／倍率）：D3 的 0.05／0.05／0.001 沿骨頭階層累積後，一張驗收圖的 happy 附件角點差 0.68px 超過世界門檻，收緊到使世界門檻成立
+TOLERANCE = {"rotate": 0.01, "translate": 0.01, "scale": 0.0002}
+MIN_SEGMENT = 1 / 240  # 細分的最短區段（秒）：收緊門檻後 1/60 不夠（驗收圖 happy 的 hip 骨頭）
+_S = np.linspace(0, 1, 121)  # 比對誤差用的曲線參數取樣點
 
 
-def build_skeleton(workdir, spine_version=DEFAULT_SPINE_VERSION):
+def _check_version(spine_version):
+    if not str(spine_version).startswith("3.8."):
+        raise C2SError(f"只支援 Spine 3.8.x 輸出（例如 3.8.99），收到 {spine_version}")
+
+
+def _split(seg, tm):
+    """把 4.x 區段 (t0, t1, [(v0, c1t, c1v, c2t, c2v, v1)…]) 在時間 tm 以 de Casteljau 切成兩段。"""
+    t0, t1, chans = seg
+    left, right = [], []
+    for v0, c1t, c1v, c2t, c2v, v1 in chans:
+        s = _solve(t0, c1t, c2t, t1, tm)
+        lerp = lambda a, b: a + (b - a) * s  # noqa: E731
+        (a1t, a1v), (b1t, b1v), (c1t_, c1v_) = (lerp(t0, c1t), lerp(v0, c1v)), (lerp(c1t, c2t), lerp(c1v, c2v)), (lerp(c2t, t1), lerp(c2v, v1))
+        (a2t, a2v), (b2t, b2v) = (lerp(a1t, b1t), lerp(a1v, b1v)), (lerp(b1t, c1t_), lerp(b1v, c1v_))
+        vm = _bezier(s, v0, c1v, c2v, v1)
+        left.append((v0, a1t, a1v, a2t, a2v, vm))
+        right.append((vm, b2t, b2v, c1t_, c1v_, v1))
+    return (t0, tm, left), (tm, t1, right)
+
+
+def _fit(seg, kind):
+    """3.8 只有一條正規化曲線：試 x、y 兩條正規化曲線之間的 11 個混合，回傳 3.8 取樣誤差最小的 (曲線, 誤差)。
+    可精確表示時兩條曲線相同（或其一 channel 不變、誤差為 0），誤差只剩 3.8 10 段折線的近似。"""
+    t0, t1, chans = seg
+    norm = [[(c1t - t0) / (t1 - t0), (c1v - v0) / ((v1 - v0) or 1.0), (c2t - t0) / (t1 - t0), (c2v - v0) / ((v1 - v0) or 1.0)]
+            for v0, c1t, c1v, c2t, c2v, v1 in chans]
+    cands = [[a + (b - a) * w for a, b in zip(norm[0], norm[-1])] for w in np.linspace(0, 1, 11 if len(norm) > 1 else 1)]
+    return min(((c, _error(seg, c, kind)) for c in cands), key=lambda ce: ce[1])
+
+
+def _error(seg, curve, kind):
+    """3.8 取樣（10 段折線、rotate 走最短路徑）與原 4.x 三次曲線的最大差。"""
+    t0, t1, chans = seg
+    err = 0.0
+    for v0, c1t, c1v, c2t, c2v, v1 in chans:
+        t, v = _bezier(_S, t0, c1t, c2t, t1), _bezier(_S, v0, c1v, c2v, v1)
+        dv = wrap180(v1 - v0) if kind == "rotate" else v1 - v0
+        err = max(err, float(np.abs(v0 + dv * curve38(curve, (t - t0) / (t1 - t0)) - v).max()))
+    return err
+
+
+def _convert_timeline(keys, kind, where):
+    """4.x 關鍵格 → 3.8 關鍵格，回傳 (關鍵格, 新增數, 最大誤差)。"""
+    chans, out_names, tol = CHANNELS[kind], OUT_KEYS[kind], TOLERANCE[kind]
+    default = 1.0 if kind == "scale" else 0.0
+    pts = [(k.get("time", 0), [k.get(c, default) for c in chans], k.get("curve")) for k in keys]
+    out, added, worst = [], 0, 0.0
+
+    def emit(t, vals, curve=None):
+        key = ({"time": t} if t else {}) | dict(zip(out_names, vals))
+        if curve == "stepped":
+            key["curve"] = "stepped"
+        elif curve is not None:
+            key.update(zip(("curve", "c2", "c3", "c4"), curve))
+        out.append(key)
+
+    def linear(t0, v0, t1, v1):  # 線性區段只在 rotate 差 >=180° 時對半切（3.8 會走最短路徑而反向）
+        nonlocal added
+        if kind == "rotate" and abs(v1[0] - v0[0]) >= 180:
+            tm, vm = (t0 + t1) / 2, [(v0[0] + v1[0]) / 2]
+            added += 1
+            linear(t0, v0, tm, vm)
+            linear(tm, vm, t1, v1)
+        else:
+            emit(t0, v0)
+
+    def bezier(seg):
+        nonlocal added, worst
+        curve, err = _fit(seg, kind)
+        if err <= tol:
+            worst = max(worst, err)
+            emit(seg[0], [c[0] for c in seg[2]], curve)
+            return
+        tm = (seg[0] + seg[1]) / 2
+        if tm - seg[0] < MIN_SEGMENT - 1e-9:
+            raise C2SError(f"{where}/{kind} 在 t={seg[0]:.4f}～{seg[1]:.4f}s 細分到 1/240 秒仍無法以 3.8 曲線表示"
+                           f"（差 {err:.4f}，門檻 {tol}）")
+        added += 1
+        for half in _split(seg, tm):
+            bezier(half)
+
+    for i, (t0, v0, c) in enumerate(pts):
+        if i == len(pts) - 1 or c == "stepped":
+            emit(t0, v0, c)
+        elif c is None:
+            linear(t0, v0, pts[i + 1][0], pts[i + 1][1])
+        else:
+            t1, v1 = pts[i + 1][:2]
+            bezier((t0, t1, [(v0[j], *c[4 * j:4 * j + 4], v1[j]) for j in range(len(chans))]))
+    return out, added, worst
+
+
+def convert_animations(anims):
+    """animations.json（4.x）→ 3.8 animations，回傳 (animations, {"added_keys", "max_error"})。"""
+    out, stats = {}, {"added_keys": 0, "max_error": {k: 0.0 for k in TOLERANCE}}
+    for an, anim in anims.items():
+        bones = {}
+        for bone, tls in anim["bones"].items():
+            bones[bone] = {}
+            for kind, keys in tls.items():
+                bones[bone][kind], added, worst = _convert_timeline(keys, kind, f"{an}/{bone}")
+                stats["added_keys"] += added
+                stats["max_error"][kind] = max(stats["max_error"][kind], round(worst, 6))
+        out[an] = {**anim, "bones": bones}
+    return out, stats
+
+
+def build_skeleton(workdir, spine_version=DEFAULT_SPINE_VERSION, stats=None):
+    """stats：傳入 dict 時填入曲線轉換的新增關鍵格數與最大誤差。"""
+    _check_version(spine_version)
     wd = Path(workdir)
     for needed, cmd in (("rig.json", "c2s rig"), ("animations.json", "c2s animate")):
         if not (wd / needed).exists():
@@ -24,6 +143,9 @@ def build_skeleton(workdir, spine_version=DEFAULT_SPINE_VERSION):
     bx, by, bw, bh = rig["bbox"]
     ox, oy = rig["origin"]
     bones = [{k: v for k, v in b.items() if k != "world" and (k in ("name", "parent") or v)} for b in rig["bones"]]
+    animations, conv = convert_animations(anims)
+    if stats is not None:
+        stats.update(conv)
     return {
         "skeleton": {"spine": spine_version, "x": round(bx - ox, 2), "y": round(oy - (by + bh), 2),
                      "width": bw, "height": bh, "images": "./images/", "audio": ""},
@@ -32,7 +154,7 @@ def build_skeleton(workdir, spine_version=DEFAULT_SPINE_VERSION):
         "skins": [{"name": "default", "attachments": {
             s["name"]: {s["attachment"]: {k: v for k, v in rig["attachments"][s["attachment"]].items()
                                           if v or k in ("width", "height")}} for s in rig["slots"]}}],
-        "animations": anims,
+        "animations": animations,
     }
 
 
@@ -93,7 +215,8 @@ def import_to_spine(json_path, spine_path, exe=None):
 
 def export(workdir, spine_version=DEFAULT_SPINE_VERSION, spine_exe=None):
     wd = Path(workdir)
-    data = build_skeleton(wd, spine_version)
+    conv = {}
+    data = build_skeleton(wd, spine_version, conv)
     (wd / "quality" / "quality_report.json").unlink(missing_ok=True)  # 重新匯出後需要重跑 c2s refine 才有有效的品質報告
     out = wd / "spine"
     images = out / "images"
@@ -102,7 +225,8 @@ def export(workdir, spine_version=DEFAULT_SPINE_VERSION, spine_exe=None):
     for slot in data["slots"]:
         shutil.copyfile(wd / "layers" / f"{slot['attachment']}.png", images / f"{slot['attachment']}.png")
     json_path = save_json(out / "character.json", data)
-    report = {"json": str(json_path), "spine_version": spine_version,
+    atlas.pack(out, [slot["attachment"] for slot in data["slots"]])
+    report = {"json": str(json_path), "spine_version": spine_version, **conv,
               "spine_import": import_to_spine(json_path, out / "character.spine", spine_exe)}
     save_json(wd / "export_report.json", report)
     return {"status": "ok", **report}

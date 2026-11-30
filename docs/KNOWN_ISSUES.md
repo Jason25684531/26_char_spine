@@ -5,6 +5,9 @@
 | # | 問題 | 狀態 | 影響 | 解除方式 |
 |---|---|---|---|---|
 | K-01 | 只有 Spine 試用版，CLI 沒有匯入參數也不能存檔 | BLOCKED | 無法產生 `.spine`、無法往返驗證與 Editor 可編輯性驗證 | 使用者取得完整版授權後，設定 `SPINE_EXE` 指向 `Spine.com` 並重跑 `c2s export` |
+| K-90 | Spine Editor 的 `.spine` 匯入、儲存、編輯驗收（v1.5.0） | BLOCKED | 只有試用版；官方播放改由 Skeleton Viewer 3.8.99 驗收，不列為正式版必要門檻 | 取得完整版授權後重跑 `c2s spine import` |
+| K-91 | Spine 4.3 JSON 輸出不再維護（v1.5.0） | 設計決定 | `--spine-version` 只接受 3.8.x，傳入 4.x 會被拒絕 | 需要 4.3 時使用 v1.4.1 |
+| K-92 | Skeleton Viewer 與 Java 不隨發佈包散布 | 授權限制 | 需要網路由 `install.ps1 -Viewer` 從官方下載；沒裝時 Viewer 步驟 BLOCKED，其餘輸出照常 | 執行 `install.ps1 -Viewer`，或 `-ViewerJar <路徑>` |
 | K-02 | 使用者把 `.claude/*`、`.codex/*` 加入 `.gitignore`（同時移除了先前加入的 `openspec`） | 已接受 | Skill 只有 `skills/character-to-spine/` 這份正本進版控；clone 後需要自行複製到 `.claude/skills/`、`.codex/skills/` | 見 README「安裝 Skill」 |
 | K-03 | Python Simulation Preview 只支援本專案輸出的功能（rotate／translate／scale、bezier） | 設計限制；**v1.2：改解真正的三次 bezier，任意 bezier 都正確** | 在 Spine 裡手動改成其他曲線後，預覽會不準 | 預覽只用於自我檢查，正式預覽以 Spine 為準 |
 | K-04 | 自動填補只用 OpenCV Telea 邊緣延伸 | 設計限制 | 大面積遮擋的部件標為 `needs_manual`，需要人工修補 | 人工修好後 `c2s prepare --replace` |

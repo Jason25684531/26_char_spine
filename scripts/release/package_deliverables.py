@@ -2,6 +2,9 @@
 
 python scripts/release/package_deliverables.py --chars <工作目錄>... [--reports <檔案>...] [--evidence <檔案或資料夾>...] [--out <資料夾>]
 
+- 每個角色資料夾：spine/（character.json、character.atlas、character.png、images/）、validation_report.json、layers/、preview/，
+  以及 docs/acceptance/v<版本>/viewer/<角色>/ 存在時的官方 Viewer 證據（viewer/）。
+- 根目錄附 CHANGELOG.md、LICENSES.md 與 SHA256SUMS.txt（每個檔案的雜湊），並在同層壓出 Character-to-Spine-v<版本>.zip。
 - 每個檔案都複製自工作目錄或專案檔案；README、QUICKSTART、STATUS 由這些檔案的內容產生。
 - 沒有原生 .spine 時不放替代檔，STATUS.md 寫明狀態與原因。
 - 不含時間戳記：輸入沒變時重跑，MANIFEST.json 的雜湊不變。
@@ -27,13 +30,14 @@ CHECK_LABELS = {"bones": "骨頭階層", "slots": "插槽與附件", "image_refe
 WEIGHTS = {".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".onnx", ".gguf"}
 TEXT = {".md", ".json", ".txt", ".csv", ".html"}
 DIRS = ("01_QuickStart", "02_Skill", "03_Characters", "04_Reports", "05_Evidence")
+VIEWER_EVIDENCE = ROOT / "docs" / "acceptance" / f"v{__version__}" / "viewer"
 
 
 def load(p):
     return json.loads(Path(p).read_text(encoding="utf-8"))
 
 
-def package(chars, out, reports=(), evidence=()):
+def package(chars, out, reports=(), evidence=(), viewer_evidence=VIEWER_EVIDENCE):
     out = Path(out)
     if out.exists():
         shutil.rmtree(out)
@@ -64,6 +68,9 @@ def package(chars, out, reports=(), evidence=()):
         folder = f"03_Characters/{i:02d}_{name}"
         for sub in ("spine", "layers", "preview"):
             copy(wd / sub, f"{folder}/{sub}")
+        copy(wd / "validation_report.json", f"{folder}/validation_report.json")
+        if (Path(viewer_evidence) / name).is_dir():
+            copy(Path(viewer_evidence) / name, f"{folder}/viewer")
         row = _status(wd, meta, name, folder)
         (out / folder / "STATUS.md").write_text(row.pop("md"), encoding="utf-8")
         rows.append(row)
@@ -78,6 +85,8 @@ def package(chars, out, reports=(), evidence=()):
 
     (out / "01_QuickStart" / "QUICKSTART.md").write_text(_quickstart(zip_path.name, rows), encoding="utf-8")
     (out / "README.md").write_text(_readme(rows, missing, zip_path.name), encoding="utf-8")
+    copy(ROOT / "CHANGELOG.md", "CHANGELOG.md")
+    copy(ROOT / "docs" / "acceptance" / f"v{__version__}" / "LICENSES.md", "LICENSES.md")
     files = sorted(p for p in out.rglob("*") if p.is_file())
     manifest = {"version": __version__,
                 "note": "source 為 null 的檔案由 scripts/release/package_deliverables.py 依其他檔案的內容產生；本檔不列入清單",
@@ -85,9 +94,14 @@ def package(chars, out, reports=(), evidence=()):
                            "sha256": hashlib.sha256(p.read_bytes()).hexdigest(), "size": p.stat().st_size} for p in files]}
     (out / "MANIFEST.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    sums = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(out).as_posix()}"
+            for p in sorted(out.rglob("*")) if p.is_file()]
+    (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
+
     if problems := scan(out):
         shutil.rmtree(out)
         raise SystemExit("發佈資料夾不合規，已刪除：\n" + "\n".join(f"  - {p}" for p in problems))
+    shutil.make_archive(str(out.parent / f"Character-to-Spine-v{__version__}"), "zip", out.parent, out.name)
     return out
 
 
@@ -142,7 +156,9 @@ def _status(wd, meta, name, folder):
            "`spine/character.spine` 已附上。" if has_spine else
            "這裡沒有 `.spine`，也沒有放任何替代檔。在 Spine（Essential 以上）用 Import Data 匯入 `spine/character.json` 即可建立。", "",
            "## 內容", "", "| 資料夾 | 內容 |", "|---|---|",
-           "| `spine/` | `character.json`（Spine JSON）與 `images/` |",
+           "| `spine/` | `character.json`（Spine 3.8.99 JSON）、`character.atlas`、`character.png`（Atlas 貼圖頁）與 `images/` |",
+           "| `validation_report.json` | 驗收報告 |",
+           "| `viewer/` | 官方 Skeleton Viewer 3.8.99 實際播放與同步的證據（有做時才有） |",
            "| `layers/` | 透明分層 PNG（看得見的像素加上動畫會露出的那一圈） |",
            "| `preview/` | 每段動畫的 Python 模擬預覽 GIF |", ""]
     failed = [CHECK_LABELS.get(k, k) for k, c in by_key.items() if c.get("status") != "PASS" and not k.startswith("spine_")]
