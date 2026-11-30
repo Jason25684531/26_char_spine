@@ -21,6 +21,7 @@ import numpy as np
 from PIL import Image
 
 from . import C2SError, exclusive, load_json, save_json
+from .inpaint import python_exe
 
 ALPHA_MIN = 8
 SEED = 42  # 官方預設
@@ -79,10 +80,6 @@ class Blocked(C2SError):
 def home():
     return Path(os.environ.get("C2S_SEETHROUGH") or
                 Path(os.environ.get("LOCALAPPDATA", Path.home())) / "character-to-spine" / "seethrough")
-
-
-def python_exe(h):
-    return h / "venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
 
 
 def repo_commit(h):
