@@ -116,6 +116,23 @@ def test_replace_with_a_smaller_layer_rebuilds_the_rig_for_it(workcopy, monkeypa
     assert load_json(wd / "spine" / "character.json")["skins"][0]["attachments"]["arm_l"]["arm_l"]["width"] == w
 
 
+def test_image_that_can_never_be_placed_fails_before_cutting(workcopy, monkeypatch, tmp_path):
+    """比畫布大、讀不到、整張畫布卻全透明的替換圖：在拆圖前就失敗，工作目錄一個檔都不動（舊流程跑完拆圖才失敗，報告已被刪）。"""
+    import pytest
+    from character_to_spine import C2SError, image_processor
+    wd = workcopy("synth_a")
+    w, h = load_json(wd / "metadata.json")["canvas"]
+    Image.new("RGBA", (w + 1, h), (255, 0, 0, 255)).save(tmp_path / "big.png")
+    Image.new("RGBA", (w, h), (0, 0, 0, 0)).save(tmp_path / "clear.png")
+    (tmp_path / "broken.png").write_bytes(b"not a png")
+    monkeypatch.setattr(image_processor, "refine_masks", lambda *a: pytest.fail("拆圖不該開始"))
+    before = {p: p.read_bytes() for p in wd.rglob("*") if p.is_file()}
+    for png, words in (("big.png", "比畫布大"), ("clear.png", "全透明"), ("broken.png", "不是可讀取的圖片")):
+        with pytest.raises(C2SError, match=words):
+            image_processor.prepare(wd, replace={"arm_l": str(tmp_path / png)})
+    assert {p: p.read_bytes() for p in wd.rglob("*") if p.is_file()} == before
+
+
 def test_replacing_a_part_the_rig_does_not_have_yet_rebuilds_the_rig(tmp_path, monkeypatch):
     from character_to_spine import pipeline, save_json
     save_json(tmp_path / "rig.json", {"preset": "p", "bones": [], "attachments": {}})

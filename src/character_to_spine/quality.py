@@ -26,7 +26,7 @@ from . import cleanliness, load_json, save_json
 from .animation_builder import build_animations, duration
 from .exposure import MAX_SIDE, UNCOVERED_MAX, drafts, expose, rings, scope_fingerprint
 from .image_processor import write_reports
-from .preview import framing, render, warp_slots, world_matrices
+from .preview import framing, image_to_canvas, render, slot_frames, world_matrices
 from .rig_builder import NON_BODY, PRESETS
 from .spine_exporter import build_skeleton, export
 
@@ -77,56 +77,121 @@ def _context(wd):
                                   | {n for n, r in rig.get("roles", {}).items() if r == "prop"})}
 
 
-def _frame(ctx, skel, anim, t, cache=None):
-    slots = list(warp_slots(skel, ctx["images"], ctx["canvas"], ctx["origin"], anim, t, ctx["scale"],
-                            ctx["cache"] if cache is None else cache, ctx["masks"]))
+def _slots(ctx, skel, anim, t, cache, masks_dir=None):
+    """依繪製順序產生 (slot, alpha 0~1, 畫到的範圍, 變形後的補圖遮罩或 None)。變形與 preview.warp_slots 完全相同
+    （整張畫面、四個通道；只變形 alpha 一個通道或縮小輸出大小，實測在 OpenCV 5.1 會差 1 ULP），
+    但只在部件畫到的範圍內取 alpha：範圍外整張畫面變形的結果逐位元是 +0（兩個實際角色每一格實測），後面的運算也只算範圍內。"""
     w, h = ctx["canvas"]
-    every = {n: wp[..., 3] / 255 for n, wp, _ in slots}
+    for slot, name, frame in slot_frames(skel, ctx["origin"], anim, t, ctx["scale"]):
+        if name not in cache:
+            img = np.array(Image.open(Path(ctx["images"]) / f"{name}.png").convert("RGBA")).astype(np.float32)
+            img[..., :3] *= img[..., 3:4] / 255  # 先乘 alpha 再變形（同 warp_slots）
+            mp = Path(masks_dir) / f"{name}.png" if masks_dir else None
+            cache[name] = (img, np.array(Image.open(mp).convert("L")).astype(np.float32) / 255 if mp and mp.exists() else None)
+        img, mask = cache[name]
+        m = image_to_canvas(frame, img.shape[1], img.shape[0])
+        ih, iw = img.shape[:2]
+        # 圖層像素 -1～寬（雙線性內插碰得到的範圍）映到畫面上的外框，再放寬 2 px（同 exposure._seen）
+        xs, ys = m @ np.array([[-1, iw, -1, iw], [-1, -1, ih, ih], [1, 1, 1, 1]], np.float64)
+        box = (slice(max(0, int(np.floor(ys.min())) - 2), max(0, min(h, int(np.ceil(ys.max())) + 3))),
+               slice(max(0, int(np.floor(xs.min())) - 2), max(0, min(w, int(np.ceil(xs.max())) + 3))))
+        a = np.zeros((h, w), np.float32)
+        buf = cache.get(("warp", h, w))  # 每一格每個部件都寫滿同一張輸出：不必每次配置、釋放一張四通道的整張畫面
+        cache[("warp", h, w)] = buf = cv2.warpAffine(img, m, (w, h), dst=buf, flags=cv2.INTER_LINEAR)
+        a[box] = buf[box][..., 3] / 255
+        yield slot, a, box, cv2.warpAffine(mask, m, (w, h), flags=cv2.INTER_LINEAR) if mask is not None else None
+
+
+def _frame(ctx, skel, anim, t, cache=None):
+    slots = list(_slots(ctx, skel, anim, t, ctx["cache"] if cache is None else cache, ctx["masks"]))
+    w, h = ctx["canvas"]
+    every = {n: a for n, a, _, _ in slots}
     through, vis = np.ones((h, w)), {}
-    for n, _, _ in reversed(slots):  # 由前往後：每個 slot 最後真正看得見的比例
-        vis[n] = every[n] * through
-        through = through * (1 - every[n])
+    for n, a, box, _ in reversed(slots):  # 由前往後：每個 slot 最後真正看得見的比例（範圍外 alpha 是 0：看得見 0、透光不變）
+        vis[n] = np.zeros((h, w))
+        vis[n][box] = a[box] * through[box]
+        through[box] = through[box] * (1 - a[box])
     # 地面影子不是角色身體：破洞、縫隙、穿插只看身體部件；影子草稿的露出仍用 vis／masks 量
     alphas = {n: a for n, a in every.items() if n not in ctx["ground"]}
-    body = _body(alphas)
-    return {"alpha": body, "alphas": alphas, "all_alphas": every, "vis": vis, "masks": {n: m for n, _, m in slots},
-            "world": world_matrices(skel, anim, t), "dil": {}}
+    box = {n: b for n, _, b, _ in slots}
+    return {"alpha": _body(alphas, box), "alphas": alphas, "all_alphas": every, "vis": vis, "masks": {n: m for n, _, _, m in slots},
+            "world": world_matrices(skel, anim, t), "dil": {}, "box": box}
 
 
 def _alpha_frame(ctx, skel, anim, t):
-    """_frame 中細縫會用到的部分（畫面不透明度、各部件 alpha、骨頭矩陣）：不變形補圖遮罩、不算各部件看得見的比例。
-    圖層仍變形四個通道（只變形 alpha 一個通道實測會差 1 ULP），結果與 _frame 逐位元相同（test_quality 驗證）。"""
-    slots = warp_slots(skel, ctx["images"], ctx["canvas"], ctx["origin"], anim, t, ctx["scale"], ctx.setdefault("alpha_cache", {}))
-    every = {n: wp[..., 3] / 255 for n, wp, _ in slots}
-    alphas = {n: a for n, a in every.items() if n not in ctx["ground"]}
-    return {"alpha": _body(alphas), "alphas": alphas, "world": world_matrices(skel, anim, t), "dil": {}}
+    """_frame 中細縫會用到的部分（畫面不透明度、各部件 alpha 與範圍、骨頭矩陣）：不變形補圖遮罩、不算各部件看得見的比例。
+    結果與 _frame 逐位元相同（test_quality 驗證）。"""
+    slots = list(_slots(ctx, skel, anim, t, ctx.setdefault("alpha_cache", {})))
+    alphas = {n: a for n, a, _, _ in slots if n not in ctx["ground"]}
+    box = {n: b for n, _, b, _ in slots}
+    return {"alpha": _body(alphas, box), "alphas": alphas, "world": world_matrices(skel, anim, t), "dil": {}, "box": box}
 
 
-def _body(alphas):
-    """1 − Π(1 − a)：逐張相乘，與 np.prod 沿第 0 軸的計算順序相同（逐位元相同），但不先疊成一個 N 張畫面大的陣列。"""
+def _body(alphas, box=None):
+    """1 − Π(1 − a)：逐張相乘，與 np.prod 沿第 0 軸的計算順序相同（逐位元相同），但不先疊成一個 N 張畫面大的陣列。
+    box：{部件: 範圍}，範圍外 alpha 是 0，乘的是 1，所以只乘範圍內。"""
     acc = None
-    for a in alphas.values():
-        acc = 1 - a if acc is None else acc * (1 - a)
+    for n, a in alphas.items():
+        if acc is None:
+            acc = 1 - a
+        elif box is None:
+            acc = acc * (1 - a)
+        else:
+            acc[box[n]] = acc[box[n]] * (1 - a[box[n]])
     return 1 - (np.prod([], axis=0) if acc is None else acc)
 
 
+def _grown(f, name, k):
+    """alpha > 0.5 以 k×k 膨脹。有範圍時只在範圍外加 k//2 px 內算：再外面膨脹不到，邊界外的像素也不參與膨脹（OpenCV 預設），
+    結果與整張畫面計算相同。回傳 (整張畫面的結果, 可能為真的範圍)。"""
+    a = f["alphas"][name]
+    if name not in f.get("box", {}):
+        return cv2.dilate((a > 0.5).astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool), (slice(0, a.shape[0]), slice(0, a.shape[1]))
+    (y, x), r = f["box"][name], k // 2
+    box = (slice(max(0, y.start - r), min(a.shape[0], y.stop + r)), slice(max(0, x.start - r), min(a.shape[1], x.stop + r)))
+    out = np.zeros(a.shape, bool)
+    out[box] = cv2.dilate((a[box] > 0.5).astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool)
+    return out, box
+
+
+def _meet(p, q):
+    """兩個範圍的交集（沒有交集時是空的 slice）。"""
+    return tuple(slice(max(a.start, b.start), min(a.stop, b.stop)) for a, b in zip(p, q))
+
+
+def _dil(f, name, k):
+    """(_grown 的結果, 範圍)，每一格每個部件只算一次。"""
+    if (k, name) not in f["dil"]:
+        f["dil"][(k, name)] = _grown(f, name, k)
+    return f["dil"][(k, name)]
+
+
 def _dilated(f, name):
-    if name not in f["dil"]:
-        f["dil"][name] = cv2.dilate((f["alphas"][name] > 0.5).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
-    return f["dil"][name]
+    return _dil(f, name, 5)[0]
 
 
 def _near(f, name):
-    key = ("near", name)
-    if key not in f["dil"]:
-        f["dil"][key] = cv2.dilate((f["alphas"][name] > 0.5).astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
-    return f["dil"][key]
+    return _dil(f, name, 9)[0]
+
+
+def _both(f, a, b, k):
+    """兩個部件膨脹後同時為真的像素，只在兩者範圍的交集內算：(範圍, 範圍內的結果)。範圍外至少一個是假。"""
+    (ma, ba), (mb, bb) = _dil(f, a, k), _dil(f, b, k)
+    box = _meet(ba, bb)
+    return box, ma[box] & mb[box]
 
 
 def _crack(f, child, adj):
     """關節縫隙：畫面上透明、但同時離兩個部件都在 4px 內的像素（兩者之間透出背景的細縫）。
-    只看畫面最後的結果：某部件離開了，但後面還有別的部件蓋著，就不算縫。"""
-    return (f["alpha"] <= 0.5) & _near(f, child) & _near(f, adj)
+    只看畫面最後的結果：某部件離開了，但後面還有別的部件蓋著，就不算縫。(範圍, 範圍內的結果)：範圍外不會是縫。"""
+    box, near = _both(f, child, adj, 9)
+    return box, (f["alpha"][box] <= 0.5) & near
+
+
+def _full(shape, box, crop):
+    out = np.zeros(shape, bool)
+    out[box] = crop
+    return out
 
 
 def _holes(alpha, k=3):
@@ -166,15 +231,18 @@ def _real_holes(ctx, f):
 
 def _raw(ctx, f):
     """單一影格的原始量測值。"""
+    # 像素數只在可能為真的範圍內數（整數，與整張畫面數的結果相同）；露出是小數加總，照整張畫面算
     raw = {("hole", "character"): float(_real_holes(ctx, f).sum())}
     for child, adj, _ in ctx["joints"]:
-        raw[("gap", child)] = float(_crack(f, child, adj).sum())
+        raw[("gap", child)] = float(_crack(f, child, adj)[1].sum())
     for a, b in ctx["contacts"]:
-        raw[("attach", f"{a}+{b}")] = float((_dilated(f, a) & _dilated(f, b)).sum())
+        raw[("attach", f"{a}+{b}")] = float(_both(f, a, b, 5)[1].sum())
     for a, b in ctx["intrude_pairs"]:
-        raw[("intrude", f"{a}+{b}")] = float(((f["alphas"][a] > 0.5) & (f["alphas"][b] > 0.5)).sum())
+        box = _meet(f["box"][a], f["box"][b])
+        raw[("intrude", f"{a}+{b}")] = float(((f["alphas"][a][box] > 0.5) & (f["alphas"][b][box] > 0.5)).sum())
     for p in ctx["limbs"]:
-        raw[("occluded", p)] = float(((f["alphas"][p] > 0.5) & (f["vis"][p] < 0.5)).sum())
+        box = f["box"][p]
+        raw[("occluded", p)] = float(((f["alphas"][p][box] > 0.5) & (f["vis"][p][box] < 0.5)).sum())
     for p in ctx["exposure_parts"]:
         m = f["masks"].get(p)
         raw[("exposure", p)] = float((m * f["vis"][p]).sum()) if m is not None else 0.0
@@ -227,7 +295,7 @@ def _prepare_context(ctx, skel):
         img[..., :3] *= img[..., 3:4] / 255
         full_cache[name] = (img, None)
     full = _frame(ctx, skel, None, 0.0, full_cache) if full_cache else f
-    contact = lambda a, b: int((_near(full, a) & _near(full, b)).sum())
+    contact = lambda a, b: int(_both(full, a, b, 9)[1].sum())
     ctx["joints"] = []
     for child in sorted(n for n in ctx["parts"] if n not in ctx["ground"] and n != "body"):
         adj = parent.get(child)
@@ -276,22 +344,30 @@ def _seam_context(wd):
 
 
 def _seams(ctx, f):
-    """{"a+b": 這一格新出現的細縫}。細縫：畫面透出背景、寬度小於 SEAM_WIDTH、同時緊貼兩個部件，而且在兩個部件
-    各自跟著動的座標裡，初始姿勢那裡原本都有東西擋著。原圖本來就透明的凹口與鏤空，在初始姿勢就沒有東西擋，不算。"""
+    """{"a+b": (範圍, 範圍內這一格新出現的細縫)}，範圍外不會是縫。細縫：畫面透出背景、寬度小於 SEAM_WIDTH、同時緊貼兩個部件，
+    而且在兩個部件各自跟著動的座標裡，初始姿勢那裡原本都有東西擋著。原圖本來就透明的凹口與鏤空，在初始姿勢就沒有東西擋，不算。"""
     s, (ox, oy) = ctx["scale"], ctx["origin"]
     to_canvas = np.array([[s, 0, ox], [0, -s, oy], [0, 0, 1]])
     setup = ctx["setup"]
     if "alpha32" not in setup:  # 每一格、每個部件都用同一張：轉一次就好
         setup["alpha32"] = setup["alpha"].astype(np.float32)
-    covered = {}
-    for p in {p for pair in ctx["pairs"] for p in pair}:
-        b = ctx["bone"][p]
-        m = (to_canvas @ f["world"][b] @ np.linalg.inv(setup["world"][b]) @ np.linalg.inv(to_canvas))[:2]
-        covered[p] = cv2.warpAffine(setup["alpha32"], m, ctx["canvas"]) > 0.5
     clear = f["alpha"] < SEAM_ALPHA
     k = np.ones((SEAM_WIDTH, SEAM_WIDTH), np.uint8)
     thin = clear & cv2.morphologyEx((~clear).astype(np.uint8), cv2.MORPH_CLOSE, k).astype(bool)
-    return {f"{a}+{b}": thin & _near(f, a) & _near(f, b) & covered[a] & covered[b] for a, b in ctx["pairs"]}
+    found, covered = {}, {}
+    for a, b in ctx["pairs"]:
+        box, m = _both(f, a, b, 9)
+        m &= thin[box]
+        if m.any():  # 初始姿勢的遮擋只替有候選像素的部件算（仍是整張畫面變形，與以前相同）
+            for p in (a, b):
+                if p not in covered:
+                    bone = ctx["bone"][p]
+                    w = (to_canvas @ f["world"][bone] @ np.linalg.inv(setup["world"][bone]) @ np.linalg.inv(to_canvas))[:2]
+                    setup["buf"] = cv2.warpAffine(setup["alpha32"], w, ctx["canvas"], dst=setup.get("buf"))
+                    covered[p] = setup["buf"] > 0.5
+            m &= covered[a][box] & covered[b][box]
+        found[f"{a}+{b}"] = (box, m)
+    return found
 
 
 def _image_bbox(ctx, mask):
@@ -316,11 +392,11 @@ def seams(workdir, out_dir=None, motions=None, parts=None):
     worst = {f"{a}+{b}": {} for a, b in ctx["pairs"]}
     for anim, t in _times(skel):
         f = _alpha_frame(ctx, skel, anim, t)
-        light = 1 - f["alpha"]
-        for pair, m in _seams(ctx, f).items():
-            v = round(float(light[m].sum()) / ctx["height"], 4)
+        for pair, (box, m) in _seams(ctx, f).items():
+            # 只取範圍內：選到的像素與順序和整張畫面相同（逐列），加總逐位元相同
+            v = round(float((1 - f["alpha"][box])[m].sum()) / ctx["height"], 4)
             if v > worst[pair].get(anim, {"value": -1.0})["value"]:
-                worst[pair][anim] = {"value": v, "t": t, "bbox": _image_bbox(ctx, m)}
+                worst[pair][anim] = {"value": v, "t": t, "bbox": _image_bbox(ctx, _full(f["alpha"].shape, box, m))}
     found = [{"kind": "seam", "subject": pair, "anim": anim, **w, "threshold": SEAM_MAX}
              for pair, by in worst.items() for anim, w in by.items() if w["value"] > SEAM_MAX]
     for a in found if out_dir else []:
@@ -472,7 +548,7 @@ def _save_frame(ctx, skel, a, out_dir):
         mark = _real_holes(ctx, f)
     elif kind == "gap":
         adj = next(a for c, a, _ in ctx["joints"] if c == s)
-        mark = cv2.dilate(_crack(f, s, adj).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+        mark = cv2.dilate(_full(f["alpha"].shape, *_crack(f, s, adj)).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
     elif kind == "intrude":
         p1, p2 = s.split("+")
         mark = (f["alphas"][p1] > 0.5) & (f["alphas"][p2] > 0.5)
@@ -484,7 +560,7 @@ def _save_frame(ctx, skel, a, out_dir):
     elif kind == "occluded":  # 與量測相同：部件的像素被前後順序較高的部件蓋住
         mark = (f["alphas"][s] > 0.5) & (f["vis"][s] < 0.5)
     elif kind == "seam":
-        mark = cv2.dilate(_seams(ctx, f)[s].astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+        mark = cv2.dilate(_full(f["alpha"].shape, *_seams(ctx, f)[s]).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
     else:  # exposure：補上的草稿在動畫中露出
         mark = f["masks"][s] * f["vis"][s] > 0.3
     rgb[mark] = rgb[mark] * 0.3 + np.array([255, 0, 0]) * 0.7
