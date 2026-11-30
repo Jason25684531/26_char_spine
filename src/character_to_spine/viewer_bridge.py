@@ -140,6 +140,14 @@ def _replace(src, dst, tries=20):
             time.sleep(0.05)
 
 
+def _save_old(src, dst):
+    """把現行檔存進 keep：先寫暫存檔再改名。存到一半被關掉時 keep 裡沒有這個檔，_recover 不會拿半個檔蓋掉還完整的現行檔。"""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".c2s-tmp")
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dst)
+
+
 def _publish(spine, staged, keep):
     """staged：[(暫存檔, 發佈相對路徑)] 依序發佈；先把現行檔存到 keep。失敗時還原已替換的檔案後重新拋出。"""
     done = []
@@ -147,8 +155,7 @@ def _publish(spine, staged, keep):
         for src, rel in staged:
             dst = spine / rel
             if dst.exists():
-                (keep / rel).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(dst, keep / rel)
+                _save_old(dst, keep / rel)
             dst.parent.mkdir(parents=True, exist_ok=True)
             _replace(src, dst)
             done.append(rel)
@@ -177,7 +184,7 @@ def _order(spine_dir, names):
 def _drop_stale_pages(spine, rels, keep):
     """頁數變少時移除多出來的舊頁，先存進 keep，還原那一版時才有完整的貼圖頁。"""
     for stale in set(_pages(spine)) - set(rels):
-        shutil.copy2(spine / stale, keep / stale)
+        _save_old(spine / stale, keep / stale)
         (spine / stale).unlink()
 
 

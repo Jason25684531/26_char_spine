@@ -289,6 +289,46 @@ def test_publish_killed_midway_reopens_as_a_complete_version(wd, monkeypatch, ki
     assert _atlas_pages_exist(spine) and _digest(spine) == v1
 
 
+@pytest.mark.parametrize("killed_at", ["save:character.png", "save:images/p0.png", "replace:images/p0.png",
+                                       "replace:character.png", "replace:character.json", "drop"])
+def test_killed_publish_recovers_to_exactly_the_old_version(wd, monkeypatch, killed_at):
+    """發佈到一半程式被關掉（含正在把舊檔存進 history 的時候）：重新開啟時先做的回復要讓 spine/ 整個是上一版，
+    不能留下新舊混合或寫到一半的檔案。"""
+    monkeypatch.setattr(vb.atlas, "MAX_PAGE", 40)
+    vb.sync(wd)
+    spine = wd / "spine"
+    v1 = _digest(spine)
+    monkeypatch.setattr(vb.atlas, "MAX_PAGE", 2048)
+    Image.new("RGBA", (20, 30), (0, 0, 255, 255)).save(wd / "layers" / "p0.png")
+    kind, _, rel = killed_at.partition(":")
+    real_copy, real_replace = vb.shutil.copy2, vb._replace
+
+    def copy(src, dst, *a, **k):
+        dst = os.fspath(dst)
+        if kind == "save" and (spine / vb.JOURNAL).exists() and ("/" + rel) in dst.replace("\\", "/") and "history" in dst:
+            with open(dst, "wb") as f:  # 寫到一半
+                f.write(open(src, "rb").read()[:40])
+            raise SystemExit("程式被關掉")
+        return real_copy(src, dst, *a, **k)
+
+    def replace(src, dst, tries=20):
+        if kind == "replace" and dst == spine / rel:
+            raise SystemExit("程式被關掉")
+        real_replace(src, dst, tries)
+
+    def drop(*a):
+        raise SystemExit("程式被關掉")
+    monkeypatch.setattr(vb.shutil, "copy2", copy)
+    monkeypatch.setattr(vb, "_replace", replace)
+    if kind == "drop":
+        monkeypatch.setattr(vb, "_drop_stale_pages", drop)
+    with pytest.raises(SystemExit):
+        vb.sync(wd)
+    monkeypatch.undo()
+    vb._recover(spine)  # 重新開啟後的第一次同步先做這一步
+    assert _digest(spine) == v1 and not (spine / vb.JOURNAL).exists()
+
+
 def test_restore_after_cli_publish_returns_the_previous_version(workcopy, monkeypatch, capsys):
     """c2s update 的 export 直接改寫 spine/：之後的同步要把原本發佈的那一版存進 history，c2s viewer sync --restore
     才真的回到上一版（c2s update --viewer 也一樣）。"""
