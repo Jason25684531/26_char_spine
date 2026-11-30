@@ -167,17 +167,21 @@ def _rerig_if_resized(wd, names):
     bones = {b["name"]: b["world"] for b in rig["bones"] if "world" in b}
     for e in meta["parts"]:
         a = rig["attachments"].get(e["name"])
-        if e["name"] not in names or not a or "w" not in e:
+        if e["name"] not in names or "w" not in e:
             continue
+        if not a:  # parts.json 新增的部件：骨架裡還沒有它
+            break
         x, y, rot = bones[e["name"]]
         c, s = math.cos(math.radians(rot)), math.sin(math.radians(rot))
         centre = (x + a["x"] * c - a["y"] * s, y + a["x"] * s + a["y"] * c)  # 附件中心的世界座標
         want = (e["x"] + e["w"] / 2 - ox, oy - e["y"] - e["h"] / 2)
         if (a["width"], a["height"]) != (e["w"], e["h"]) or math.dist(centre, want) > 0.1:
-            motions = ",".join(load_json(wd / "animations.json"))
-            build_rig(wd, rig["preset"])
-            build_animations(wd, motions)
-            return
+            break
+    else:
+        return
+    motions = ",".join(load_json(wd / "animations.json"))
+    build_rig(wd, rig["preset"])
+    build_animations(wd, motions)
 
 
 def _open_viewer(wd):

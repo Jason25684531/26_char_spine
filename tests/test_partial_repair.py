@@ -114,3 +114,17 @@ def test_replace_with_a_smaller_layer_rebuilds_the_rig_for_it(workcopy, monkeypa
     assert w == e["w"] - 3
     assert load_json(wd / "rig.json")["attachments"]["arm_l"]["width"] == w
     assert load_json(wd / "spine" / "character.json")["skins"][0]["attachments"]["arm_l"]["arm_l"]["width"] == w
+
+
+def test_replacing_a_part_the_rig_does_not_have_yet_rebuilds_the_rig(tmp_path, monkeypatch):
+    from character_to_spine import pipeline, save_json
+    save_json(tmp_path / "rig.json", {"preset": "p", "bones": [], "attachments": {}})
+    save_json(tmp_path / "metadata.json", {"origin": [0, 0], "parts": [{"name": "new", "x": 0, "y": 0, "w": 4, "h": 4}]})
+    save_json(tmp_path / "animations.json", {"idle": {}, "happy": {}})
+    calls = []
+    monkeypatch.setattr(pipeline, "build_rig", lambda wd, preset: calls.append(preset))
+    monkeypatch.setattr(pipeline, "build_animations", lambda wd, motions: calls.append(motions))
+    pipeline._rerig_if_resized(tmp_path, ["other"])
+    assert calls == []
+    pipeline._rerig_if_resized(tmp_path, ["new"])
+    assert calls == ["p", "idle,happy"]
