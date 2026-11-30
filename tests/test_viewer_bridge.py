@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import shutil
 
 import numpy as np
 import pytest
@@ -347,6 +348,7 @@ def test_restore_after_cli_publish_returns_the_previous_version(workcopy, monkey
         incremental.write_overrides(wd, {"happy": {"speed": v}})
     assert c2s("viewer", "sync") == 0
     v1 = out.read_bytes()
+    shutil.rmtree(wd / "spine" / vb.PUBLISHED)  # 舊版程式發佈的專案：還沒有上一版的副本
     speed(1.5)
     assert c2s("update") == 0 and c2s("viewer", "sync") == 0
     v2 = out.read_bytes()

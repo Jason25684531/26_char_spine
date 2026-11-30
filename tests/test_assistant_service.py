@@ -481,6 +481,19 @@ def test_restore_after_replace_brings_layers_back_and_next_apply_keeps_them(work
     assert _sha_dir(wd / "layers")["arm_l.png"] == layers["arm_l.png"] and service._stale_layers(wd) == []
 
 
+def test_restore_works_for_a_project_published_by_the_old_version(workcopy, monkeypatch):
+    """舊版程式發佈過的專案（沒有 spine/.published）：第一次套用參數後還原，也要回到套用前那一版。"""
+    import shutil
+    wd = workcopy("synth_a")
+    _real_sync(monkeypatch)
+    assert service.apply_params(wd)["status"] == "ok"
+    shutil.rmtree(wd / "spine" / service.viewer_bridge.PUBLISHED)
+    out = wd / "spine" / "character.json"
+    v1 = out.read_bytes()
+    assert service.apply_params(wd, changes={"happy": {"energy": 1.4}})["status"] == "ok" and out.read_bytes() != v1
+    assert service.restore(wd)["status"] == "ok" and out.read_bytes() == v1
+
+
 def test_restore_warns_when_layers_differ_from_viewer(workcopy, monkeypatch, tmp_path):
     wd = workcopy("synth_a")
     monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "PASS", "restored_from": "x"})

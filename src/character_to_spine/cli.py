@@ -171,6 +171,8 @@ def _dispatch(a, wd):
     if a.command == "expose":
         return expose(wd, cache=not a.no_cache)
     if a.command == "update":
+        from . import viewer_bridge
+        viewer_bridge.remember(wd)  # export 改寫 spine/ 之前：之後的同步才存得到原本發佈的那一版
         out = incremental.update_from_source(wd, a.no_cache)
         return {**out, "viewer": pipeline._open_viewer(wd)} if a.viewer else out
     if a.command == "export":

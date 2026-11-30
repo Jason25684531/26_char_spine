@@ -236,6 +236,14 @@ def _save_published(spine, rels):
         shutil.copy2(spine / r, pub / r)
 
 
+def remember(wd):
+    """舊版程式發佈的專案還沒有 .published：spine/ 仍是 Viewer 顯示的那一版時存一份。要改寫 spine/ 的操作（export）前呼叫。"""
+    spine = Path(wd) / "spine"
+    files = _state(wd).get("published", {}).get("files", {})
+    if not (spine / PUBLISHED).is_dir() and _matches(spine, files):
+        _save_published(spine, files)
+
+
 def _keep_published(spine, keep, files):
     """history 要存 Viewer 原本顯示的那一版。發佈前 spine/ 已被 export 改寫時，keep 裡存到的是新檔：改放 .published 的副本。
     沒有完整副本（舊版程式發佈的專案、spine/ 也被改過）時維持原樣。"""
@@ -279,9 +287,8 @@ def _sync(wd, state):
     old = state.get("published", {}).get("inputs")
     files = state.get("published", {}).get("files", {})
     # 發佈位置被別的指令改寫（例如 c2s export）時也要重新發佈，否則 Viewer 會停在不是這次輸入產生的內容
+    remember(wd)
     intact = _matches(spine, files)
-    if intact and not (spine / PUBLISHED).is_dir():  # 舊版程式發佈的專案：spine/ 還是發佈的那一版時補存副本
-        _save_published(spine, files)
     if old == inputs and intact:
         return {"status": "unchanged", "changes": [], "detail": "rig.json、animations.json、layers/ 都沒有變更，沒有改寫任何檔案"}
     changes = sorted(k for k in set(inputs) | set(old or {}) if (old or {}).get(k) != inputs.get(k)) if old else ["首次發佈"]
