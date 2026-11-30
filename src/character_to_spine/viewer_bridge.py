@@ -182,6 +182,39 @@ def _drop_stale_pages(spine, rels, keep):
         (spine / stale).unlink()
 
 
+JOURNAL = ".publishing.json"  # 發佈進行中的紀錄：程式在發佈中途被關掉時，下一次同步先依它放回完整的上一版
+
+
+def _commit(spine, staged, keep, rels):
+    """發佈 staged 並移除新版不再用到的貼圖頁。先記下要動的檔案與哪些原本就存在；中途被終止（關掉程式、強制結束）時
+    _recover 依紀錄回到上一版，Viewer 不會看到新舊混合的 JSON、Atlas 與貼圖頁。"""
+    files = [r for _, r in staged] + sorted(set(_pages(spine)) - set(rels))
+    save_json(spine / JOURNAL, {"keep": keep.name, "files": files, "existed": [r for r in files if (spine / r).exists()]})
+    try:
+        _publish(spine, staged, keep)
+        _drop_stale_pages(spine, rels, keep)
+    except Exception:
+        _recover(spine)
+        raise
+    (spine / JOURNAL).unlink()
+
+
+def _recover(spine):
+    j = spine / JOURNAL
+    if not j.exists():
+        return
+    doc = load_json(j)
+    keep = spine / "history" / doc["keep"]
+    for rel in sorted(doc["files"], key=lambda r: r == "character.json"):  # JSON 最後：只觸發一次重新載入
+        if rel not in doc["existed"]:
+            (spine / rel).unlink(missing_ok=True)
+        elif (keep / rel).exists():  # 已被替換或刪除（替換前一定先存進 keep）；沒有存的表示還沒輪到它
+            tmp = spine / f".{Path(rel).name}.c2s-tmp"
+            shutil.copy2(keep / rel, tmp)
+            _replace(tmp, spine / rel)
+    j.unlink()
+
+
 def _prune_history(spine):
     for d in sorted(d for d in (spine / "history").iterdir() if d.is_dir())[:-HISTORY_KEEP]:
         shutil.rmtree(d, ignore_errors=True)
@@ -191,6 +224,7 @@ def sync(wd, restore=False):
     wd = Path(wd)
     spine = wd / "spine"
     with exclusive(spine / ".viewer.lock", "Viewer 同步"):
+        _recover(spine)  # 上一次發佈被中斷：先回到完整的上一版
         state = _state(wd)
         running = _running(state)
         try:
@@ -241,10 +275,9 @@ def _sync(wd, state):
     keep.mkdir(parents=True)
     save_json(keep / "inputs.json", old or {})
     try:
-        _publish(spine, [(stage / r, r) for r in rels], keep)
+        _commit(spine, [(stage / r, r) for r in rels], keep, rels)
     except Exception as e:  # 任何替換失敗都已還原，回報原因
         return {"status": "FAIL", "changes": changes, "detail": f"發佈中途失敗，已還原上一版：{e}", "history": str(keep)}
-    _drop_stale_pages(spine, rels, keep)
     _prune_history(spine)
     state["published"] = {"inputs": inputs, "time": datetime.now().isoformat(timespec="seconds"),
                           "files": {r: _sha(spine / r) for r in _order(spine, names)}}
@@ -272,10 +305,9 @@ def _restore(wd, state):
         shutil.copy2(src / r, stage / r)
     os.utime(stage / "character.json")  # 還原的 JSON 必須比現行的新，Viewer 才會重新載入
     try:
-        _publish(spine, [(stage / r, r) for r in rels], keep)
+        _commit(spine, [(stage / r, r) for r in rels], keep, rels)
     except Exception as e:  # 已還原到還原前的狀態
         return {"status": "FAIL", "detail": f"還原中途失敗，已回到還原前：{e}"}
-    _drop_stale_pages(spine, rels, keep)
     os.replace(src, src.with_name(src.name + ".restored"))  # 下次還原取更早一版
     _prune_history(spine)
     state["published"] = {"inputs": load_json(src.with_name(src.name + ".restored") / "inputs.json"),
