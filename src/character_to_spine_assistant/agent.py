@@ -58,22 +58,29 @@ def _pick(which, run):
     return None, "；".join(found[n]["detail"] for n in order if n in found)
 
 
-def command(agent, exe, prompt, cwd, write_file=None):
-    """非互動指令。Claude：只允許讀檔與寫入指定的一個檔（--allowedTools 的路徑規則）、拒絕 Bash 與 NotebookEdit；
+UNSAFE = set('&|<>^%"' + chr(13) + chr(10))  # npm 安裝的 claude／codex 是 .cmd，argv 會經過 cmd.exe 解析
+
+
+def command(agent, exe, cwd, write_file=None):
+    """非互動指令；提示一律走 stdin（不放 argv：.cmd 經過 cmd.exe，換行會截斷、& | % 會被當成指令）。Claude：只允許讀檔與寫入指定的一個檔（--allowedTools 的路徑規則）、拒絕 Bash 與 NotebookEdit；
     檔案權限檢查只認 Edit(路徑)，Write(路徑) 會被忽略（結束碼 0 卻沒寫檔），所以用 Edit 規則放行寫檔。
     Codex：唯讀沙箱（只要它輸出文字時）或 workspace-write 沙箱、工作目錄限定為圖片所在資料夾。不用略過權限檢查的旗標。"""
     if agent == "claude":
         tools = ["Read"] + ([f"Edit({Path(write_file).as_posix()})"] if write_file else [])
-        return [exe, "-p", prompt, "--allowedTools", *tools, "--disallowedTools", "Bash", "NotebookEdit",
+        return [exe, "-p", "--allowedTools", *tools, "--disallowedTools", "Bash", "NotebookEdit",
                 "--permission-mode", "dontAsk", "--add-dir", str(cwd)]
     return [exe, "exec", "--skip-git-repo-check", "-C", str(cwd),
-            "--sandbox", "workspace-write" if write_file else "read-only", prompt]
+            "--sandbox", "workspace-write" if write_file else "read-only", "-"]
 
 
 def _call(agent, exe, prompt, cwd, write_file, timeout, run):
+    for path in (cwd, write_file):
+        if path and UNSAFE & set(str(path)):
+            return None, (f"路徑含有 & | < > ^ % \" 或換行，無法安全交給 {agent}：{path}。"
+                          "請把圖片移到檔名與資料夾名稱單純的位置後重試")
     try:
-        # stdin 不接 GUI 的主控台：沒有 stdin 時 CLI 可能等輸入而卡住
-        r = run(command(agent, exe, prompt, cwd, write_file), cwd=str(cwd), stdin=subprocess.DEVNULL, capture_output=True,
+        # 提示從 stdin 送入並關閉：CLI 不會等輸入而卡住
+        r = run(command(agent, exe, cwd, write_file), input=prompt, cwd=str(cwd), capture_output=True,
                 text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         return None, f"{agent} 超過 {timeout} 秒沒有完成"
@@ -97,10 +104,12 @@ def make_parts(image, workdir=None, hint="", which=None, timeout=600, run=subpro
         return {"status": "FAIL", "message": f"無法讀取圖片：{e}", "next": "確認檔案是 PNG 或 JPG"}
     prompt = PARTS_PROMPT.format(image=image, width=width, height=height, target=target,
                                  hint=f"使用者補充：{hint}" if hint else "", spec=parts_format())
+    stamp = lambda: (target.stat().st_mtime_ns, target.read_bytes()) if target.is_file() else None
+    before = stamp()  # 圖片旁已有舊的 parts.json 時，Agent 沒寫（結束碼 0）不能當成功
     r, err = _call(agent, exe, prompt, image.parent, target, timeout, run)
     if err:
         return {"status": "FAIL", "message": err, "next": "重試一次，或手動提供 parts.json", "agent": agent}
-    if not target.is_file():
+    if not target.is_file() or stamp() == before:
         tail = "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-5:])
         return {"status": "FAIL", "message": f"{agent} 沒有寫出 {target.name}" + (f"：\n{tail}" if tail else ""),
                 "next": "重試一次，或手動提供 parts.json", "agent": agent}

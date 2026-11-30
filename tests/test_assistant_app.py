@@ -93,7 +93,7 @@ def test_open_project_shows_stages_motions_and_viewer(win):
     assert win.anim_buttons["idle"].isChecked()
     assert [win.comboAnim.itemData(i) for i in range(win.comboAnim.count())] == ["idle", "happy"]
     assert win.listParts.count() == 2
-    assert "4321" in win.labelViewer.text() and "熱更新" in win.labelReload.text()
+    assert "執行中" in win.labelViewer.text() and "4321" in win.labelViewer.toolTip() and "熱更新" in win.labelReload.text()
     assert win.findChild(QtWidgets.QSlider, "sliderEnergy").value() == 100
 
 
@@ -292,10 +292,10 @@ def _parts_call(monkeypatch, tmp_path, stderr=DENIED):
 def test_agent_claude_may_edit_only_the_target(tmp_path):
     """真機：--allowedTools Write(路徑) 不被檔案權限檢查採用，Claude Code 結束碼 0 卻沒寫檔；要用 Edit(路徑)。"""
     target = tmp_path / "a.parts.json"
-    cmd = agent.command("claude", "claude", "p", tmp_path, target)
+    cmd = agent.command("claude", "claude", tmp_path, target)
     assert cmd[cmd.index("--allowedTools") + 1:cmd.index("--disallowedTools")] == ["Read", f"Edit({target.as_posix()})"]
     assert cmd[cmd.index("--disallowedTools") + 1:cmd.index("--permission-mode")] == ["Bash", "NotebookEdit"]
-    ro = agent.command("claude", "claude", "p", tmp_path)
+    ro = agent.command("claude", "claude", tmp_path)
     assert ro[ro.index("--allowedTools") + 1:ro.index("--disallowedTools")] == ["Read"]
 
 
@@ -308,9 +308,40 @@ def test_agent_make_parts_missing_file_shows_stderr(monkeypatch, tmp_path):
 def test_agent_subprocess_never_inherits_stdin(monkeypatch, tmp_path):
     import subprocess
     _, log = _parts_call(monkeypatch, tmp_path)
-    assert len(log) == 3 and all(k.get("stdin") is subprocess.DEVNULL for _, k in log)  # 2 次 --version + 1 次 -p
+    # --version 不接 stdin；呼叫 Agent 時提示從 stdin 送入後關閉，同樣不會等主控台輸入
+    assert len(log) == 3 and all(k.get("stdin") is subprocess.DEVNULL for _, k in log[:2]) and log[-1][1]["input"]
 
 
 def test_agent_parts_prompt_states_real_image_size(monkeypatch, tmp_path):
     _, log = _parts_call(monkeypatch, tmp_path)
-    assert "寬 37、高 53 像素" in log[-1][0][2]
+    assert "寬 37、高 53 像素" in log[-1][1]["input"]
+
+
+def _busy_job(win, kind):
+    job = app.Job(kind, lambda p, c: next(({"status": "cancelled"} for _ in iter(int, 1) if c() or time.sleep(0.01)), None))
+    win.job = job
+    job.start()
+    return job
+
+
+@pytest.mark.parametrize("answer", ["no", "yes"])
+def test_close_while_job_running_asks_first(win, monkeypatch, answer):
+    asked = []
+    yes, no = app.QtWidgets.QMessageBox.Yes, app.QtWidgets.QMessageBox.No
+    monkeypatch.setattr(app.QtWidgets.QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or (yes if answer == "yes" else no))
+    job = _busy_job(win, "animate")
+    closed = win.close()
+    assert asked and "工作進行中" in asked[0]
+    if answer == "no":
+        assert not closed and not job.cancelled()
+        job.cancel()
+    else:
+        assert closed and job.cancelled() and job.isFinished()
+    job.wait(5000)
+    win.job = None
+
+
+def test_reset_button_says_reset_and_status_hides_pid(win):
+    btn = win.findChild(app.QtWidgets.QPushButton, "btnResetEnergy")
+    assert btn is not None and btn.text() == "重設"
+    assert "4321" not in win.labelViewer.text() and "4321" in win.labelViewer.toolTip()

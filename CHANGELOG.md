@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.5.1（2026-11-30）— 桌面 Assistant
+
+### 新增
+- **Character-to-Spine Assistant（Windows 桌面程式，PySide6）**：開啟或匯入角色、開啟官方 Skeleton Viewer 3.8.99 即時預覽、用滑桿調整動畫參數並同步到同一個 Viewer 行程、局部補圖（替換單一部件）、版本還原、品質檢查、匯出 Spine 3.8.99。發佈為 `Character-to-Spine-Assistant-v1.5.1-Setup.exe`（每使用者安裝，不需管理員）與 `-Portable.zip`；不隨包散布 Skeleton Viewer 與 Java，環境設定視窗從官方下載並核對 SHA-256。
+- **`speed` 動畫參數**：`motion_overrides.<動作>.speed`（0.5～2.0 倍率），只縮放時間軸，數值不變。
+- **Agent Adapter**：新圖片沒有 `parts.json` 時，交給本機的 Claude Code／Codex 依 Skill 產生拆圖資料；沒有可用 Agent 時明確告知下一步，不靜默失敗；Agent 的寫檔權限依 Adapter 規則限制。
+
+### 修正
+- **Viewer 同步安全**：多頁 Atlas 還原、精確檔名比對、含空白的路徑、同步歷史上限、匯出寫檔順序（先驗證再發佈）、JSON 原子寫入；版本還原可回到局部補圖前；操作失敗時回到操作前的狀態。
+- 曲線細分上限改為層數，與動畫速度無關。
+
+### 驗收
+- 見 `ACCEPTANCE_REPORT.md`（交付資料夾）與 `evidence/SUMMARY.md`。
+
+### 已知限制
+- 一次參數同步約 47～51 秒，九成時間在重算露出範圍；一鍵生成無法中途取消；局部補圖可能連帶改變相鄰部件的補圖範圍。
+- Spine Editor 的 `.spine` 匯入、儲存、編輯仍為 BLOCKED（只有試用版）。
+
 ## 1.5.0（2026-11-30）— Spine 3.8.99 輸出、官方 Skeleton Viewer 即時預覽、自主驗收
 
 ### 變更（BREAKING）

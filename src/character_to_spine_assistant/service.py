@@ -105,19 +105,46 @@ def _snapshot(wd):
 
 
 def _rollback(wd, snap):
+    """回傳沒有還原成功的檔案（被其他程式開著時）；一個檔案失敗不影響其他檔案。"""
+    failed = []
     for p in Path(wd).rglob("*"):
         if p.is_file() and p not in snap and not _NOT_SNAPSHOT & set(p.relative_to(wd).parts):
-            p.unlink()
+            try:
+                p.unlink()
+            except OSError:
+                failed.append(p.relative_to(wd).as_posix())
     # character.json 最後寫：開著的 Viewer 不會讀到新 JSON 配舊 Atlas
     for p, data in sorted(snap.items(), key=lambda kv: kv[0].name == "character.json"):
-        if not p.is_file() or p.read_bytes() != data:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(data)
+        try:
+            if not p.is_file() or p.read_bytes() != data:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(data)
+        except OSError:
+            failed.append(p.relative_to(wd).as_posix())
+    return failed
+
+
+WD_SAVED, WD_CREATED = "assistant_workdir", "assistant_created.json"
+
+
+def _keep_workdir(wd, snap, keep):
+    """這次操作改到的工作目錄檔案（spine/ 以外，例如 layers/、metadata.json）把舊版存進這次發佈的 history 資料夾
+    （跟著 history 的 20 份上限清理），還原那一版時一起放回：工作目錄的圖層＝Viewer 顯示的版本。"""
+    wd, keep = Path(wd), Path(keep)
+    for p, data in snap.items():
+        rel = p.relative_to(wd)
+        if rel.parts[0] != "spine" and (not p.is_file() or p.read_bytes() != data):
+            (keep / WD_SAVED / rel).parent.mkdir(parents=True, exist_ok=True)
+            (keep / WD_SAVED / rel).write_bytes(data)
+    created = [p.relative_to(wd).as_posix() for p in wd.rglob("*") if p.is_file() and p not in snap
+               and p.relative_to(wd).parts[0] != "spine" and not _NOT_SNAPSHOT & set(p.relative_to(wd).parts)]
+    save_json(keep / WD_CREATED, created)
 
 
 def _transaction(wd, plan, ok_msg, progress, cancelled, before=None):
-    """依序執行 plan；任何階段失敗或取消，就把工作目錄還原到開始前（before 再做額外的還原），回傳 FAIL／cancelled。"""
-    snap = _snapshot(wd)
+    """依序執行 plan；任何階段失敗或取消，就把工作目錄還原到開始前（before 再做額外的還原），回傳 FAIL／cancelled。
+    Viewer 同步成功時，把操作前的版本存進這次的 history（_fix_history）。"""
+    snap, old_files = _snapshot(wd), _published_files(wd)
     try:
         steps, stop = _steps(plan, progress, cancelled)
         r = stop or _result(steps, ok_msg)
@@ -125,10 +152,21 @@ def _transaction(wd, plan, ok_msg, progress, cancelled, before=None):
         r = {"status": "FAIL", "message": str(e) if isinstance(e, C2SError) else f"未預期的錯誤：{e}",
              "next": "依訊息修正後再試", **({} if isinstance(e, C2SError) else {"detail": traceback.format_exc()})}
     if r["status"] in ("FAIL", "cancelled"):
-        _rollback(wd, snap)
+        failed = _rollback(wd, snap)
         if before:
-            before()
-        r["message"] = f"{r['message']}；{ROLLED_BACK}，Viewer 仍顯示上一版"
+            try:
+                before()
+            except OSError:
+                failed.append("parts.json（參數）")
+        if failed:
+            r["status"] = "FAIL"
+            r["message"] = (f"{r['message']}；還原時這些檔案沒有還原成功（可能被其他程式開著）：{'、'.join(failed)}。"
+                            "其餘檔案已還原，Viewer 仍顯示上一版")
+            r["next"] = "關閉開著這些檔案的程式（例如影像編輯器）後，重新執行剛才的操作"
+        else:
+            r["message"] = f"{r['message']}；{ROLLED_BACK}，Viewer 仍顯示上一版"
+    elif r.get("steps", {}).get("viewer", {}).get("status") == "PASS" and r["steps"]["viewer"].get("history"):
+        _fix_history(wd, snap, old_files, r["steps"]["viewer"]["history"])
     return r
 
 
@@ -331,16 +369,26 @@ def _open_viewer(wd):
     return r
 
 
-def _export(wd):
-    """export 直接寫 spine/（Viewer 讀的位置）。寫完把已發佈的檔案放回去，發佈交給 _sync：
-    它存進 history 的才是上一版，版本還原才回得去（實測：補圖後還原，Viewer 仍是新圖）。"""
-    spine = Path(wd) / "spine"
-    files = viewer_bridge._state(Path(wd)).get("published", {}).get("files", {})
-    keep = {r: (spine / r).read_bytes() for r in files if (spine / r).is_file()}
-    r = export(wd)
-    for rel, data in sorted(keep.items(), key=lambda kv: kv[0] == "character.json"):  # JSON 最後
-        (spine / rel).write_bytes(data)
-    return r
+def _published_files(wd):
+    return viewer_bridge._state(Path(wd)).get("published", {}).get("files", {})
+
+
+def _fix_history(wd, snap, old_files, keep):
+    """export 直接寫 spine/，所以 _sync 存進 history 的是 export 的新檔。同步成功後改放操作前已發佈的檔案（取自快照），
+    版本還原才回到操作前那一版；並把這次改到的工作目錄檔案舊版一起存進去（_keep_workdir）。
+    不在 spine/ 放回舊檔再發佈：放回會讓開著的 Viewer 先重新載入舊版，之後發佈沿用 Atlas 修改時間，
+    Viewer 不重載貼圖（真實視窗驗收：補圖後 Viewer 看不到新圖）。"""
+    wd, keep = Path(wd), Path(keep)
+    if old_files:
+        for f in [f for f in keep.rglob("*") if f.is_file()]:
+            if f.relative_to(keep).as_posix() not in old_files and f.name != "inputs.json":
+                f.unlink()
+        for rel in old_files:
+            data = snap.get(wd / "spine" / rel)
+            if data is not None:
+                (keep / rel).parent.mkdir(parents=True, exist_ok=True)
+                (keep / rel).write_bytes(data)
+    _keep_workdir(wd, snap, keep)
 
 
 def _sync(wd):
@@ -355,8 +403,9 @@ def _result(steps, ok_msg):
     st = v.get("status", "ok")
     if st in ("PASS", "unchanged", "ok"):
         return {"status": "ok", "message": ok_msg, "steps": steps}
-    if st == "BLOCKED":
-        return {"status": "ok", "message": ok_msg + f"（Viewer 未更新：{v.get('detail', '')}）", "steps": steps}
+    if st == "BLOCKED":  # export 已把新結果寫進 spine/：匯出拿到的與目前參數一致，只是 Viewer 沒更新
+        return {"status": "BLOCKED", "message": f"已重算並輸出，但 Viewer 沒有更新：{v.get('detail', '')}",
+                "next": "到「環境」頁安裝或指定 Skeleton Viewer 與 Java 後再試", "steps": steps}
     return {"status": "FAIL", "message": f"Viewer 同步失敗：{v.get('detail', st)}", "next": "按「品質檢查」查看原因；Viewer 仍顯示上一版",
             "steps": steps}
 
@@ -380,6 +429,7 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
         if progress:
             progress("analyze", 0.0, "產生中：分析、拆圖、骨架、動畫、輸出、驗證")
         # shortcut: pipeline.run 是一次呼叫，取消只在開始前生效；要逐階段取消需 pipeline 提供階段回呼
+        snap, old_files = (_snapshot(wd), _published_files(wd)) if viewer else ({}, {})  # 見 _fix_history
         try:
             r = pipeline.run(image, ",".join(motions), workdir=wd, resume=True, engine=engine, viewer=False)
         except seethrough.ResourceShort as e:
@@ -397,7 +447,13 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
         if viewer:
             if progress:
                 progress("viewer", 0.95, "同步到 Skeleton Viewer")
-            r["steps"]["viewer"] = _sync(wd) if viewer_bridge._running(viewer_bridge._state(wd)) else _open_viewer(wd)
+            running = viewer_bridge._running(viewer_bridge._state(wd))
+            v = _sync(wd)  # 先同步（Viewer 沒開也可以）：拿到 history 才能修正成操作前那一版
+            if v.get("status") == "PASS" and v.get("history"):
+                _fix_history(wd, snap, old_files, v["history"])
+            if not running and v.get("status") != "FAIL":
+                v = _open_viewer(wd)
+            r.setdefault("steps", {})["viewer"] = v
         if progress:
             progress("done", 1.0, "完成")
     if r["status"] == "PASS":
@@ -435,7 +491,7 @@ def _apply_params(workdir, progress, cancelled):
         motions = ",".join(_motions(wd)) or "happy"
         return _transaction(wd, [("animate", "重算動畫", lambda: build_animations(wd, motions)),
                                  ("expose", "重算露出範圍", lambda: expose(wd)),
-                                 ("export", "輸出 Spine 3.8", lambda: _export(wd)),
+                                 ("export", "輸出 Spine 3.8", lambda: export(wd)),
                                  ("viewer", "同步到 Viewer", lambda: _sync(wd))], "已套用參數", progress, cancelled,
                             before=lambda: _published_overrides(wd))
 
@@ -459,7 +515,7 @@ def replace_part(workdir, part, png, progress=None, cancelled=None):
     with _lock(wd):
         return _transaction(wd, [("prepare", f"替換部件 {part}", lambda: prepare(wd, replace={part: str(png)})),
                                  ("expose", "重算露出範圍", lambda: expose(wd)),
-                                 ("export", "輸出 Spine 3.8", lambda: _export(wd)),
+                                 ("export", "輸出 Spine 3.8", lambda: export(wd)),
                                  ("viewer", "同步到 Viewer", lambda: _sync(wd))], f"已替換部件 {part}", progress, cancelled)
 
 
@@ -493,8 +549,33 @@ def restore(workdir):
             _write_overrides(wd, ov)
             h["published"] = ov
             save_json(hist, h)
-    return {**r, "status": "ok", "message": "已還原到上一個版本" + ("" if ov is not None else "（這一版沒有參數紀錄，參數維持現狀）"),
-            "params": get_params(wd)}
+        src = wd / "spine" / "history" / (r["restored_from"] + ".restored")
+        if (src / WD_SAVED).is_dir():  # 這一版的圖層與 metadata 一起放回
+            for f in (src / WD_SAVED).rglob("*"):
+                if f.is_file():
+                    (wd / f.relative_to(src / WD_SAVED)).parent.mkdir(parents=True, exist_ok=True)
+                    (wd / f.relative_to(src / WD_SAVED)).write_bytes(f.read_bytes())
+        for rel in load_json(src / WD_CREATED) if (src / WD_CREATED).is_file() else []:
+            (wd / rel).unlink(missing_ok=True)
+        stale = _stale_layers(wd)
+    out = {**r, "status": "ok", "message": "已還原到上一個版本" + ("" if ov is not None else "（這一版沒有參數紀錄，參數維持現狀）"),
+           "params": get_params(wd)}
+    if stale:
+        out.update(status="warning", message=f"只還原了 Viewer 顯示，圖層仍是新版：{'、'.join(stale)}",
+                   next="這一版沒有圖層紀錄；要撤回部件圖請再用「局部補圖」替換一次，否則下次套用參數會發佈目前的圖層")
+    return out
+
+
+def _stale_layers(wd):
+    """已發佈的 spine/images 與工作目錄 layers/ 像素不同的部件（下次同步會把 layers/ 的版本發佈出去）。"""
+    out = []
+    for p in sorted((Path(wd) / "spine" / "images").glob("*.png")):
+        lay = Path(wd) / "layers" / p.name
+        if lay.is_file():
+            with Image.open(p) as a, Image.open(lay) as b:
+                if not np.array_equal(np.asarray(a.convert("RGBA")), np.asarray(b.convert("RGBA"))):
+                    out.append(p.stem)
+    return out
 
 
 @_safe

@@ -3,6 +3,8 @@ import ctypes
 import json
 import os
 import sys
+import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -69,7 +71,20 @@ def exclusive(path, what):
 def save_json(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.c2s-tmp")  # 先寫暫存檔再換上去：中途被中斷時原檔仍完整
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-    os.replace(tmp, path)
+    text = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
+    # 先寫暫存檔再換上去：中途被中斷時原檔仍完整。唯一檔名：兩個程序同時寫同一檔不會寫進同一個暫存檔
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".c2s-tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        for i in range(20):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:  # 目標被防毒、索引或 Viewer 開著時 Windows 會短暫拒絕替換
+                if i == 19:
+                    raise
+                time.sleep(0.05)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
     return path

@@ -2,7 +2,7 @@
 
 UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳 dict，至少有 `status` 與給使用者看的中文 `message`；失敗時有 `next`（下一步）。
 
-- `status`：`ok`、`PASS`、`FAIL`、`BLOCKED`、`needs_input`、`cancelled`、`unchanged`
+- `status`：`ok`、`PASS`、`FAIL`、`BLOCKED`、`needs_input`、`cancelled`、`unchanged`、`warning`（restore：只還原了 Viewer 顯示）
 - 長時間函式接受 `progress(stage, fraction 0～1, 中文訊息)` 與 `cancelled() -> bool`（都可為 None）。取消＝目前階段跑完就停，回 `{"status": "cancelled", "done": [已完成階段]}`。
 - 會寫入工作目錄的函式（generate、apply_params、replace_part、restore、set_param）同一專案同時只允許一個（跨行程鎖檔 `<workdir>/.assistant.lock`）；第二個回 `{"status": "BLOCKED", "message": "這個專案正在執行另一個工作"}`。
 
@@ -35,12 +35,12 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 
 | 函式 | 做什麼 |
 |---|---|
-| `generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, ..., image=None)` | 傳工作目錄時原圖依序取 `image`、最近專案記下的圖、parts.json 的來源。圖片旁沒有 `<圖名>.parts.json`、工作目錄也沒有 parts.json 時，**呼叫 pipeline 之前**就回 `needs_input`（需要 Agent 分析或提供 parts.json）。完整流程（`pipeline.run(resume=True)`）；`engine="auto"` 遇到 See-through 記憶體不足（核心刻意不自動退回）時改用 `legacy` 重跑，訊息註明「這次使用基本拆圖引擎」。`message` 分三種：`生成完成，驗收全部通過`（PASS）；`已產生可預覽的結果，但驗收有未通過／受限項目：…`（列出 FAIL／BLOCKED 項目，例如試用版 Spine 的 spine_import）；`生成失敗：…`（沒有 spine/character.json，status 改為 FAIL） |
-| `apply_params(workdir, ...)` | animate → expose → export → viewer sync；`steps` 內有各階段結果。任何階段失敗或取消：工作目錄（animations.json、expose/、spine/ 等）還原到開始前，parts.json 的 motion_overrides 回到 Viewer 目前顯示那一版（assistant_history.json 的 `published`），回 FAIL／cancelled，`message` 含「已還原到操作前」，`params` 為還原後的參數（UI 據此移回滑桿） |
-| `replace_part(workdir, part, png, ...)` | 替換一個部件（prepare 的 replace）→ expose → export → viewer sync。重算露出範圍時，與它相鄰、被它遮住的部件的補圖圈也可能改變（核心 `prepare --replace` 的行為）。任何階段失敗或取消：layers/、metadata.json、overrides/ 等全部還原到開始前，回 FAIL／cancelled 與「已還原到操作前」 |
+| `generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, ..., image=None)` | 傳工作目錄時原圖依序取 `image`、最近專案記下的圖、parts.json 的來源。圖片旁沒有 `<圖名>.parts.json`、工作目錄也沒有 parts.json 時，**呼叫 pipeline 之前**就回 `needs_input`（需要 Agent 分析或提供 parts.json）。完整流程（`pipeline.run(resume=True)`）；`engine="auto"` 遇到 See-through 記憶體不足（核心刻意不自動退回）時改用 `legacy` 重跑，訊息註明「這次使用基本拆圖引擎」。`message` 分三種：`生成完成，驗收全部通過`（PASS）；`已產生可預覽的結果，但驗收有未通過／受限項目：…`（列出 FAIL／BLOCKED 項目，例如試用版 Spine 的 spine_import）；`生成失敗：…`（沒有 spine/character.json，status 改為 FAIL）。`viewer=True` 時先 viewer sync（Viewer 沒開時同步後再開啟），同步成功就把操作前的已發佈檔與被改到的工作目錄檔存進這次的 history，還原回得到生成前那一版 |
+| `apply_params(workdir, ...)` | animate → expose → export → viewer sync；`steps` 內有各階段結果。任何階段失敗或取消：工作目錄（animations.json、expose/、spine/ 等）還原到開始前，parts.json 的 motion_overrides 回到 Viewer 目前顯示那一版（assistant_history.json 的 `published`），回 FAIL／cancelled，`message` 含「已還原到操作前」，`params` 為還原後的參數（UI 據此移回滑桿）。還原時個別檔案寫不回去（例如被其他程式開著）會繼續處理其他檔案，回 FAIL 並在 `message` 列出沒還原成功的檔案。Viewer 同步回 BLOCKED（缺 Java／Viewer）時不算成功：回 `BLOCKED`、`message`「已重算並輸出，但 Viewer 沒有更新：<原因>」、`next` 指向「環境」頁；spine/ 是這組參數的輸出（匯出拿到的與參數一致）。export 直接寫 spine/、不先放回舊檔（放回會讓開著的 Viewer 先載入舊版而不重載貼圖）；同步成功後把操作前已發佈的檔案與這次改到的工作目錄檔（`assistant_workdir/`、`assistant_created.json`）存進這次的 `spine/history/<版本>/`（隨 history 的 20 份上限清理） |
+| `replace_part(workdir, part, png, ...)` | 替換一個部件（prepare 的 replace）→ expose → export → viewer sync。重算露出範圍時，與它相鄰、被它遮住的部件的補圖圈也可能改變（核心 `prepare --replace` 的行為）。任何階段失敗或取消：layers/、metadata.json、overrides/ 等全部還原到開始前，回 FAIL／cancelled 與「已還原到操作前」。成功與 BLOCKED 的處理同 apply_params（補圖前的 layers/、metadata.json 存進這次的 history） |
 | `speed_note(workdir, motion, speed)` | 這個速度會讓動畫短於品質檢查下限（`validator.HAPPY_MIN_SECONDS`）時回提示文字，否則回空字串；UI 顯示在速度滑桿下方 |
 | `check(workdir)` | validate ＋ viewer validate；`checks: [{name, status, detail}]`；不改素材 |
-| `restore(workdir)` | Viewer 回到上一個發佈版本，參數一起回到該版；`params` 為還原後的參數 |
+| `restore(workdir)` | Viewer 回到上一個發佈版本，參數一起回到該版；那一版有工作目錄紀錄時 layers/、metadata.json 等一起放回（之後套用參數不會把補的圖帶回來）。放回後已發佈的 spine/images 與 layers/ 仍有像素不同的部件時回 `warning`，`message`「只還原了 Viewer 顯示，圖層仍是新版：…」；`params` 為還原後的參數 |
 | `export_assets(workdir, dest)` | 複製 spine/（JSON、Atlas、貼圖頁、images/）、layers/、validation_report.json 到 `dest/<角色名>/`；回 `{status, message, path, files}` |
 
 ## Viewer
@@ -70,8 +70,10 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 | 函式 | 回傳 |
 |---|---|
 | `detect()` | `{"claude": {available, path, version, detail}, "codex": {...}}` |
-| `make_parts(image, workdir=None, hint="", which=None, timeout=600)` | 請 Agent 寫 `<圖片>.parts.json`，再以核心 analyze 驗證；`{status: ok/FAIL/BLOCKED, message, next, parts_file, agent}` |
+| `make_parts(image, workdir=None, hint="", which=None, timeout=600)` | 請 Agent 寫 `<圖片>.parts.json`，再以核心 analyze 驗證；`{status: ok/FAIL/BLOCKED, message, next, parts_file, agent}`。Agent 結束後檔案沒有變（不存在，或與呼叫前的修改時間與內容相同）回 FAIL「沒有寫出」 |
 | `adjust_motion(workdir, text, which=None, timeout=300, motion=None)` | `motion`＝介面選取的動畫，需求沒點名其他動畫時只改它。請 Agent 把描述換成參數，夾在範圍內後以 set_param 寫入；`{status, message, params, changes}`。之後由 UI 呼叫 apply_params |
+
+提示（含使用者輸入與圖片路徑）一律從 stdin 送入：`claude -p …`、`codex exec … -`；argv 只有必要的路徑參數（`--add-dir`、`-C`、`Edit(<路徑>)`），路徑含 `& | < > ^ % "` 或換行時直接回 FAIL，請使用者把圖片移到名稱單純的資料夾（npm 安裝的 `.cmd` 會經過 cmd.exe）。
 
 ## 已知限制
 

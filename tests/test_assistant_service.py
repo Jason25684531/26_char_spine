@@ -151,8 +151,10 @@ def test_agent_detect_and_make_parts(monkeypatch, synth, tmp_path):
     assert cmd[1] == "-p" and "--allowedTools" in cmd and "bypassPermissions" not in cmd
     assert any(c.startswith("Edit(") and c.endswith(".parts.json)") for c in cmd)
 
-    (tmp_path / src.name).write_text(json.dumps({"parts": []}), encoding="utf-8")
-    r = agent.make_parts(img, tmp_path / "wd", which="codex", run=_fake_run([""], []))
+    def writes_bad(cmd):
+        (tmp_path / src.name).write_text(json.dumps({"parts": []}), encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    r = agent.make_parts(img, tmp_path / "wd", which="codex", run=_fake_run([writes_bad], []))
     assert r["status"] == "FAIL" and "驗證失敗" in r["message"]
     r = agent.make_parts(img, tmp_path / "wd", which="codex",
                          run=_fake_run([subprocess.TimeoutExpired("codex", 1)], []), timeout=1)
@@ -220,9 +222,10 @@ def test_environment_fixes_never_ask_for_command_line(monkeypatch, tmp_path):
 def test_agent_adjust_motion_names_selected_motion(workcopy, monkeypatch):
     wd = workcopy("synth_a")
     monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.exe")
-    calls = []
-    agent.adjust_motion(wd, "更活潑", which="codex", motion="idle", run=_fake_run(['{"idle": {"energy": 1.2}}'], calls))
-    assert "目前選取的動畫：idle" in " ".join(map(str, calls[-1]))
+    inputs = []
+    fake = _fake_run(['{"idle": {"energy": 1.2}}'], [])
+    agent.adjust_motion(wd, "更活潑", which="codex", motion="idle", run=lambda cmd, **k: inputs.append(k.get("input")) or fake(cmd, **k))
+    assert "目前選取的動畫：idle" in inputs[-1]  # 提示走 stdin
 
 
 def test_download_falls_back_to_system_curl_on_cert_error(monkeypatch, tmp_path):
@@ -351,16 +354,180 @@ def test_viewer_open_records_published_params_so_first_restore_reverts(workcopy,
     assert load_json(wd / service.HISTORY)["published"] == {"happy": {"energy": 1.1}}
 
 
-def test_export_step_leaves_published_files_for_sync_to_keep(workcopy, monkeypatch):
-    wd = workcopy("synth_a")
-    spine = wd / "spine"
-    (spine / "viewer_state.json").write_text(json.dumps({"published": {"files": {"character.json": "x", "character.png": "y"}}}), encoding="utf-8")
-    before = {n: (spine / n).read_bytes() for n in ("character.json", "character.png")}
+def _real_sync(monkeypatch):
+    """真的 viewer_bridge.sync（history 與還原），只略過 Viewer 取樣。"""
+    monkeypatch.setattr(service.viewer_bridge, "sample", lambda *a, **k: {"status": "PASS"})
 
-    def fake_export(_wd):
-        for n in before:
-            (spine / n).write_bytes(b"new")
-        return {"json": "x"}
-    monkeypatch.setattr(service, "export", fake_export)
-    service._export(wd)
-    assert {n: (spine / n).read_bytes() for n in before} == before  # 上一版留在發佈位置，_sync 才存得到它供還原
+
+def _green_arm(wd, tmp_path):
+    from PIL import Image
+    im = Image.open(wd / "layers" / "arm_l.png").convert("RGBA")
+    im.putpixel((im.width // 2, im.height // 2), (0, 255, 0, 255))
+    im.save(tmp_path / "green.png")
+    return tmp_path / "green.png"
+
+
+def test_generate_twice_then_restore_returns_first_result(workcopy, synth, monkeypatch, tmp_path):
+    monkeypatch.setenv("C2S_ASSISTANT_CONFIG", str(tmp_path / "cfg.json"))
+    wd = workcopy("synth_a")
+    _real_sync(monkeypatch)
+    service.save_json(service.viewer_bridge._state_path(wd), {"pid": 0})
+    monkeypatch.setattr(service.viewer_bridge, "_running", lambda s: True)  # 不開真的 Viewer
+
+    def run(image, motions, workdir, **k):  # 與 pipeline 一樣直接寫 spine/
+        service.build_animations(workdir, motions)
+        service.expose(workdir)
+        service.export(workdir)
+        return {"status": "PASS", "steps": {}}
+    monkeypatch.setattr(service.pipeline, "run", run)
+    img = synth("synth_a")[0]
+    assert service.generate(wd, image=img)["status"] == "PASS"
+    first = (wd / "spine" / "character.json").read_bytes()
+    service.set_param(wd, "happy", "energy", 1.6)
+    assert service.generate(wd, image=img)["status"] == "PASS"
+    assert (wd / "spine" / "character.json").read_bytes() != first
+    r = service.restore(wd)
+    assert r["status"] == "ok", r
+    assert (wd / "spine" / "character.json").read_bytes() == first
+    assert r["params"]["happy"]["energy"] == 1.0
+
+
+def test_rollback_continues_when_a_file_is_locked_and_names_it(workcopy, monkeypatch, tmp_path):
+    wd = workcopy("synth_a")
+    _fake_sync(monkeypatch, [])
+    png = _green_arm(wd, tmp_path)
+    before = _tree(wd)
+    monkeypatch.setattr(service, "export", lambda _wd: (_ for _ in ()).throw(service.C2SError("export 壞了")))
+    real = Path.write_bytes
+
+    def locked(self, data):
+        if self.name == "arm_l.png" and self.parent.name == "layers":
+            raise PermissionError("被影像編輯器開著")
+        return real(self, data)
+    monkeypatch.setattr(Path, "write_bytes", locked)
+    r = service.replace_part(wd, "arm_l", png)
+    monkeypatch.setattr(Path, "write_bytes", real)
+    assert r["status"] == "FAIL" and "layers/arm_l.png" in r["message"], r
+    after = _tree(wd)
+    assert [k for k in before if before[k] != after.get(k)] == ["layers/arm_l.png"]
+
+
+def test_restore_after_replace_brings_layers_back_and_next_apply_keeps_them(workcopy, monkeypatch, tmp_path):
+    wd = workcopy("synth_a")
+    _real_sync(monkeypatch)
+    assert service.apply_params(wd)["status"] == "ok"  # 首次發佈
+    layers, meta = _sha_dir(wd / "layers"), (wd / "metadata.json").read_bytes()
+    assert service.replace_part(wd, "arm_l", _green_arm(wd, tmp_path))["status"] == "ok"
+    assert _sha_dir(wd / "layers") != layers
+    r = service.restore(wd)
+    assert r["status"] == "ok", r
+    assert _sha_dir(wd / "layers") == layers and (wd / "metadata.json").read_bytes() == meta
+    service.set_param(wd, "happy", "energy", 1.3)
+    assert service.apply_params(wd)["status"] == "ok"
+    # 補的圖沒有回來：arm_l 仍是補圖前，已發佈的圖層＝工作目錄的圖層（腿會隨動作幅度重算露出，不比）
+    assert _sha_dir(wd / "layers")["arm_l.png"] == layers["arm_l.png"] and service._stale_layers(wd) == []
+
+
+def test_restore_warns_when_layers_differ_from_viewer(workcopy, monkeypatch, tmp_path):
+    wd = workcopy("synth_a")
+    monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "PASS", "restored_from": "x"})
+    from PIL import Image
+    (wd / "spine" / "images").mkdir(exist_ok=True)
+    Image.open(_green_arm(wd, tmp_path)).save(wd / "spine" / "images" / "arm_l.png")
+    r = service.restore(wd)
+    assert r["status"] == "warning" and "圖層仍是新版" in r["message"] and "arm_l" in r["message"], r
+
+
+def test_apply_params_viewer_blocked_is_not_success_but_spine_matches_params(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+    service.set_param(wd, "happy", "speed", 2.0)
+    monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "BLOCKED", "detail": "找不到 Java"})
+    r = service.apply_params(wd)
+    assert r["status"] == "BLOCKED" and "Viewer 沒有更新" in r["message"] and "找不到 Java" in r["message"], r
+    assert "環境" in r["next"] and service.get_params(wd)["happy"]["speed"] == 2.0
+    # 匯出拿到的 spine/ 是這組參數的結果（速度 2 倍：Happy 時長減半）
+    happy = load_json(wd / "spine" / "character.json")["animations"]["happy"]
+    assert abs(duration(load_json(wd / "animations.json")["happy"]) - 1.2) < 1e-6
+    assert max(k.get("time", 0) for b in happy.get("bones", {}).values() for tl in b.values() for k in tl) <= 1.2 + 1e-6
+
+
+def test_replace_part_publishes_new_image_without_reverting_spine_and_restore_goes_back_one_version(workcopy, monkeypatch, tmp_path):
+    """真實視窗驗收：補圖後 Viewer 看不到新圖、還原多退一版。spine/ 在操作中途不能被放回舊檔（Viewer 會先載入舊版）。"""
+    wd = workcopy("synth_a")
+    _real_sync(monkeypatch)
+    spine = wd / "spine"
+    sha = lambda r: hashlib.sha256((spine / r).read_bytes()).hexdigest()
+    pub = lambda: {r: sha(r) for r in ("character.png", "images/arm_l.png", "character.json")}
+    service.set_param(wd, "happy", "energy", 1.2)
+    assert service.apply_params(wd)["status"] == "ok"  # 補圖前那一版
+    a, mt = pub(), (spine / "character.json").stat().st_mtime_ns
+    seen = []
+    real = service.viewer_bridge._publish
+    monkeypatch.setattr(service.viewer_bridge, "_publish", lambda sp, st, kp: seen.append(sha("character.png")) or real(sp, st, kp))
+    assert service.replace_part(wd, "arm_l", _green_arm(wd, tmp_path))["status"] == "ok"
+    b = pub()
+    assert seen and a["character.png"] not in seen  # 發佈前 spine/ 沒有被放回補圖前的貼圖頁
+    assert b["images/arm_l.png"] != a["images/arm_l.png"] and b["character.png"] != a["character.png"]
+    assert (spine / "character.json").stat().st_mtime_ns > mt
+    files = service.viewer_bridge._state(wd)["published"]["files"]
+    assert all(sha(r) == h for r, h in files.items())
+    r = service.restore(wd)
+    assert r["status"] == "ok", r
+    assert pub() == a and r["params"]["happy"]["energy"] == 1.2
+
+
+def test_agent_prompt_goes_through_stdin_and_unsafe_paths_are_refused(monkeypatch, synth, tmp_path):
+    monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.cmd")
+    image, _ = synth("synth_b")
+    seen = []
+
+    def run(cmd, **k):
+        if cmd[-1] == "--version":
+            return subprocess.CompletedProcess(cmd, 0, "1.0\n", "")
+        seen.append((cmd, k))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    for which in ("claude", "codex"):
+        img = tmp_path / which / "a.png"
+        img.parent.mkdir()
+        img.write_bytes(image.read_bytes())
+        agent.make_parts(img, tmp_path / "wd", hint="Tom & Jerry | 100%", which=which, run=run)
+        cmd, k = seen[-1]
+        assert "Tom & Jerry" in k["input"] and "格式說明" in k["input"] and "stdin" not in k
+        assert not any("Tom" in c or "格式說明" in c or "\n" in c for c in cmd), cmd
+    assert seen[-1][0][-1] == "-"
+    bad = tmp_path / "Tom & Jerry" / "a.png"
+    bad.parent.mkdir()
+    bad.write_bytes(image.read_bytes())
+    n = len(seen)
+    r = agent.make_parts(bad, tmp_path / "wd", which="claude", run=run)
+    assert r["status"] == "FAIL" and "移到" in r["message"] and len(seen) == n, r
+
+
+def test_make_parts_fails_when_agent_leaves_old_parts_json_untouched(monkeypatch, synth, tmp_path):
+    monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.exe")
+    image, _ = synth("synth_b")
+    img = tmp_path / image.name
+    img.write_bytes(image.read_bytes())
+    src = image.with_name(image.stem + ".parts.json")
+    (tmp_path / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")  # 舊的、有效的 parts.json
+    r = agent.make_parts(img, tmp_path / "wd", which="claude", run=_fake_run(["done"], []))
+    assert r["status"] == "FAIL" and "沒有寫出" in r["message"], r
+
+
+def test_save_json_unique_temp_and_retries_locked_target(monkeypatch, tmp_path):
+    import os
+    from character_to_spine import save_json
+    target = tmp_path / "a.json"
+    save_json(target, {"v": 1})
+    save_json(target, {"v": 2})
+    assert load_json(target) == {"v": 2} and [p.name for p in tmp_path.iterdir()] == ["a.json"]
+    real, tries = os.replace, []
+
+    def flaky(src, dst):
+        tries.append(src)
+        if len(tries) == 1:
+            raise PermissionError("Viewer 正在讀")
+        return real(src, dst)
+    monkeypatch.setattr(os, "replace", flaky)
+    save_json(target, {"v": 3})
+    assert load_json(target) == {"v": 3} and len(tries) == 2 and [p.name for p in tmp_path.iterdir()] == ["a.json"]

@@ -39,6 +39,7 @@
 5. 新圖片還沒有部件設定（parts.json）時：有 Claude Code／Codex 會先詢問是否交給它在本機分析；沒有時，狀態區以紅字顯示原因與下一步（安裝並登入 Agent，或把 `<圖檔名>.parts.json` 放在圖片旁再按一次）。
 
 ![匯入圖片後的專案畫面](screenshots/import_image.png)
+![一鍵生成進行中：下方「目前階段」顯示輸出 Spine 3.8（已完成 5/7 階段），「取消」停用](screenshots/generate_progress.png)
 （「生成中的進度」與「沒有 Agent 時的原因與下一步」這次沒有擷取到：驗收機器記憶體不足，分析階段先以「可用記憶體不足…請稍後重試，或先關閉其他程式」停下，畫面同樣在狀態區以紅字顯示原因與下一步。）
 ![按「開啟 Viewer」後官方 Skeleton Viewer 3.8.99 播放中的角色](screenshots/generate_done_viewer.png)
 
@@ -47,7 +48,7 @@
 ## 4. 調整動畫與即時同步
 
 1. 在「動畫參數」右上的「調整對象」選要調整的動畫（例如 Happy）。
-2. 拖動滑桿：動作幅度、頭髮擺動、身體彈性（0～250%）、動畫速度（50～200%）。放開後約 0.4 秒自動重算並同步到 Viewer，Viewer 在原本的視窗內重新載入，不需要重開。最下方顯示「成功」、最後同步時間與「重新載入方式：熱更新」。
+2. 拖動滑桿：動作幅度、頭髮擺動、身體彈性（0～250%）、動畫速度（50～200%）。放開後會自動重算並同步到 Viewer。重算需要時間：實測一次約 50 秒（角色較大時可達 2～3 分鐘），大部分花在重新計算動畫會露出的範圍；進行中狀態列會顯示目前階段與已經過的秒數。完成後Viewer 在原本的視窗內重新載入，不需要重開。最下方顯示「成功」、最後同步時間與「重新載入方式：熱更新」。
 3. 想回到預設值時按滑桿右邊的「還原」（回到 100%）。
 4. 某組參數做不出來時，狀態區顯示「失敗」與原因，並註明「已還原到操作前」：工作目錄與滑桿都回到 Viewer 目前顯示的那一版，下一次調整不會受影響。
 ![速度 200% 時速度滑桿下方的提示](screenshots/speed_note.png)
@@ -104,4 +105,4 @@
 
 ## 截圖
 
-`docs/screenshots/` 內的截圖都來自 `assistant_evidence.py` 的實際執行；`replace_part.png`、`replace_part_viewer.png`、`speed_note.png` 來自 2026-11-30 這一輪（output/v1.5.1/evidence/final_01_magician）；`install_dir.png`、`viewer_download.png`、`generate_progress.png` 這次沒有放進手冊（一鍵生成的進度與完成畫面在驗收資料夾跑完後才有），以文字說明代替。`environment.png` 是實際下載並核對 Viewer 後重開環境設定的畫面。
+`docs/screenshots/` 內的截圖都來自 `assistant_evidence.py` 的實際執行；`replace_part.png`、`replace_part_viewer.png`、`speed_note.png` 來自 2026-11-30 這一輪（output/v1.5.1/evidence/final_01_magician）；`generate_progress.png` 來自 2026-11-30 19:00 這一輪（output/v1.5.1/evidence/final2_01_magician）；`install_dir.png`、`viewer_download.png` 這次沒有放進手冊，以文字說明代替。`environment.png` 是實際下載並核對 Viewer 後重開環境設定的畫面。

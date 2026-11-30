@@ -65,6 +65,7 @@ def main(argv=None):
     ap.add_argument("--src", required=True)
     ap.add_argument("--work", required=True)
     ap.add_argument("--out", default=str(ROOT / "output" / "v1.5.1" / "evidence"))
+    ap.add_argument("--syncs", type=int, default=10, help="步驟 6 連續同步次數（慢的角色可縮短，次數會寫進證據）")
     a = ap.parse_args(argv)
     src, work, out = Path(a.src).resolve(), Path(a.work).resolve(), Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -87,7 +88,7 @@ def main(argv=None):
     qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     qapp.setStyle("Fusion")
     qapp.setStyleSheet(ui.QSS)
-    ev = {"src": str(src), "work": str(wd), "started": datetime.now().isoformat(timespec="seconds"), "steps": []}
+    ev = {"src": str(src), "work": str(wd), "started": datetime.now().isoformat(timespec="seconds"), "syncs": a.syncs, "steps": []}
 
     def save():
         (out / "evidence.json").write_text(json.dumps(ev, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -266,7 +267,7 @@ def main(argv=None):
     # 6 連續同步
     def s_many():
         rows = []
-        for i in range(10):
+        for i in range(a.syncs):
             key, val = ("energy", 120 + 10 * i) if i % 2 == 0 else ("hair", 60 + 20 * i)
             res, ov, st, secs = slider(key, val)
             ok = res == "成功" and st["pid"] == state["pid"] and published_consistent(wd)
@@ -440,7 +441,7 @@ def main(argv=None):
         return {"params": params, "slider_values": ui_params, "stages": stages, "screenshot": shot(win, "reopen.png")}
 
     for name, fn in (("1 環境設定", s_env), ("2 開啟既有角色", s_open), ("3 開啟 Viewer", s_viewer), ("4 幅度 150%", s_energy),
-                     ("5 速度 200%", s_speed), ("6 連續同步 10 次", s_many), ("7 局部補圖", s_part), ("8 版本還原", s_restore),
+                     ("5 速度 200%", s_speed), (f"6 連續同步 {a.syncs} 次", s_many), ("7 局部補圖", s_part), ("8 版本還原", s_restore),
                      ("9 品質檢查", s_check), ("10 匯出", s_export), ("11 新圖片沒有 Agent", s_no_agent),
                      ("11b 新圖片帶 parts.json 一鍵生成", s_generate), ("12 重新開啟", s_reopen), ("13 單獨量測同步耗時", s_measure)):
         if name.startswith(("4", "5", "6", "7", "8", "13")) and not state["h"]:

@@ -31,7 +31,7 @@ KIND_TEXT = {"viewer": "開啟 Skeleton Viewer", "check": "品質檢查", "resto
 STAGE_TEXT = {"analyze": "分析圖片", "prepare": "拆圖與補圖", "rig": "建立骨架", "animate": "建立動畫", "expose": "計算露出範圍",
               "export": "輸出 Spine 3.8", "validate": "驗證"}
 STATUS_TEXT = {"ok": "成功", "PASS": "成功", "unchanged": "成功（沒有變更）", "FAIL": "失敗", "BLOCKED": "無法執行",
-               "needs_input": "需要補資料", "cancelled": "已取消"}
+               "needs_input": "需要補資料", "cancelled": "已取消", "warning": "完成，但有提醒"}
 
 QSS = """
 * { color: #e6e6e6; }
@@ -501,7 +501,7 @@ class MainWindow(QtWidgets.QMainWindow):
             value = _label("", f"labelValue{_cap(key)}")
             value.setMinimumWidth(value.fontMetrics().horizontalAdvance("250%") + 8)
             value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            reset = QtWidgets.QPushButton("還原", objectName=f"btnReset{_cap(key)}")
+            reset = QtWidgets.QPushButton("重設", objectName=f"btnReset{_cap(key)}")
             reset.setToolTip(f"移除這段動畫的{spec['label']}覆寫，回到預設 {round(spec['default'] * 100)}%")
             s.valueChanged.connect(lambda v, lab=value: lab.setText(f"{v}%"))
             if key == "speed":
@@ -726,7 +726,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _show_viewer(self, info):
         running = info.get("running")
-        self.labelViewer.setText(f"Viewer：執行中（pid {info.get('pid')}）" if running else "Viewer：未開啟")
+        self.labelViewer.setText("Viewer：執行中" if running else "Viewer：未開啟")
+        self.labelViewer.setToolTip(f"PID {info.get('pid')}" if running else "")  # pid 只放提示與執行紀錄
         self.labelSync.setText(f"最後同步：{info.get('last_sync') or '—'}")
         self.labelReload.setText("重新載入方式：" + {"hot": "熱更新", "none": "無"}.get(info.get("reload"), "—"))
 
@@ -1076,7 +1077,17 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.statusBar().showMessage("只接受 PNG／JPG 角色圖片或角色專案資料夾", 10000)
 
+    automated = False  # --selftest／--screenshot：關閉時不跳對話框
+
     def closeEvent(self, event):
+        if self.job is not None and self.job.isRunning() and not self.automated:
+            ans = QtWidgets.QMessageBox.question(
+                self, "工作進行中", "工作進行中，關閉後會在這個階段結束時停止（已完成的階段會保留）。確定要關閉嗎？",
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+            if ans != QtWidgets.QMessageBox.Yes:
+                event.ignore()
+                return
+            self.hide()  # 一鍵生成、Agent 無法中途停止：先隱藏視窗再等它結束，不讓視窗停在「沒有回應」
         for job in (self.job, getattr(self, "_detector", None), getattr(self, "_env_job", None)):
             if job is not None:
                 job.cancel()
@@ -1219,6 +1230,7 @@ def main(argv=None):
     win.setMinimumSize(min(1100, avail.width()), min(720, avail.height() - 40))
     win.resize(min(1440, avail.width()), min(900, avail.height() - 40))
     if args.selftest or args.screenshot:  # 驗收用：不搶焦點、不蓋住使用者的視窗；有第二螢幕就放過去，否則最小化
+        win.automated = True
         win.setAttribute(Qt.WA_ShowWithoutActivating)
         other = [sc for sc in QtGui.QGuiApplication.screens() if sc != QtGui.QGuiApplication.primaryScreen()]
         if other:
