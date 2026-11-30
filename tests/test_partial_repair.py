@@ -95,3 +95,22 @@ def test_neighbour_showing_empty_area_is_not_reported_as_pass(workcopy, monkeypa
     assert bare and bare[0]["part"] == gone["name"], r
     assert r["status"] == "warning" and gone["name"] in r["message"] and bare[0]["animation"] in r["message"], r
     assert "一併更新" in r["next"]
+
+
+def test_replace_with_a_smaller_layer_rebuilds_the_rig_for_it(workcopy, monkeypatch, tmp_path, capsys):
+    """換上的圖層外框變了，骨架裡的附件尺寸要跟著變，否則匯出的尺寸與圖片不符（D2 修復時實際遇到）。"""
+    monkeypatch.chdir(tmp_path)
+    wd = workcopy("synth_a")
+    meta = load_json(wd / "metadata.json")
+    e = next(p for p in meta["parts"] if p["name"] == "arm_l")
+    layer = np.array(Image.open(wd / "layers" / "arm_l.png").convert("RGBA"))
+    layer[:, :3, 3] = 0  # 左邊少三欄
+    canvas = np.zeros((meta["canvas"][1], meta["canvas"][0], 4), np.uint8)
+    canvas[e["y"]:e["y"] + e["h"], e["x"]:e["x"] + e["w"]] = layer
+    Image.fromarray(canvas).save(tmp_path / "small.png")
+    assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={tmp_path / 'small.png'}"]) == 0
+    capsys.readouterr()
+    w = next(p for p in load_json(wd / "metadata.json")["parts"] if p["name"] == "arm_l")["w"]
+    assert w == e["w"] - 3
+    assert load_json(wd / "rig.json")["attachments"]["arm_l"]["width"] == w
+    assert load_json(wd / "spine" / "character.json")["skins"][0]["attachments"]["arm_l"]["arm_l"]["width"] == w

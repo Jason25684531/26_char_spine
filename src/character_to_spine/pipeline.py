@@ -2,6 +2,7 @@
 from pathlib import Path
 
 import hashlib
+import math
 
 from . import C2SError, NeedsInput, __version__, load_json, save_json
 from .analyzer import analyze
@@ -145,6 +146,7 @@ def expose_part(wd, names, expand=False):
     wd = Path(wd)
     if not (wd / "expose" / "state.json").exists():
         return expose(wd)
+    _rerig_if_resized(wd, names)
     r = expose(wd, only=names)
     if expand and r["affected"]:
         r = {**expose(wd, only=[*names, *r["affected"]]), "expanded": r["affected"]}
@@ -155,6 +157,27 @@ def expose_part(wd, names, expand=False):
                  + "；".join(f"{d['part']}（{d['animation']}）" for d in bare),
                  next="重做這次替換並一併更新相鄰部件（CLI 加 --expand）")
     return r
+
+
+def _rerig_if_resized(wd, names):
+    """換上的圖層外框變了（prepare 依 alpha 重算外框）：骨架裡的附件尺寸與位置是照舊外框算的，要重建骨架與動畫，
+    否則匯出的尺寸與圖片不符。外框沒變就不動 rig.json、animations.json（局部補圖只改指定部件）。"""
+    rig, meta = load_json(wd / "rig.json"), load_json(wd / "metadata.json")
+    ox, oy = meta["origin"]
+    bones = {b["name"]: b["world"] for b in rig["bones"] if "world" in b}
+    for e in meta["parts"]:
+        a = rig["attachments"].get(e["name"])
+        if e["name"] not in names or not a or "w" not in e:
+            continue
+        x, y, rot = bones[e["name"]]
+        c, s = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+        centre = (x + a["x"] * c - a["y"] * s, y + a["x"] * s + a["y"] * c)  # 附件中心的世界座標
+        want = (e["x"] + e["w"] / 2 - ox, oy - e["y"] - e["h"] / 2)
+        if (a["width"], a["height"]) != (e["w"], e["h"]) or math.dist(centre, want) > 0.1:
+            motions = ",".join(load_json(wd / "animations.json"))
+            build_rig(wd, rig["preset"])
+            build_animations(wd, motions)
+            return
 
 
 def _open_viewer(wd):
