@@ -114,6 +114,27 @@ def test_check_matches_a_whole_canvas_computation(built, monkeypatch):
     assert results() == fast
 
 
+def test_part_that_leaves_the_canvas_on_any_side_matches_the_whole_canvas(workcopy, monkeypatch):
+    """審查重現：arm_l 往下移出畫面時範圍是空的，膨脹空陣列讓 OpenCV 丟 !src.empty()。四個方向都要能檢查，結果和整張畫面運算相同。"""
+    from character_to_spine import save_json
+    wd = workcopy("synth_a")
+    far = 10 * max(load_json(wd / "metadata.json")["canvas"])
+    anims = load_json(wd / "animations.json")
+    slots = quality._slots
+
+    def whole_canvas(*a, **k):
+        for slot, alpha, _, mask in slots(*a, **k):
+            yield slot, alpha, (slice(0, alpha.shape[0]), slice(0, alpha.shape[1])), mask
+    for x, y in ((0, -far), (0, far), (-far, 0), (far, 0)):
+        anims["happy"]["bones"].setdefault("arm_l", {})["translate"] = [
+            {"time": 0, "x": 0, "y": 0}, {"time": 0.5, "x": x, "y": y}, {"time": 1.0, "x": 0, "y": 0}]
+        save_json(wd / "animations.json", anims)
+        boxed = [quality.check(wd), quality.check(wd, parts=["arm_l"])]
+        monkeypatch.setattr(quality, "_slots", whole_canvas)
+        assert [quality.check(wd), quality.check(wd, parts=["arm_l"])] == boxed, (x, y)
+        monkeypatch.setattr(quality, "_slots", slots)
+
+
 def test_refine_report_includes_the_readonly_check(workcopy):
     wd = workcopy("synth_a")
     quality.refine(wd, "happy")

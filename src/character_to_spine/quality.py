@@ -150,7 +150,8 @@ def _grown(f, name, k):
     (y, x), r = f["box"][name], k // 2
     box = (slice(max(0, y.start - r), min(a.shape[0], y.stop + r)), slice(max(0, x.start - r), min(a.shape[1], x.stop + r)))
     out = np.zeros(a.shape, bool)
-    out[box] = cv2.dilate((a[box] > 0.5).astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool)
+    if a[box].size:  # 部件整個移出畫面右邊或下面時範圍是空的：膨脹不到任何像素（OpenCV 不收空陣列）
+        out[box] = cv2.dilate((a[box] > 0.5).astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool)
     return out, box
 
 
