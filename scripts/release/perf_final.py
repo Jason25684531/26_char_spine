@@ -1,7 +1,7 @@
 """perf_ab.py 的原始結果 → PERFORMANCE_FINAL.json（每個情境前後的中位數／P95／最大／次數／失敗、冷暖、各階段、限制因素）。
 
     python scripts/release/perf_final.py --ab <ab_assistant.json> [--ab <ab_pipeline.json>] --out <PERFORMANCE_FINAL.json>
-        [--evidence 名稱=<json> ...] [--limiters <json>]
+        [--evidence 名稱=<json> ...] [--text <json>]
 
 情境拆法：energy／four 在每個子程序裡依序是「新值（快取不會命中）」「調回原值」，分成 *_up 與 *_back；
 warmup＝新副本的第一次套用（優化後沒有增量紀錄＝全部重做，冷啟動）。
@@ -55,7 +55,7 @@ def main():
     ap.add_argument("--ab", action="append", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--evidence", action="append", default=[])
-    ap.add_argument("--limiters", type=Path)
+    ap.add_argument("--text", type=Path, help="限制因素、目標達成與決策的文字（JSON），報告直接引用")
     a = ap.parse_args()
     doc = {"method": ("A＝基準程式（c2s_v151_base，commit 0ef6b91），B＝agent-b/incremental。perf_ab.py 每輪 A 子程序後接 B 子程序（交錯），"
                       "同一套 perf.py 計時、新副本、不開 Viewer（發佈到資料夾）。失敗的執行不計入耗時。"),
@@ -77,8 +77,8 @@ def main():
     for item in a.evidence:
         k, v = item.split("=", 1)
         doc["evidence"][k] = json.loads(Path(v).read_text(encoding="utf-8"))
-    if a.limiters:
-        doc["limiters"] = json.loads(a.limiters.read_text(encoding="utf-8"))
+    if a.text:
+        doc["text"] = json.loads(a.text.read_text(encoding="utf-8"))
     a.out.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
     for name, scen in doc["scenarios"].items():
         for s, r in scen.items():

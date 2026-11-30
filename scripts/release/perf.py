@@ -86,7 +86,7 @@ TARGETS = [
 BUCKETS = (("repair_inpaint", {"fill_ring", "migan"}), ("atlas_pack", {"atlas.pack"}), ("quality_check", {"viewer._check"}),
            ("animate", {"animate"}), ("expose", {"expose"}), ("export_json", {"export"}), ("viewer_publish", {"viewer.sync"}),
            ("prepare", {"prepare"}), ("transaction", {"snapshot", "fix_history", "rollback", "mark_published"}),
-           ("stage_inputs", {"stage_inputs"}))
+           ("stage_inputs", {"stage_inputs"}), ("fast_check", {"assess", "seams"}))  # fast_check：局部補圖後的唯讀快速驗證
 
 
 # ---------- 計時 ----------
@@ -597,7 +597,7 @@ def run_child(a, mode, name, part):
 
 
 STAGE_ORDER = ("animate", "expose", "repair_inpaint", "quality_check", "export_json", "atlas_pack", "viewer_publish", "prepare",
-               "transaction", "stage_inputs", "other")
+               "transaction", "stage_inputs", "fast_check", "other")
 PIPE_ORDER = ("analyze", "prepare", "rig", "animate", "expose", "refine", "validate", "preview", "report", "other")
 
 

@@ -12,9 +12,10 @@ from PIL import Image, ImageDraw, ImageFont
 
 COLORS = {"A": (150, 150, 150), "B": (31, 119, 180)}
 STAGE_COLORS = [(31, 119, 180), (255, 127, 14), (44, 160, 44), (214, 39, 40), (148, 103, 189), (140, 86, 75), (227, 119, 194),
-                (127, 127, 127), (188, 189, 34), (23, 190, 207), (57, 59, 121), (200, 200, 200)]
+                (127, 127, 127), (188, 189, 34), (23, 190, 207), (57, 59, 121), (200, 200, 200), (174, 199, 232), (255, 187, 120),
+                (152, 223, 138), (255, 152, 150), (197, 176, 213), (196, 156, 148), (247, 182, 210), (219, 219, 141), (158, 218, 229)]
 LABELS = {"speed": "只改速度", "energy": "幅度（新值／調回交替）", "energy_up": "幅度加大（新值）", "energy_back": "幅度調回",
-          "four": "四個參數一次", "four_new": "四個參數（新值）", "four_back": "四個參數調回", "replace_part": "替換部件",
+          "four": "四個參數一次", "four_up": "四個參數一起（新值）", "four_back": "四個參數調回", "replace_part": "替換部件",
           "warmup": "第一次套用（無紀錄）", "pipeline": "完整流程"}
 
 
@@ -48,7 +49,7 @@ def bars(rows, out, title):
                 d.line([x0 + m * scale, yy + 9, x0 + p * scale, yy + 9], fill="black", width=1)
             d.text((x0 + max(m, p or 0) * scale + 6, yy), f"{m:.1f} s", fill="black", font=fs)
     d.rectangle([20, h - 30, 34, h - 16], fill=COLORS["A"])
-    d.text((40, h - 32), "優化前（基準）中位數，細線到 P95", fill="black", font=fs)
+    d.text((40, h - 32), "優化前（基準）中位數（兩邊的細線都延伸到 P95）", fill="black", font=fs)
     d.rectangle([380, h - 30, 394, h - 16], fill=COLORS["B"])
     d.text((400, h - 32), "優化後中位數", fill="black", font=fs)
     img.save(out)
