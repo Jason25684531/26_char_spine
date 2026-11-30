@@ -69,5 +69,7 @@ def exclusive(path, what):
 def save_json(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    tmp = path.with_name(f".{path.name}.c2s-tmp")  # 先寫暫存檔再換上去：中途被中斷時原檔仍完整
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    os.replace(tmp, path)
     return path

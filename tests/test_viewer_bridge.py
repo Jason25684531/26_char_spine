@@ -160,7 +160,7 @@ def test_open_autoplays_with_own_prefs(wd, tmp_path, monkeypatch):
     home = tmp_path / "c2s" / "viewer_home"
     pref = home / ".prefs" / "spine-skeletonviewer"
     k = _launch(wd, monkeypatch)
-    assert k["env"]["JAVA_TOOL_OPTIONS"] == f"-Duser.home={home}"
+    assert k["env"]["JAVA_TOOL_OPTIONS"] == f'"-Duser.home={home}"'
     text = pref.read_text(encoding="utf-8")
     for e in ('"animationName">idle<', '"speed">1.0<', '"debugBones">false<', '"loop">true<'):
         assert e in text
@@ -210,16 +210,82 @@ def test_zoom_keeps_tall_character_inside_window():
     assert vb.zoom_for({"x": -50, "y": 0, "width": 100, "height": 120}) == 1.0
 
 
-def test_second_restore_goes_further_back(wd):
+def test_restores_walk_back_v3_v2_v1(wd):
     vb.sync(wd)
     target = wd / "spine" / "character.json"
     versions = [target.read_bytes()]
-    for extra in ("a", "b"):
+    for extra in ("a", "b", "c"):
         (wd / "animations.json").write_text(json.dumps({"idle": {}, extra: {}}), encoding="utf-8")
         assert vb.sync(wd)["status"] == "PASS"
         versions.append(target.read_bytes())
-    assert len(set(versions)) == 3
-    vb.sync(wd, restore=True)
-    assert target.read_bytes() == versions[1]
-    vb.sync(wd, restore=True)
-    assert target.read_bytes() == versions[0]  # 不是跳回還原前的那一版
+    assert len(set(versions)) == 4
+    for want in (2, 1, 0):  # 不會跳回還原前的那一版
+        assert vb.sync(wd, restore=True)["status"] == "PASS"
+        assert target.read_bytes() == versions[want]
+
+
+def _atlas_pages_exist(spine):
+    pages = {r["page"] for r in vb.atlas.read(spine / "character.atlas").values()}
+    return pages and all((spine / p).is_file() for p in pages)
+
+
+def test_restore_brings_back_removed_pages(wd, monkeypatch):
+    monkeypatch.setattr(vb.atlas, "MAX_PAGE", 40)  # 兩張 20×30 的圖層放不進同一頁
+    vb.sync(wd)
+    spine = wd / "spine"
+    assert (spine / "character2.png").exists()
+    v1 = _digest(spine)
+    monkeypatch.setattr(vb.atlas, "MAX_PAGE", 2048)
+    (wd / "animations.json").write_text('{"idle": {}, "walk": {}}', encoding="utf-8")
+    assert vb.sync(wd)["status"] == "PASS"
+    assert not (spine / "character2.png").exists() and _atlas_pages_exist(spine)
+    assert vb.sync(wd, restore=True)["status"] == "PASS"
+    assert _atlas_pages_exist(spine) and _digest(spine) == v1
+
+
+def test_sync_leaves_non_page_png_alone(wd):
+    ref = wd / "spine" / "character_ref.png"
+    Image.new("RGBA", (5, 5), (1, 2, 3, 255)).save(ref)
+    data = ref.read_bytes()
+    vb.sync(wd)
+    (wd / "animations.json").write_text('{"idle": {}, "walk": {}}', encoding="utf-8")
+    vb.sync(wd)
+    assert ref.read_bytes() == data
+    assert "character_ref.png" not in json.loads((wd / "spine" / "viewer_state.json").read_text(encoding="utf-8"))["published"]["files"]
+
+
+def test_history_keeps_latest_20(wd):
+    target = wd / "spine" / "character.json"
+    for i in range(30):
+        (wd / "animations.json").write_text(json.dumps({"idle": {}, f"a{i}": {}}), encoding="utf-8")
+        assert vb.sync(wd)["status"] == "PASS"
+        if i == 28:
+            prev = target.read_bytes()
+    history = wd / "spine" / "history"
+    assert len([d for d in history.iterdir() if d.is_dir()]) <= 20
+    assert vb.sync(wd, restore=True)["status"] == "PASS"
+    assert target.read_bytes() == prev
+    assert len([d for d in history.iterdir() if d.is_dir()]) <= 20
+
+
+def test_user_home_with_spaces_is_one_value(wd, tmp_path, monkeypatch):
+    monkeypatch.setenv("C2S_RUNTIME", str(tmp_path / "John Smith" / "runtime"))
+    k = _launch(wd, monkeypatch)
+    home = tmp_path / "John Smith" / "viewer_home"
+    assert k["env"]["JAVA_TOOL_OPTIONS"] == f'"-Duser.home={home}"'
+
+
+def test_jvm_reads_quoted_user_home_with_spaces(tmp_path, monkeypatch):
+    import subprocess
+    from character_to_spine.spine38_runtime import detect
+    java = detect().get("java")
+    if not java:
+        pytest.skip("沒有 Java")
+    home = tmp_path / "John Smith" / "viewer_home"
+    monkeypatch.setenv("C2S_RUNTIME", str(tmp_path / "John Smith" / "runtime"))
+    monkeypatch.delenv("JAVA_TOOL_OPTIONS", raising=False)
+    monkeypatch.setattr(vb, "load_json", lambda p: {"animations": {}})
+    env = vb._viewer_env(tmp_path)
+    out = subprocess.run([java, "-XshowSettings:properties", "-version"], env=env, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    assert f"user.home = {home}" in [line.strip() for line in out.stderr.splitlines()], out.stderr

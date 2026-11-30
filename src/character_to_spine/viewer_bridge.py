@@ -24,6 +24,7 @@ from .spine38_runtime import detect, sample
 INSTALL_HINT = ("缺少{what}。執行 install.ps1 -Viewer 安裝 Java 與 Skeleton Viewer 3.8.99"
                 "（或設定環境變數 C2S_JAVA、C2S_SKELETON_VIEWER 指向既有的檔案）")
 PUBLISHED = ("character.json", "character.atlas")
+HISTORY_KEEP = 20  # spine/history/ 只留最近的份數（含 .restored、.before-restore）
 # Viewer 的偏好檔（libgdx Preferences，位置跟著 user.home）：載入後依 animationName 自動播放
 PREFS = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd">
@@ -163,11 +164,27 @@ def _publish(spine, staged, keep):
         raise
 
 
+def _pages(spine_dir):
+    """貼圖頁只有 character.png、character2.png…；character_ref.png 之類的使用者檔案不算。"""
+    return sorted((p.name for p in Path(spine_dir).glob("character*.png") if re.fullmatch(r"character\d*\.png", p.name)),
+                  key=lambda n: (len(n), n))
+
+
 def _order(spine_dir, names):
     """發佈順序：images 中有變的 PNG → 貼圖頁 → Atlas → JSON。"""
-    spine_dir = Path(spine_dir)
-    pages = sorted(spine_dir.glob("character*.png"), key=lambda p: (len(p.name), p.name))
-    return ([f"images/{n}.png" for n in names] + [p.name for p in pages] + ["character.atlas", "character.json"])
+    return [f"images/{n}.png" for n in names] + _pages(spine_dir) + ["character.atlas", "character.json"]
+
+
+def _drop_stale_pages(spine, rels, keep):
+    """頁數變少時移除多出來的舊頁，先存進 keep，還原那一版時才有完整的貼圖頁。"""
+    for stale in set(_pages(spine)) - set(rels):
+        shutil.copy2(spine / stale, keep / stale)
+        (spine / stale).unlink()
+
+
+def _prune_history(spine):
+    for d in sorted(d for d in (spine / "history").iterdir() if d.is_dir())[:-HISTORY_KEEP]:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def sync(wd, restore=False):
@@ -227,9 +244,8 @@ def _sync(wd, state):
         _publish(spine, [(stage / r, r) for r in rels], keep)
     except Exception as e:  # 任何替換失敗都已還原，回報原因
         return {"status": "FAIL", "changes": changes, "detail": f"發佈中途失敗，已還原上一版：{e}", "history": str(keep)}
-    for stale in set(p.name for p in spine.glob("character*.png")) - {r for r in rels if "/" not in r} - {"character.png"}:
-        (spine / stale).unlink()  # 頁數變少時刪掉多出來的舊頁
-    shutil.rmtree(stage, ignore_errors=True)
+    _drop_stale_pages(spine, rels, keep)
+    _prune_history(spine)
     state["published"] = {"inputs": inputs, "time": datetime.now().isoformat(timespec="seconds"),
                           "files": {r: _sha(spine / r) for r in _order(spine, names)}}
     save_json(_state_path(wd), state)
@@ -259,8 +275,9 @@ def _restore(wd, state):
         _publish(spine, [(stage / r, r) for r in rels], keep)
     except Exception as e:  # 已還原到還原前的狀態
         return {"status": "FAIL", "detail": f"還原中途失敗，已回到還原前：{e}"}
-    shutil.rmtree(stage, ignore_errors=True)
+    _drop_stale_pages(spine, rels, keep)
     os.replace(src, src.with_name(src.name + ".restored"))  # 下次還原取更早一版
+    _prune_history(spine)
     state["published"] = {"inputs": load_json(src.with_name(src.name + ".restored") / "inputs.json"),
                           "time": datetime.now().isoformat(timespec="seconds"), "files": {r: _sha(spine / r) for r in rels}}
     save_json(_state_path(wd), state)
@@ -283,7 +300,7 @@ def _viewer_env(wd):
     if "-Duser.home=" in opts:
         return None
     from .doctor import shared_runtime
-    home = shared_runtime().parent / "viewer_home"  # shortcut: 路徑含空白時 JAVA_TOOL_OPTIONS 會切斷，預設 LOCALAPPDATA 沒有空白
+    home = shared_runtime().parent / "viewer_home"
     pref = home / ".prefs" / "spine-skeletonviewer"
     data = load_json(wd / "spine" / "character.json")
     anims = list(data.get("animations", {}))
@@ -291,7 +308,8 @@ def _viewer_env(wd):
     anim = html.unescape(m.group(1)) if m and html.unescape(m.group(1)) in anims else (anims[0] if anims else "")
     pref.parent.mkdir(parents=True, exist_ok=True)
     pref.write_text(PREFS.format(zoom=zoom_for(data.get("skeleton", {})), anim=html.escape(anim)), encoding="utf-8")
-    return {**os.environ, "JAVA_TOOL_OPTIONS": f"{opts} -Duser.home={home}".strip()}
+    # 加引號：帳號名稱有空白時 JVM 才不會把路徑切成兩個選項（JDK 17 實測）
+    return {**os.environ, "JAVA_TOOL_OPTIONS": f'{opts} "-Duser.home={home}"'.strip()}
 
 
 def open_viewer(wd):

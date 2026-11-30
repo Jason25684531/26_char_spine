@@ -24,7 +24,6 @@ ORDER = ("FAIL", "BLOCKED", "NOT_TESTED", "PASS")  # 由差到好：整體與逐
 
 def stress(wd):
     """Layer 3 動畫壓力量測，直接讀交付的 spine/character.json（30 fps）。"""
-    from .animation_builder import duration
     from .preview import world_matrices
     skel = load_json(Path(wd) / "spine" / "character.json")
     h = skel["skeleton"]["height"] or 1

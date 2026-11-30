@@ -96,6 +96,40 @@ def test_rotation_over_180_degrees_keeps_direction(tmp_path):
         assert max_diff(src, out, "rotate", 1.0) <= TOLERANCE["rotate"] + 1e-9
 
 
+def rotate_diff(src, out, end):
+    """世界朝向的差：以 360° 為模比較。"""
+    return max(abs((_sample(src, "rotate", t)["value"] - _sample38(out, "rotate", t)["angle"] + 180) % 360 - 180)
+               for t in np.linspace(0, end, 601))
+
+
+@pytest.mark.parametrize("src", [
+    [{"value": 0}, {"time": 1.0, "value": 180}],
+    [{"value": 0, "curve": [0.3, 0, 0.6, 180]}, {"time": 1.0, "value": 180}],
+    [{"value": 0}, {"time": 1.0, "value": 540}],
+    [{"value": 0, "curve": [0.3, 0, 0.6, 540]}, {"time": 1.0, "value": 540}],
+    [{"value": 30, "curve": [0.25, 50, 0.75, 10]}, {"time": 1.0, "value": 30}],
+], ids=["linear180", "bezier180", "linear540", "bezier540", "same_ends_bump"])
+def test_rotate_edge_cases_match_4x(tmp_path, src):
+    out, _ = convert(tmp_path, {"rotate": src})
+    assert rotate_diff(src, out, 1.0) <= TOLERANCE["rotate"] + 1e-9
+
+
+def test_translate_same_ends_with_bump_is_subdivided(tmp_path):
+    src = [{"x": 2, "y": -1, "curve": [0.2, 6, 0.4, -2, 0.2, 3, 0.4, -1]}, {"time": 0.6, "x": 2, "y": -1}]
+    out, stats = convert(tmp_path, {"translate": src})
+    assert stats["added_keys"] > 0
+    assert max_diff(src, out, "translate", 0.6) <= TOLERANCE["translate"] + 1e-9
+
+
+def test_export_writes_json_last(workcopy, monkeypatch):
+    wd = workcopy("synth_b")
+    monkeypatch.setattr(spine_exporter, "find_spine", lambda: (None, False))
+    export(wd)
+    spine = wd / "spine"
+    j = (spine / "character.json").stat().st_mtime_ns
+    assert all(j >= p.stat().st_mtime_ns for p in [spine / "character.atlas", *spine.glob("character*.png")])
+
+
 def test_stepped_and_linear_kept(tmp_path):
     src = [{"x": 0, "y": 0, "curve": "stepped"}, {"time": 0.5, "x": 3, "y": 1}, {"time": 1.0, "x": 0, "y": 0}]
     out, stats = convert(tmp_path, {"translate": src})

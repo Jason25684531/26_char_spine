@@ -224,8 +224,8 @@ def export(workdir, spine_version=DEFAULT_SPINE_VERSION, spine_exe=None):
     images.mkdir(parents=True)
     for slot in data["slots"]:
         shutil.copyfile(wd / "layers" / f"{slot['attachment']}.png", images / f"{slot['attachment']}.png")
-    json_path = save_json(out / "character.json", data)
     atlas.pack(out, [slot["attachment"] for slot in data["slots"]])
+    json_path = save_json(out / "character.json", data)  # 最後寫：開著的 Viewer 不會讀到新 JSON 配舊 Atlas
     report = {"json": str(json_path), "spine_version": spine_version, **conv,
               "spine_import": import_to_spine(json_path, out / "character.spine", spine_exe)}
     save_json(wd / "export_report.json", report)
