@@ -1,11 +1,12 @@
-"""c2s 命令列入口。結束碼：0 完成、1 失敗、2 需要補資料後接續、3 parts.json 宣告超出支援範圍。"""
+"""c2s 命令列入口。結束碼：0 完成、1 失敗、2 需要補資料後接續、3 parts.json 宣告超出支援範圍、
+4 專案正被另一個寫入者（Assistant、另一個 c2s）使用。"""
 import argparse
 import json
 import sys
 import traceback
 from pathlib import Path
 
-from . import C2SError, NeedsInput, __version__, pipeline, spine_bridge
+from . import C2SError, NeedsInput, ProjectBusy, __version__, pipeline, project_lock, spine_bridge
 from .analyzer import analyze
 from .doctor import doctor
 from .animation_builder import MOTIONS, build_animations, parse_motions
@@ -19,6 +20,7 @@ from .spine_exporter import DEFAULT_SPINE_VERSION, export
 from .validator import validate
 
 
+READ_ONLY = {"validate", "check"}  # 不取專案鎖：別的工作進行中也能檢查
 REPORT_HINT = ("照 SKILL.md 第 4～7 步檢查 layer_preview.png、report/visual_check.png 後回報；"
                "回報整份使用使用者提問的語言（中文提問就用中文），檔名與部件名稱是英文也一樣。")
 
@@ -191,7 +193,15 @@ def main(argv=None):
     wd = None
     try:
         wd = pipeline.resolve_workdir(getattr(a, "image", None), a.workdir)
-        result = _dispatch(a, wd)
+        if a.command in READ_ONLY or (a.command == "viewer" and a.action == "validate"):
+            result = _dispatch(a, wd)
+        else:
+            with project_lock(wd, f"c2s {a.command}"):
+                result = _dispatch(a, wd)
+    except ProjectBusy as e:  # 別的寫入者（Assistant、另一個 c2s）正在用：不寫任何檔案，也不留錯誤紀錄
+        print(json.dumps({"status": "BLOCKED", "workdir": str(wd), "message": str(e), "next": "等目前的工作完成後再執行"},
+                         ensure_ascii=False, indent=2))
+        return 4
     except NeedsInput as e:
         print(json.dumps({"status": "needs_input", "workdir": str(wd), "message": str(e)}, ensure_ascii=False, indent=2))
         return 2

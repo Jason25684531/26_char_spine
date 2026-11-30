@@ -17,7 +17,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from character_to_spine import C2SError, NeedsInput, exclusive, load_json, pipeline, save_json, seethrough, spine38_runtime, viewer_bridge
+from character_to_spine import (C2SError, NeedsInput, ProjectBusy, load_json, pipeline, project_lock, save_json, seethrough,
+                                spine38_runtime, viewer_bridge)
 from character_to_spine.animation_builder import MOTIONS, build_animations, duration
 from character_to_spine.doctor import doctor, shared_runtime
 from character_to_spine.exposure import expose
@@ -52,8 +53,8 @@ def _safe(fn):
     def wrap(*a, **k):
         try:
             return fn(*a, **k)
-        except _Busy:
-            return {"status": "BLOCKED", "message": BUSY, "next": "等目前的工作完成後再試"}
+        except _Busy as e:
+            return {"status": "BLOCKED", "message": str(e) or BUSY, "next": "等目前的工作完成後再試"}
         except NeedsInput as e:
             return {"status": "needs_input", "message": str(e), "next": "依訊息補上資料後再執行"}
         except C2SError as e:
@@ -65,15 +66,15 @@ def _safe(fn):
 
 
 class _lock:
-    """同一工作目錄同時只允許一個會寫入的操作（跨行程）。"""
+    """同一工作目錄同時只允許一個寫入者：與 CLI、Agent 共用核心的專案鎖（跨行程）。"""
     def __init__(self, wd):
-        self.cm = exclusive(Path(wd) / ".assistant.lock", "這個專案")
+        self.cm = project_lock(wd, "Assistant")
 
     def __enter__(self):
         try:
             self.cm.__enter__()
-        except C2SError:
-            raise _Busy() from None
+        except ProjectBusy as e:
+            raise _Busy(str(e)) from None
 
     def __exit__(self, *exc):
         return self.cm.__exit__(*exc)
@@ -94,7 +95,7 @@ def _steps(plan, progress, cancelled):
     return out, None
 
 
-_NOT_SNAPSHOT = {"history", ".staging", ".assistant.lock", ".viewer.lock", "viewer_state.json", HISTORY}
+_NOT_SNAPSHOT = {"history", ".staging", ".c2s.lock", ".viewer.lock", "viewer_state.json", HISTORY}
 ROLLED_BACK = "已還原到操作前"
 
 

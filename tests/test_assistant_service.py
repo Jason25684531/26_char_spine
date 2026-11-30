@@ -3,7 +3,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from character_to_spine import exclusive, load_json
+from character_to_spine import load_json, project_lock
 from character_to_spine.animation_builder import duration
 from character_to_spine_assistant import agent, service
 
@@ -56,9 +56,14 @@ def test_apply_params_order_keeps_images_and_cancel_stops(workcopy, monkeypatch)
 
 def test_project_lock_blocks_a_second_job(workcopy):
     wd = workcopy("synth_a")
-    with exclusive(wd / ".assistant.lock", "x"):
-        r = service.apply_params(wd)
-    assert r == {"status": "BLOCKED", "message": service.BUSY, "next": "等目前的工作完成後再試"}
+    import threading
+    out = []
+    with project_lock(wd, "c2s run"):  # 另一個執行緒持有（跨行程見 test_project_lock.py）
+        t = threading.Thread(target=lambda: out.append(service.apply_params(wd)))
+        t.start()
+        t.join()
+    assert out[0]["status"] == "BLOCKED" and "c2s run" in out[0]["message"] and out[0]["next"] == "等目前的工作完成後再試"
+    assert not (wd / ".assistant.lock").exists()
 
 
 def test_replace_part_changes_only_that_layer(workcopy, monkeypatch, tmp_path):
@@ -253,7 +258,7 @@ def test_apply_params_failure_tells_artist_to_lower_or_reset(workcopy, monkeypat
 
 
 def _tree(wd):
-    skip = {"history", ".staging", ".assistant.lock", ".viewer.lock"}
+    skip = {"history", ".staging", ".c2s.lock", ".viewer.lock"}
     return {p.relative_to(wd).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in sorted(Path(wd).rglob("*")) if p.is_file() and not skip & set(p.relative_to(wd).parts)}
 
