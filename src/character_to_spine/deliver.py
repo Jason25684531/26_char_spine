@@ -9,10 +9,9 @@
 import shutil
 from pathlib import Path
 
-from . import C2SError, __version__, load_json
+from . import C2SError, __version__, atlas, load_json
 from .animation_builder import duration
 from .validator import validate
-from .viewer_bridge import _pages
 
 SUMMARY = "驗收摘要.md"
 WORD = {"PASS": "通過", "FAIL": "未通過", "BLOCKED": "受限", "NOT_TESTED": "未測試"}
@@ -28,8 +27,17 @@ def _original(wd):
     return wd / "source_rgba.png"
 
 
+def _delivered(out):
+    """上一次交付放進 out 的檔案：它的摘要「檔案清單」列的（含摘要本身），只取 out 裡面的路徑。"""
+    text = (out / SUMMARY).read_text(encoding="utf-8")
+    listed = text.split("## 檔案清單", 1)[1] if "## 檔案清單" in text else ""
+    rels = [line[2:].strip() for line in listed.splitlines() if line.startswith("- ")] + [SUMMARY]
+    return [out / r for r in rels if (out / r).resolve().is_relative_to(out.resolve())]
+
+
 def deliver(workdir, dest=None):
-    """產生交付資料夾（預設 <工作目錄>/deliver/）。dest 已存在時只覆蓋上一次的交付資料夾（有驗收摘要），不碰別的資料夾。
+    """產生交付資料夾（預設 <工作目錄>/deliver/）。dest 已存在時只接受上一次的交付資料夾（有驗收摘要），
+    並且只移除上一次交付放進去的檔案：美術自己放的（例如存在裡面的 .spine 專案）不動，列在結果的 kept。
     除了 dest 以外不寫入任何檔案（驗證以唯讀方式重算）。"""
     wd = Path(workdir)
     out = Path(dest) if dest else wd / "deliver"
@@ -39,9 +47,11 @@ def deliver(workdir, dest=None):
     if out.exists() and any(out.iterdir()):
         if not (out / SUMMARY).exists():
             raise C2SError(f"{out} 不是空的，也不是交付資料夾：請指定新的或空的資料夾")
-        shutil.rmtree(out)
+        for f in _delivered(out):
+            f.unlink(missing_ok=True)
     skel = load_json(spine / "character.json")
-    files = [spine / "character.json", spine / "character.atlas", *(spine / p for p in _pages(spine)),
+    pages = sorted({r["page"] for r in atlas.read(spine / "character.atlas").values()}, key=lambda n: (len(n), n))
+    files = [spine / "character.json", spine / "character.atlas", *(spine / p for p in pages),
              *sorted((spine / "images").glob("*.png")), *sorted((wd / "layers").glob("*.png")),
              *(wd / "preview" / f"{a}_python_simulation_preview.gif" for a in skel["animations"]),
              wd / "report" / "visual_check.png"]
@@ -53,7 +63,9 @@ def deliver(workdir, dest=None):
         shutil.copy2(src, out / rel)
     names = sorted([rel for _, rel in plan] + [SUMMARY])
     (out / SUMMARY).write_text(_summary(wd, skel, validate(wd, save=False), names), encoding="utf-8")
-    return {"status": "ok", "path": str(out), "files": names}
+    kept = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file() and p.relative_to(out).as_posix() not in names)
+    return {"status": "ok", "path": str(out), "files": names, "kept": kept,
+            **({"message": f"資料夾裡原本就有、不是交付產生的 {len(kept)} 個檔案沒有動：{'、'.join(kept)}"} if kept else {})}
 
 
 def _summary(wd, skel, v, names):

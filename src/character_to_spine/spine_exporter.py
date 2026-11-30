@@ -6,6 +6,7 @@ rotate 鍵名 angle、曲線為正規化的 curve/c2/c3/c4（x、y 共用一條�
 """
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -258,7 +259,13 @@ def export(workdir, spine_version=DEFAULT_SPINE_VERSION, spine_exe=None):
     written = False
     for n in names:  # 內容沒變的檔案不重寫（修改時間不變）
         written |= atlas.write_if_changed(images / f"{n}.png", (wd / "layers" / f"{n}.png").read_bytes())
-    written |= atlas.pack(out, names)["written"]
+    packed = atlas.pack(out, names)
+    written |= packed["written"]
+    pages = {Path(p).name for p in packed["pages"]}
+    for stale in out.glob("character*.png"):  # 頁數變少：新 Atlas 不再列的舊貼圖頁不能留著被交付或發佈
+        if re.fullmatch(r"character\d*\.png", stale.name) and stale.name not in pages:
+            stale.unlink()
+            written = True
     json_path = out / "character.json"  # 最後寫：開著的 Viewer 不會讀到新 JSON 配舊 Atlas
     # Viewer 只看 JSON／Atlas 的修改時間：貼圖變了 JSON 內容相同也要重寫，Viewer 才會重新載入
     if written or not (json_path.is_file() and json_path.read_text(encoding="utf-8") == json.dumps(data, ensure_ascii=False, indent=2)):
