@@ -44,3 +44,5 @@ Character-to-Spine-Deliverables-v1.3.1/*
 openspec/*
 docs/*
 examples/*
+# README 用圖要進版控，否則 GitHub 上看不到
+!docs/img/
