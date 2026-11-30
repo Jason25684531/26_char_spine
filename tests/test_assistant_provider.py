@@ -306,4 +306,4 @@ def test_existing_character_works_with_no_agent_installed(workcopy, monkeypatch,
     assert service.check(wd)["status"] in ("PASS", "FAIL", "BLOCKED")
     assert service.restore(wd)["message"]  # 沒有上一版時回報無法還原；重點是不呼叫 Agent
     assert service.export_assets(wd, tmp_path / "out")["status"] == "ok"
-    assert os.path.isfile(tmp_path / "out" / wd.name / "character.json")
+    assert os.path.isfile(tmp_path / "out" / wd.name / "spine" / "character.json")

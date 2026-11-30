@@ -114,13 +114,12 @@ def test_unreviewed_seethrough_repair_is_not_a_pass(scene):
     from character_to_spine.animation_builder import build_animations
     from character_to_spine.quality import refine
     from character_to_spine.rig_builder import build_rig
-    from character_to_spine.spine_exporter import DEFAULT_SPINE_VERSION
     from character_to_spine.validator import validate
     _, wd = scene
     prepare(wd)
     build_rig(wd)
     build_animations(wd, "happy")
-    refine(wd, "happy", DEFAULT_SPINE_VERSION, None)
+    refine(wd, "happy")
     report = validate(wd)
     checks = {c["check"]: c for c in load_json(wd / "validation_report.json")["checks"]}
     assert checks["visual_review"]["status"] == "NOT_TESTED" and "body" in checks["visual_review"]["detail"]

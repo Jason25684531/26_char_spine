@@ -5,11 +5,12 @@ import hashlib
 
 from . import C2SError, NeedsInput, __version__, load_json, save_json
 from .analyzer import analyze
+from .deliver import deliver
 from .animation_builder import build_animations
 from .exposure import expose
 from .image_processor import prepare
 from .preview import write_previews
-from .quality import refine
+from .quality import check, refine
 from .report import report
 from .rig_builder import build_rig
 from .spine_exporter import DEFAULT_SPINE_VERSION
@@ -70,11 +71,13 @@ def _files(*paths):
 
 
 def run(image, motion="happy", workdir=None, parts=None, preset=None,
-        spine_version=DEFAULT_SPINE_VERSION, spine_exe=None, resume=False, engine="auto", references=(), viewer=False):
+        spine_exe=None, resume=False, engine="auto", references=(), viewer=False,
+        before_stage=None):
     """analyze → prepare → rig → animate → expose → refine（含 export）→ validate → preview → report。缺資料時停在那一步並回報接續方式。
     viewer：流程完成後開啟官方 Skeleton Viewer（已開啟則同步）；結果放在 steps["viewer"]，失敗或 BLOCKED 不影響整體狀態。
     resume：讀 run_state.json，跳過指紋相同（輸入與參數都沒變）而且輸出還在的階段；中斷後接續用。
-    每個階段的指紋＝前一階段的指紋＋它自己的外部輸入，所以上游改了，下游一定重做。"""
+    每個階段的指紋＝前一階段的指紋＋它自己的外部輸入，所以上游改了，下游一定重做。
+    before_stage(名稱)：每個階段開始前呼叫（進度回報；丟出例外＝在階段之間取消，已完成的階段不受影響）。"""
     wd = resolve_workdir(image, workdir)
     image = Path(image)
     state_path = wd / "run_state.json"
@@ -85,12 +88,15 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
         "analyze": lambda: [__version__, CODE_ID, preset, engine, *_files(image, parts or (sidecar if sidecar.exists() else wd / "parts.json"))],
         "prepare": lambda: _files(wd / "parts.json", sidecar.with_name(image.stem + ".overrides"), wd / "overrides",
                                   *[Path(r) / "masks" for r in references]),
-        "rig": lambda: [preset], "animate": lambda: [motion], "refine": lambda: [motion, spine_version, spine_exe or ""],
+        # refine 的指紋保留輸出版本（已固定 3.8.99）：既有專案續跑時不會因為拿掉 --spine-version 而重做
+        "rig": lambda: [preset], "animate": lambda: [motion], "refine": lambda: [motion, DEFAULT_SPINE_VERSION, spine_exe or ""],
     }
     steps, skipped, fp = {}, [], ""
 
     def stage(name, output, call):
         nonlocal fp
+        if before_stage:
+            before_stage(name)
         fp = _digest(fp, name, *extra.get(name, list)())
         done = state.get(name)
         if resume and done and done["fingerprint"] == fp and (wd / output).exists():
@@ -116,7 +122,7 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
         stage("rig", "rig.json", lambda: build_rig(wd, preset))
         stage("animate", "animations.json", lambda: build_animations(wd, motion))
         stage("expose", "expose/state.json", lambda: expose(wd))  # 被遮區只留動畫會露出的那一圈
-        stage("refine", "quality/quality_report.json", lambda: refine(wd, motion, spine_version, spine_exe))  # 品質檢查與自我修正，結束時 export
+        stage("refine", "quality/quality_report.json", lambda: refine(wd, motion, spine_exe))  # 品質檢查與自我修正，結束時 export
         stage("validate", "validation_report.json", lambda: validate(wd))
         stage("preview", "preview", lambda: write_previews(wd))
         stage("report", "report/visual_check.png", lambda: str(report(wd)))  # 修補優先順序、三格對照、視覺驗收總覽
@@ -124,12 +130,31 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
         return {"status": "needs_input", "workdir": str(wd), "stopped_after": list(steps), "message": str(e), "steps": steps}
     if viewer:  # 不是階段：每次都要讓 Viewer 顯示最新結果，不跳過
         steps["viewer"] = _open_viewer(wd)
-    out = {"status": steps["validate"]["status"], "workdir": str(wd), "steps": steps}
+    out = {"status": steps["validate"]["status"], "workdir": str(wd), "steps": steps, "deliver": deliver(wd)}
     if steps["expose"].get("needs_generation"):  # 本機來源都沒補好、可以由 Agent 雲端生圖的部件與輸入圖；匯入後 --resume
         out["needs_generation"] = steps["expose"]["needs_generation"]
     if resume:
         out["skipped"] = skipped
     return out
+
+
+def expose_part(wd, names, expand=False):
+    """局部補圖（prepare --replace）之後的露出圈（設計 D4）：只改寫 names；全部重算會改變的其他部件列在 affected，
+    expand 才一併改寫。接著對這些部件與相接的部件做快速驗證：不擴大會讓動畫露出空白時，狀態不是通過並指出部件與動畫。
+    還沒裁過露出圈的專案（prepare 不是局部的）照全部重算。"""
+    wd = Path(wd)
+    if not (wd / "expose" / "state.json").exists():
+        return expose(wd)
+    r = expose(wd, only=names)
+    if expand and r["affected"]:
+        r = {**expose(wd, only=[*names, *r["affected"]]), "expanded": r["affected"]}
+    r["check"] = check(wd, parts=[*names, *r["affected"]])
+    bare = [d for d in r["check"]["defects"] if d["kind"] == "uncovered"]
+    if bare:
+        r.update(status="BLOCKED", message="只更新了指定部件；不擴大時動畫會露出沒有內容的區域："
+                 + "；".join(f"{d['part']}（{d['animation']}）" for d in bare),
+                 next="重做這次替換並一併更新相鄰部件（CLI 加 --expand）")
+    return r
 
 
 def _open_viewer(wd):

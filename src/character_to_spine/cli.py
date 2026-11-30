@@ -1,24 +1,27 @@
-"""c2s 命令列入口。結束碼：0 完成、1 失敗、2 需要補資料後接續、3 parts.json 宣告超出支援範圍。"""
+"""c2s 命令列入口。結束碼：0 完成、1 失敗、2 需要補資料後接續、3 parts.json 宣告超出支援範圍、
+4 專案正被另一個寫入者（Assistant、另一個 c2s）使用。"""
 import argparse
 import json
 import sys
 import traceback
 from pathlib import Path
 
-from . import C2SError, NeedsInput, __version__, pipeline, spine_bridge
+from . import C2SError, NeedsInput, ProjectBusy, __version__, pipeline, project_lock, save_json, spine_bridge
 from .analyzer import analyze
 from .doctor import doctor
 from .animation_builder import MOTIONS, build_animations, parse_motions
 from . import gen_repair
 from .image_processor import ENGINES, grant_consent, prepare
 from .preview import write_previews
+from .deliver import deliver
 from .exposure import expose
-from .quality import refine
+from .quality import check, refine
 from .rig_builder import PRESETS, build_rig
-from .spine_exporter import DEFAULT_SPINE_VERSION, export
+from .spine_exporter import export
 from .validator import validate
 
 
+READ_ONLY = {"validate", "check"}  # 不取專案鎖：別的工作進行中也能檢查
 REPORT_HINT = ("照 SKILL.md 第 4～7 步檢查 layer_preview.png、report/visual_check.png 後回報；"
                "回報整份使用使用者提問的語言（中文提問就用中文），檔名與部件名稱是英文也一樣。")
 
@@ -43,7 +46,9 @@ def _parser():
 
     s = cmd("prepare", "依 parts.json 切出透明分層 PNG", "optional")
     s.add_argument("--part", help="強制重寫這個部件的圖層（其他圖層只在內容有變時才重寫）")
-    s.add_argument("--replace", action="append", default=[], metavar="NAME=PNG", help="用人工修好的 PNG 取代某個部件（可重複）")
+    s.add_argument("--replace", action="append", default=[], metavar="NAME=PNG",
+                   help="用人工修好的 PNG 取代某個部件（可重複）；已完成的專案只改寫這個部件並重新輸出，受影響的相鄰部件列在 affected")
+    s.add_argument("--expand", action="store_true", help="--replace 時一併更新 affected 列出的相鄰部件")
     s.add_argument("--generated", metavar="NAME=PNG", help="生成圖：只取被遮住的像素融合進這個部件，原始看得見的像素不變")
     s.add_argument("--prompt", help="產生 --generated 這張圖用的 Prompt（寫入來源紀錄）")
     s.add_argument("--from-reference", metavar="IMAGE", help="--generated 的圖取自這張同角色參考圖，不是雲端生成")
@@ -73,17 +78,19 @@ def _parser():
 
     cmd("expose", "被遮住的區域只保留動畫會露出的那一圈（需先 animate）")
 
-    s = cmd("export", "輸出 Spine JSON，並嘗試用 Spine CLI 建立 .spine")
-    s.add_argument("--format", default="spine", choices=["spine"])
-    s.add_argument("--spine-version", default=DEFAULT_SPINE_VERSION)
+    s = cmd("export", "輸出 Spine 3.8.99 JSON，並嘗試用 Spine CLI 建立 .spine；加 --to 另產生交付資料夾")
+    s.add_argument("--to", metavar="FOLDER", help="交付資料夾：只含 spine/、layers/、preview/、原圖、總覽圖與驗收摘要")
     s.add_argument("--spine-exe", help="Spine.com 路徑（預設讀環境變數 SPINE_EXE 或自動尋找）")
 
     s = cmd("refine", "逐格檢查動畫品質並自動修正動作幅度（最多 3 輪），結束時 export")
     s.add_argument("--motion", default="happy", type=_motions, help="idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
-    s.add_argument("--spine-version", default=DEFAULT_SPINE_VERSION)
     s.add_argument("--spine-exe")
 
     cmd("validate", "檢查輸出內容並產生 validation_report.json")
+    s = cmd("check", "唯讀品質檢查：不寫入工作目錄；給 --part／--motion 是快速驗證（不能當交付驗收）")
+    s.add_argument("--part", action="append", default=[], help="只看這個部件與相接的部件（可重複）")
+    s.add_argument("--motion", help="只看這些動畫（逗號分隔）")
+    s.add_argument("--out", help="結果另存成這個 JSON 檔（必須在工作目錄外）")
     cmd("preview", "用內建算圖器輸出動畫預覽 GIF（不是 Spine 的算圖結果）")
 
     sub.add_parser("doctor", help="檢查 Python、套件、Codex、image_gen、Spine 與 Skill 安裝位置")
@@ -103,7 +110,6 @@ def _parser():
     s.add_argument("--preset", default=None, choices=list(PRESETS), help="預設依 parts.json 或圖片構圖決定")
     s.add_argument("--engine", default="auto", choices=list(ENGINES),
                    help="拆補圖引擎：auto（預設，See-through 結果較好的部件才採用）、legacy（v1.2.1 原有引擎）、seethrough（A/B 用）")
-    s.add_argument("--spine-version", default=DEFAULT_SPINE_VERSION)
     s.add_argument("--spine-exe")
     s.add_argument("--resume", action="store_true", help="中斷後接續：跳過輸入沒變、輸出還在的階段（run_state.json）")
     s.add_argument("--reference", action="append", default=[], metavar="WORKDIR",
@@ -138,8 +144,12 @@ def _dispatch(a, wd):
             gen_repair.reopen(wd, a.reopen, a.reason)
         if a.rollback:
             gen_repair.rollback(wd, a.rollback)
-        return prepare(wd, a.part, dict(r.split("=", 1) for r in a.replace), gen, a.from_reference, a.strategy, a.engine,
-                       a.reference)
+        replace = dict(r.split("=", 1) for r in a.replace)
+        partial = replace and not gen and (wd / "expose" / "state.json").exists()  # 已裁過露出圈：只換指定部件，並接著輸出
+        out = prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
+        if partial:
+            out = {**out, **pipeline.expose_part(wd, list(replace), a.expand), "export": export(wd)}
+        return out
     if a.command == "review":
         out = gen_repair.review(wd, a.part, a.verdict, a.note, a.by)
         prepare(wd)
@@ -155,11 +165,19 @@ def _dispatch(a, wd):
     if a.command == "expose":
         return expose(wd)
     if a.command == "export":
-        return export(wd, a.spine_version, a.spine_exe)
+        out = export(wd, spine_exe=a.spine_exe)
+        return {**out, "deliver": deliver(wd, a.to)} if a.to else out
     if a.command == "refine":
-        return refine(wd, a.motion, a.spine_version, a.spine_exe)
+        return refine(wd, a.motion, a.spine_exe)
     if a.command == "validate":
         return validate(wd)
+    if a.command == "check":
+        if a.out and Path(a.out).resolve().is_relative_to(Path(wd).resolve()):
+            raise C2SError(f"--out 必須在工作目錄外（品質檢查不寫入專案）：{a.out}")
+        out = check(wd, a.part or None, a.motion.split(",") if a.motion else None)
+        if a.out:
+            save_json(a.out, out)
+        return out
     if a.command == "preview":
         return {"status": "ok", "previews": write_previews(wd)}
     if a.command == "spine":
@@ -175,8 +193,8 @@ def _dispatch(a, wd):
         if a.action == "sync":
             return viewer_bridge.sync(wd, restore=a.restore)
         return getattr(viewer_bridge, {"open": "open_viewer"}.get(a.action, a.action))(wd)
-    return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, a.spine_version, a.spine_exe, a.resume, a.engine,
-                        a.reference, viewer=a.viewer)
+    return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, spine_exe=a.spine_exe, resume=a.resume, engine=a.engine,
+                        references=a.reference, viewer=a.viewer)
 
 
 def main(argv=None):
@@ -191,12 +209,20 @@ def main(argv=None):
     wd = None
     try:
         wd = pipeline.resolve_workdir(getattr(a, "image", None), a.workdir)
-        result = _dispatch(a, wd)
+        if a.command in READ_ONLY or (a.command == "viewer" and a.action == "validate"):
+            result = _dispatch(a, wd)
+        else:
+            with project_lock(wd, f"c2s {a.command}"):
+                result = _dispatch(a, wd)
+    except ProjectBusy as e:  # 別的寫入者（Assistant、另一個 c2s）正在用：不寫任何檔案，也不留錯誤紀錄
+        print(json.dumps({"status": "BLOCKED", "workdir": str(wd), "message": str(e), "next": "等目前的工作完成後再執行"},
+                         ensure_ascii=False, indent=2))
+        return 4
     except NeedsInput as e:
         print(json.dumps({"status": "needs_input", "workdir": str(wd), "message": str(e)}, ensure_ascii=False, indent=2))
         return 2
     except Exception as e:
-        log = _write_log(wd, argv, traceback.format_exc())
+        log = None if a.command == "check" else _write_log(wd, argv, traceback.format_exc())  # check 不寫入工作目錄
         kind = "error" if isinstance(e, C2SError) else "unexpected_error"
         print(json.dumps({"status": kind, "message": str(e), "log": log}, ensure_ascii=False, indent=2), file=sys.stderr)
         return 1
@@ -205,6 +231,8 @@ def main(argv=None):
         result["next"] = REPORT_HINT
     print(json.dumps(result, ensure_ascii=False, indent=2))
     status = result.get("status")
+    if a.command == "check":
+        return 1 if status == "FAIL" else 0
     if status == "FAIL":
         checks = result.get("checks", result.get("steps", {}).get("validate", {}).get("checks", []))
         if isinstance(checks, dict):  # c2s viewer：{項目: {status, detail}}
@@ -215,7 +243,7 @@ def main(argv=None):
     (Path(wd) / "c2s_error.log").unlink(missing_ok=True)  # 成功後不留上一次失敗的紀錄
     if status == "unsupported":
         return 3
-    if a.command in ("spine", "viewer") and status == "BLOCKED":  # 只限 spine／viewer：validate 的 BLOCKED 維持結束碼 0
+    if a.command in ("spine", "viewer", "prepare") and status == "BLOCKED":  # validate 的 BLOCKED 維持結束碼 0
         return 2
     return 2 if status in ("needs_input", "needs_parts") else 0
 

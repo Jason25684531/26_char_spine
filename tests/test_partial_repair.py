@@ -1,0 +1,97 @@
+"""spec: partial-repair-isolation。v1.5.0 自然語言 (c)：只換 arm_l，body、leg_l、leg_r 也被改了。
+根因：prepare 每次把所有圖層重寫成整個被遮區都補上的草稿、刪掉 expose/state.json，接著 expose 照「目前的動畫」
+重算每一個部件的露出圈；動畫在上一次 expose 之後被改過（(b) 把幅度調成 1.2 卻沒重算），其他部件的圈就跟著變。"""
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from character_to_spine import cli, load_json
+from character_to_spine.animation_builder import build_animations
+from character_to_spine_assistant import service
+
+
+def _green(wd, out, part="arm_l"):
+    im = Image.open(wd / "layers" / f"{part}.png").convert("RGBA")
+    im.putpixel((im.width // 2, im.height // 2), (0, 255, 0, 255))
+    im.save(out)
+    return out
+
+
+def _sha(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def _per_part(wd):
+    """{部件: 它的每個檔案與 metadata 紀錄的雜湊}，加上 rig.json、animations.json。"""
+    meta = load_json(wd / "metadata.json")
+    out = {"rig.json": _sha(wd / "rig.json"), "animations.json": _sha(wd / "animations.json")}
+    for e in meta["parts"]:
+        n = e["name"]
+        files = [wd / "layers" / f"{n}.png", wd / "repair_masks" / f"{n}.png", *(wd / "masks").glob(f"{n}.*.png"),
+                 *(wd / "expose" / "draft").glob(f"{n}.*.png"), *(wd / "gen_inputs").glob(f"{n}.png")]
+        out[n] = {**{f.relative_to(wd).as_posix(): _sha(f) for f in files if f.exists()},
+                  "metadata": json.dumps(e, sort_keys=True)}
+    return out
+
+
+def _changed(before, after):
+    return sorted(k for k in before if before[k] != after.get(k))
+
+
+def test_service_replace_changes_only_that_part(workcopy, monkeypatch, tmp_path):
+    wd = workcopy("synth_a")
+    monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "unchanged"})
+    before = _per_part(wd)
+    r = service.replace_part(wd, "arm_l", _green(wd, tmp_path / "g.png"))
+    assert r["status"] == "ok" and r["affected"] == [], r
+    assert _changed(before, _per_part(wd)) == ["arm_l"]
+    assert r["steps"]["expose"]["check"]["mode"] == "fast"
+
+
+def test_cli_replace_changes_only_that_part_and_exports(workcopy, monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    wd = workcopy("synth_a")
+    before, img = _per_part(wd), _sha(wd / "spine" / "images" / "arm_l.png")
+    assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={_green(wd, tmp_path / 'g.png')}"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["affected"] == [] and out["check"]["mode"] == "fast", out
+    assert _changed(before, _per_part(wd)) == ["arm_l"]
+    assert _sha(wd / "spine" / "images" / "arm_l.png") != img  # 貼圖與匯出跟著更新
+
+
+def test_stale_neighbours_are_listed_not_written_and_expand_writes_only_them(workcopy, monkeypatch, tmp_path):
+    """(b)→(c) 的情境：幅度改了、動畫重建了，但露出範圍沒重算，接著只換 arm_l。"""
+    wd = workcopy("synth_a")
+    monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "unchanged"})
+    service.set_param(wd, "happy", "energy", 2.5)
+    build_animations(wd, "happy")
+    before = _per_part(wd)
+    r = service.replace_part(wd, "arm_l", _green(wd, tmp_path / "g.png"))
+    assert r["affected"] and "一併更新相鄰部件" in r["message"] + r.get("next", ""), r
+    assert _changed(before, _per_part(wd)) == ["arm_l"]
+    affected = r["affected"]
+    before = _per_part(wd)
+    r = service.replace_part(wd, "arm_l", _green(wd, tmp_path / "g.png"), expand=True)
+    assert r["status"] == "ok" and r["steps"]["expose"]["expanded"] == affected, r
+    changed = _changed(before, _per_part(wd))
+    assert set(changed) <= {"arm_l", *affected} and set(affected) <= set(changed), (changed, affected)
+
+
+def test_neighbour_showing_empty_area_is_not_reported_as_pass(workcopy, monkeypatch, tmp_path):
+    """相鄰部件動畫會露出的那一圈沒有內容：只換 head 不能回報成沒問題，要指出部件與動畫並建議擴大。"""
+    wd = workcopy("synth_b")
+    monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "unchanged"})
+    meta = load_json(wd / "metadata.json")
+    gone = max((e for e in meta["parts"] if e["name"] != "head" and e.get("exposed", {}).get("px")), key=lambda e: e["exposed"]["px"])
+    ring = np.array(Image.open(wd / "masks" / f"{gone['name']}.exposed.png")) > 0
+    lay = np.array(Image.open(wd / "layers" / f"{gone['name']}.png").convert("RGBA"))
+    lay[ring[gone["y"]:gone["y"] + lay.shape[0], gone["x"]:gone["x"] + lay.shape[1]]] = 0
+    Image.fromarray(lay).save(wd / "layers" / f"{gone['name']}.png")
+    r = service.replace_part(wd, "head", _green(wd, tmp_path / "g.png", "head"))
+    bare = [d for d in r["steps"]["expose"]["check"]["defects"] if d["kind"] == "uncovered"]
+    assert bare and bare[0]["part"] == gone["name"], r
+    assert r["status"] == "warning" and gone["name"] in r["message"] and bare[0]["animation"] in r["message"], r
+    assert "一併更新" in r["next"]

@@ -77,7 +77,7 @@ def main(argv=None):
     wd = work / src.name
     shutil.rmtree(wd, ignore_errors=True)
     # 複本不帶來源的 Viewer 狀態（pid 屬於來源的 Viewer）與鎖
-    shutil.copytree(src, wd, ignore=shutil.ignore_patterns("viewer_state.json", ".assistant.lock", "history", ".staging"))
+    shutil.copytree(src, wd, ignore=shutil.ignore_patterns("viewer_state.json", ".c2s.lock", "history", ".staging"))
 
     from PySide6 import QtCore, QtWidgets
     from PySide6.QtCore import Qt

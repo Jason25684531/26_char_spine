@@ -20,7 +20,7 @@ def c2s(*args, cwd):
 def test_step_by_step(synth, tmp_path):
     img, _ = synth("synth_a")
     steps = [("analyze", img), ("prepare",), ("rig", "--preset", "humanoid-chibi"), ("animate", "--motion", "happy"),
-             ("export", "--format", "spine"), ("validate",)]
+             ("export",), ("validate",)]
     for step in steps:
         code, out, err = c2s(*step, cwd=tmp_path)
         assert code == 0, (step, out, err)

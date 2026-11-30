@@ -243,6 +243,40 @@ def test_restore_brings_back_removed_pages(wd, monkeypatch):
     assert _atlas_pages_exist(spine) and _digest(spine) == v1
 
 
+@pytest.mark.parametrize("killed_at", ["character.png", "character.atlas", "character.json", "drop"])
+def test_publish_killed_midway_reopens_as_a_complete_version(wd, monkeypatch, killed_at):
+    """兩頁變一頁的發佈寫到一半程式被關掉（BaseException：發佈自己的錯誤處理不會執行）。
+    重新開啟（下一次同步）時先回到完整的上一版，再發佈新版；之後還原拿到的也是完整的上一版。"""
+    monkeypatch.setattr(vb.atlas, "MAX_PAGE", 40)
+    vb.sync(wd)
+    spine = wd / "spine"
+    v1 = _digest(spine)
+    assert (spine / "character2.png").exists()
+    monkeypatch.setattr(vb.atlas, "MAX_PAGE", 2048)
+    Image.new("RGBA", (20, 30), (0, 0, 255, 255)).save(wd / "layers" / "p0.png")
+    real_replace, real_drop = vb._replace, vb._drop_stale_pages
+
+    def kill(src, dst, tries=20):
+        if dst.name == killed_at:
+            raise SystemExit("程式被關掉")
+        real_replace(src, dst, tries)
+
+    def kill_drop(*a):
+        raise SystemExit("程式被關掉")
+    monkeypatch.setattr(vb, "_replace", kill)
+    if killed_at == "drop":
+        monkeypatch.setattr(vb, "_drop_stale_pages", kill_drop)
+    with pytest.raises(SystemExit):
+        vb.sync(wd)
+    monkeypatch.setattr(vb, "_replace", real_replace)
+    monkeypatch.setattr(vb, "_drop_stale_pages", real_drop)
+    assert vb.sync(wd)["status"] == "PASS"  # 重新開啟
+    assert _atlas_pages_exist(spine) and not (spine / "character2.png").exists()
+    assert vb.validate(wd)["status"] == "PASS"
+    assert vb.sync(wd, restore=True)["status"] == "PASS"
+    assert _atlas_pages_exist(spine) and _digest(spine) == v1
+
+
 def test_sync_leaves_non_page_png_alone(wd):
     ref = wd / "spine" / "character_ref.png"
     Image.new("RGBA", (5, 5), (1, 2, 3, 255)).save(ref)

@@ -4,7 +4,7 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 
 - `status`：`ok`、`PASS`、`FAIL`、`BLOCKED`、`needs_input`、`cancelled`、`unchanged`、`warning`（restore：只還原了 Viewer 顯示）
 - 長時間函式接受 `progress(stage, fraction 0～1 或 None, 中文訊息, reused=False)`（`reused=True`＝這個階段沿用既有結果；UI 也接受附帶 `{"reused": True}` 的 dict，沒給當作 False）與 `cancelled() -> bool`（都可為 None）。取消＝目前階段跑完就停，回 `{"status": "cancelled", "done": [已完成階段]}`。
-- 會寫入工作目錄的函式（generate、apply_params、replace_part、restore、set_param）同一專案同時只允許一個（跨行程鎖檔 `<workdir>/.assistant.lock`）；第二個回 `{"status": "BLOCKED", "message": "這個專案正在執行另一個工作"}`。
+- 會寫入工作目錄的函式（generate、apply_params、replace_part、restore、set_param）同一專案同時只允許一個（跨行程鎖檔 `<workdir>/.c2s.lock`）；第二個回 `{"status": "BLOCKED", "message": "這個專案正在執行另一個工作"}`。
 
 ## 常數（service.py）
 

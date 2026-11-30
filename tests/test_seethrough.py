@@ -389,15 +389,25 @@ def test_second_process_cannot_decompose_the_same_image_at_the_same_time(fake_re
     import os
     from character_to_spine import C2SError, exclusive
     img = src_png(tmp_path / "a.png")
+    import threading
     lock = tmp_path / "x.lock"
-    with exclusive(lock, "測試"):
-        with pytest.raises(C2SError, match="另一個程序"):
+    got = []
+
+    def second():
+        try:
             with exclusive(lock, "測試"):
-                pass
-    lock.write_text("999999", encoding="utf-8")  # 已結束的程序留下的舊鎖：接手
+                got.append("拿到了")
+        except C2SError as e:
+            got.append(str(e))
     with exclusive(lock, "測試"):
-        assert lock.read_text(encoding="utf-8") == str(os.getpid())
-    assert not lock.exists()
+        assert lock.read_text(encoding="utf-8") == f"PID {os.getpid()}"
+        t = threading.Thread(target=second)
+        t.start()
+        t.join()
+    assert "另一個程序" in got[0], got
+    lock.write_text("", encoding="utf-8")  # 剛建立、還沒寫入 PID 的鎖檔不是廢棄鎖的證據；沒有持有者時照常取得
+    with exclusive(lock, "測試"):
+        pass
 
 
 def test_owners_needs_both_directions():

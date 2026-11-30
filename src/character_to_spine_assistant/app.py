@@ -1258,7 +1258,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """只更新了這個部件；相鄰部件若也會受影響（service 回 affected），問要不要一併更新。"""
         self._refresh_preview()
         affected = [a.get("name", "") if isinstance(a, dict) else str(a) for a in result.get("affected") or []]
-        if not _ok(result) or not affected:
+        if result.get("status") not in OK | {"warning"} or not affected:  # warning＝不擴大會露出空白，正是要問的時候
             return
         names = "、".join(service.part_label(a) for a in affected)
         if self._ask("相鄰部件", f"已更新「{service.part_label(part)}」。\n\n旁邊的 {names} 被它遮住的地方可能也需要重新補圖，"

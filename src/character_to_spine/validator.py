@@ -49,7 +49,8 @@ def stress(wd):
     return out
 
 
-def validate(workdir):
+def validate(workdir, save=True):
+    """save=False：不寫 validation_report.json（唯讀的品質檢查用）。"""
     wd = Path(workdir)
     json_path = wd / "spine" / "character.json"
     if not json_path.exists():
@@ -226,7 +227,8 @@ def validate(workdir):
                 for w in meta.get("enclosed_behind", [])]
     if warnings:
         result["warnings"] = warnings
-    save_json(wd / "validation_report.json", result)
+    if save:
+        save_json(wd / "validation_report.json", result)
     return result
 
 
