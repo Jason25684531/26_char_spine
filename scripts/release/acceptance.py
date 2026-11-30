@@ -27,7 +27,7 @@ def accept(image, slash=False, name=None):
     box = Path(tempfile.gettempdir()) / "c2s_acceptance" / name
     shutil.rmtree(box, ignore_errors=True)
     box.mkdir(parents=True)
-    zip_path = ROOT / "dist" / f"character-to-spine-skill-v{__version__}.zip"
+    zip_path = ROOT / "dist" / f"character-to-spine-v{__version__}.zip"
     subprocess.run(["powershell", "-NoProfile", "-Command",
                     f"Expand-Archive -Path '{zip_path}' -DestinationPath '{box / '.claude' / 'skills'}'"], check=True)
     shutil.copy(image, box / image.name)
