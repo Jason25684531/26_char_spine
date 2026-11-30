@@ -11,7 +11,7 @@ from .analyzer import analyze
 from .doctor import doctor
 from .animation_builder import MOTIONS, build_animations, parse_motions
 from . import gen_repair, incremental
-from .image_processor import ENGINES, prepare
+from .image_processor import ENGINES, prepare, restore_on_error
 from .preview import write_previews
 from .deliver import deliver
 from .exposure import expose
@@ -152,10 +152,11 @@ def _dispatch(a, wd):
             gen_repair.rollback(wd, a.rollback)
         replace = dict(r.split("=", 1) for r in a.replace)
         partial = replace and not gen and (wd / "expose" / "state.json").exists()  # 已裁過露出圈：只換指定部件，並接著輸出
-        out = prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
-        if partial:
-            out = {**out, **pipeline.expose_part(wd, list(replace), a.expand), "export": export(wd)}
-        return out
+        if not partial:
+            return prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
+        with restore_on_error(wd):  # 換圖、露出圈、輸出任何一步失敗：整個工作目錄回到開始前
+            out = prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
+            return {**out, **pipeline.expose_part(wd, list(replace), a.expand), "export": export(wd)}
     if a.command == "review":
         out = gen_repair.review(wd, a.part, a.verdict, a.note, a.by)
         prepare(wd)
