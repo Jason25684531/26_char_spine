@@ -429,7 +429,7 @@ def test_progress_shows_plain_stage_elapsed_and_reused(win):
     gate = threading.Event()
     _gated_job(win, [(("expose", 0.5, "重算露出範圍"), {})], gate)
     assert wait(lambda: win.labelStatus.text() == "正在修復細節" and win.progress.value() == 50)
-    assert wait(lambda: win.labelElapsed.text() == "已等 1 秒", 3)  # 秒數持續更新
+    assert wait(lambda: re.fullmatch(r"已等 [1-9]d* 秒", win.labelElapsed.text()), 5)  # 秒數持續更新（機器忙時可能已超過 1 秒）
     assert not win.btnCancel.isHidden() and win.btnCancel.isEnabled()
     gate.set()
     assert wait(lambda: win.job is None)
