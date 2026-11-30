@@ -160,7 +160,14 @@ def test_seethrough_install_is_skipped_when_up_to_date_and_uninstall_removes_onl
     assert sorted(p.name for p in st.iterdir()) == ["keep.txt"]
 
 
-LOCAL_VIEWER = Path(r"C:\Software\spine\skeletonViewer-3.8.99\skeletonViewer-3.8.99.jar")
+def _local_viewer():
+    """本機已有的官方 jar（C2S_SKELETON_VIEWER 或共用位置）；沒有時這個測試略過。"""
+    from character_to_spine.spine38_runtime import detect
+    jar = detect()["jar"]
+    return Path(jar) if jar else Path("no-local-viewer-jar")
+
+
+LOCAL_VIEWER = _local_viewer()
 
 
 def run_ps(script, *args):
