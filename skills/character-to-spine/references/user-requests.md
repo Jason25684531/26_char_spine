@@ -32,6 +32,9 @@
 3. `c2s export` → `c2s validate` → `c2s viewer sync`。
 4. 修改前後比對 `spine/images/*.png` 的 SHA-256 應完全相同。`validate` 的品質檢查項目會是 NOT_TESTED（animate 清掉了舊的品質報告），`exposure_scope` 會因動畫改變而 FAIL：照實回報「加大後露出範圍需要重算」；使用者同意重算時執行 `c2s run hero.png --resume --viewer`（只有露出圈的像素可能改變，原圖看得見的像素不變）。
 5. 回報調整前後的倍率；有破圖照實說，不要自己改回去。
+6. `c2s analyze hero.png`：把圖片旁改過的 `hero.parts.json` 同步回工作目錄。不做的話，下一次 `prepare`（例如接著做 (c)）會回結束碼 2，要求重跑 analyze。
+
+每一步都要檢查結束碼，非 0 就停下處理，不可繼續 sync。
 
 **(c)「只修正後髮破圖，不要重新製作其他部件，完成後更新 Viewer」**
 
@@ -47,7 +50,7 @@
 
 1. `c2s refine --motion <原本全部動作>`（逐格檢查，結束時 export）→ `c2s validate` → `c2s viewer validate` → `python "<SKILL_DIR>/scripts/summary.py" output/hero`。
 2. 對照 `quality/quality_report.json` 的 `unresolved`、`validation_report.json` 的 `seams`（白縫）、`exposure_scope`／`needs_manual`（破洞）、`layer_cleanliness`，並親眼看 `report/visual_check.png`、`preview/*.gif` 與 Viewer 畫面。
-3. 能自行修的照 SKILL.md 第 5～6 步改（`z`、`gap`、pivot、`--replace`），然後 `c2s run hero.png --resume --viewer`；不能自行修的列入人工清單。
+3. 能自行修的照 SKILL.md 第 5～6 步改（`z`、相鄰部件重疊、pivot、`--replace`），然後 `c2s run hero.png --resume --viewer`；不能自行修的列入人工清單。
 4. 重跑第 1 步重新驗收，再照 SKILL.md 第 7 步獨立驗收。回報每段動畫的狀態與無法自行解決的項目。
 
 修改後同樣要照 SKILL.md 第 7～8 步彙整、獨立驗收再回報；Viewer 開著時最後一定 `c2s viewer sync`。

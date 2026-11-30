@@ -106,7 +106,7 @@ def _matrix(x, y, rotation, sx=1.0, sy=1.0):
 def world_matrices(skel, animation=None, t=0.0):
     timelines = skel["animations"][animation]["bones"] if animation else {}
     # 3.8 JSON 用 3.8 規則；其他版本（v1.4.1 的 4.x 基準）用原本的三次 bezier 解法
-    sample, angle = (_sample38, "angle") if str(skel["skeleton"].get("spine", "")).startswith("3.8") else (_sample, "value")
+    sample, angle = (_sample38, "angle") if str(skel.get("skeleton", {}).get("spine", "")).startswith("3.8") else (_sample, "value")
     world = {}
     for b in skel["bones"]:
         tl = timelines.get(b["name"], {})

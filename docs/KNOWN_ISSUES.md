@@ -130,3 +130,8 @@
 | K-82 | 兩個部件相鄰但互不遮擋時（人物 拷贝 的前臂與琴頸），動作一拉開就露出背景；露出圈量測是 0（沒有誰擋誰），只有 `seams` 抓得到 | 未解決（以覆寫圖處理個案，D-101） | 其他角色遇到同樣的情況要改 parts.json 讓兩者重疊，或提供覆寫圖 | `seams` 的訊息會指出部件對與影格 |
 | K-83 | 被遮區裡看得見的像素大多是別的顏色的裝飾時（预中奖 的 body 有 84% 是胸前花朵），邊緣延伸與 MI-GAN 會把裝飾的顏色抹進補圖 | 未解決（以覆寫圖處理個案，D-101） | 接縫色差略超過門檻而列人工 | 把裝飾拆成獨立部件，或提供覆寫圖 |
 | K-84 | `package_deliverables.py` 發現 `dist/` 已有同版本的 Skill zip 就直接沿用，不檢查是否比原始碼舊；掃描絕對路徑與權重檔時不看 zip 內部 | 未解決 | 改了程式卻沒重建 zip 時，發佈包會帶到舊的安裝包 | 打包前先刪掉舊 zip 再執行 `build_skill.py` |
+| K-85 | `c2s doctor` 的「Skill 安裝位置」只看預設位置，不跟 `install.ps1 -SkillRoot` 指定的位置 | 未解決（v1.5.0 Clean Install 發現） | 用 `-SkillRoot` 安裝時 doctor 誤報 | 以 `-SkillRoot` 指定的資料夾手動確認 |
+| K-86 | `examples/synthetic/synth_a.parts.json` 引用 `synth_a_masks/`，但 examples 內沒有這個資料夾；第一次 run 結束碼 2（parts_errors「找不到遮罩」） | 未解決（v1.5.0 Clean Install 發現） | 用 examples 的合成角色試跑 | 以 `tests/synthetic.py` 的 `make('synth_a', <資料夾>)` 重新產生 |
+| K-87 | 重跑 `c2s refine` 在部分角色（04_jester、05_）會改寫圖層與動畫 | 未解決；是否為 v1.4.1 既有行為尚未查明 | 「只檢查」的要求也可能改到輸出 | 重跑前記下 `spine/images/*.png` 的 SHA-256，回報差異 |
+| K-88 | 「只改動畫幅度」後需重算露出範圍（`exposure_scope` FAIL），重算可能改到露出圈的像素 | 預期行為（露出圈跟著動作幅度） | user-requests.md (b) | 照實回報，使用者同意後再 `c2s run --resume` |
+| K-89 | 合成角色的手臂與身體白縫（`seams` BLOCKED）Agent 無法自動修好：手臂遮罩與身體不重疊，要改遮罩 | 未解決 | 合成角色 Clean Install 實測 | 人工改遮罩讓相鄰部件重疊 |

@@ -175,10 +175,17 @@ def sync(wd, restore=False):
     spine = wd / "spine"
     with exclusive(spine / ".viewer.lock", "Viewer 同步"):
         state = _state(wd)
+        running = _running(state)
         try:
-            return _restore(wd, state) if restore else _sync(wd, state)
+            r = _restore(wd, state) if restore else _sync(wd, state)
         finally:
             shutil.rmtree(spine / ".staging", ignore_errors=True)
+    # hot：JSON 最後發佈、行程沒重啟，由 Viewer 自己重新載入；需要重開時由使用者 close 再 open
+    r.update({"viewer": "running" if running else "not_running",
+              "reload": "hot" if running and r["status"] == "PASS" else "none"})
+    if running:
+        r["pid"] = state["pid"]
+    return r
 
 
 def _sync(wd, state):
@@ -261,8 +268,12 @@ def _restore(wd, state):
 
 
 def zoom_for(skel):
-    top = max(1.0, float(skel.get("y", 0)) + float(skel.get("height", 400)))
-    return round(min(1.0, 360.0 / top), 3)  # 根骨頭在畫面中央，上方約 450 px，留邊給動作與粒子
+    """Viewer 3.8.99 視窗 800×600、原點固定在畫面正中央，偏好檔沒有相機位置可設，只能縮小。
+    原點上下各 300 px、左右各 400 px，取 85% 留邊給動作；角色多半全在原點上方（原點在腳底）。"""
+    x, y = float(skel.get("x", 0)), float(skel.get("y", 0))
+    w, h = float(skel.get("width", 400)), float(skel.get("height", 400))
+    top, bottom, side = max(1.0, y + h), max(1.0, -y), max(1.0, -x, x + w)
+    return round(min(1.0, 255.0 / top, 255.0 / bottom, 340.0 / side), 3)
 
 
 def _viewer_env(wd):

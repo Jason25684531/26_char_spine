@@ -63,7 +63,7 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
 2. **寫 parts.json**：先讀 `references/parts-format.md`，再開 `grid_overlay.png` 看圖，寫出圖片旁的 `<圖名>.parts.json`。超出支援範圍時照該文件宣告 `unsupported`。
 3. **跑完整流程**：`c2s run <圖片> --resume --viewer`（預設產生 Idle 與 Happy，完成後開啟 Viewer）。`--resume` 會跳過輸入沒變、輸出還在的階段，被中斷後用同一條指令接續，不必從頭來。依序執行切圖、補圖草稿、骨架、動畫、**露出範圍**（被遮區只留動畫會露出的那一圈，並清理圖層雜訊）、逐格品質檢查與自動修正（最多 3 輪）、Spine 3.8.99 JSON 與 Atlas 匯出、驗證、預覽、報告，最後開啟 Viewer（結果的 `steps.viewer`）。
    - 要其他動作時加 `--motion`，多個以逗號分隔：`--motion happy,walk`（Walk＝原地踏步，適合全身、手上捧著或抱著東西的角色）、`--motion happy,shake`（Shake＝左右搖擺）。Idle 一律包含。半身角色沒有腿，Walk、Shake 會回報不適用（結果的 `not_applicable`），照實告訴使用者。
-   - 結束碼：0 完成（仍要看驗證報告）、1 失敗（看 `c2s_error.log`）、2 還缺資料（照 `message` 補上再跑）、3 宣告超出範圍（回報原因，不要宣稱成功）。
+   - 結束碼：0 完成（仍要看驗證報告）、1 失敗（指令出錯，或驗證 FAIL：`c2s run` 的 validation FAIL 也回 1；原因看輸出 JSON 的 `steps.validate` 與 `validation_report.json`，`c2s_error.log` 可能不存在——之後任一指令成功就會刪掉它）、2 還缺資料（照 `message` 補上再跑）、3 宣告超出範圍（回報原因，不要宣稱成功）。
    - 預設 `--engine auto`：本機裝了 See-through（`c2s doctor` 的 See-through 為 PASS）時，第一次處理一張圖會先做圖層分解（8 GB 顯卡約 10 分鐘，之後有快取），並依圖層內容判定構圖（全身、截切式、半身）。此時先讀 `references/seethrough.md`。
 4. **檢查切圖**：開 `layer_preview.png`，三欄是原圖、圖層重組（洋紅＝不屬於任何角色部件、已自動收進 `fx` 圖層的像素）、部件外框與 pivot。
    - 貼著部件的細碎邊緣（髮絲、蕾絲、描邊光暈）會自動併入最近的部件，多邊形不必畫到像素級。
@@ -74,7 +74,7 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
    - 關節位置合理：肩、脖子、髖部轉動時，肢體沒有繞著手肘、手腕或部件中央轉。
    - 手與道具：拿著的東西跟著手、抱著的樂器帶著雙手，接觸點（實心點在空心圈中央）沒有分開。
    - 前後順序：舉起的手沒有鑽到頭髮、帽子後面消失（z 太小），抬手後原位置沒有露出透明的洞。
-   - 沒有明顯破圖：`gap` 擴大兩個部件的重疊；`attach` 檢查 pivot；`exposure` 是補得不可靠的那一圈露出來了，已列入補畫清單（動作不會因此被縮小）。
+   - 沒有明顯破圖：`gap`（品質檢查項目，不是 parts.json 欄位）是關節縫隙：擴大兩個部件的多邊形或遮罩，讓它們互相重疊幾個到十幾個像素（`references/parts-format.md`「相鄰部件互相重疊」）；`attach` 檢查 pivot；`exposure` 是補得不可靠的那一圈露出來了，已列入補畫清單（動作不會因此被縮小）。
    - 圖層乾淨：`validation_report.json` 的 `layer_cleanliness` 要是 PASS（零碎小島、小破洞、半透明邊緣、邊緣染色）。FAIL 時它會指出部件與項目，多半是 parts.json 的範圍把別的部件包進來了。
    - 坐姿、躺姿或只剩整體跳動：Happy 模板是站姿跳躍，照實告訴使用者不適用，不要說成功。
    - 開 `preview/*.gif`，用正常速度連續看 3 個循環：循環接起來的地方沒有停頓或跳動、腳沒有沉進地面、頭髮與裙擺比身體晚一點才擺。再慢慢看一次。數值檢查通過不代表畫面合格，兩者在回報中分開寫。

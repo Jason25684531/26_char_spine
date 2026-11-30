@@ -220,6 +220,8 @@ def run_segment(wd, anim, length, home, zoom, out, cycle=None):
 
 
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):  # 角色資料夾有 cp950 無法表示的簡體字
+        stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
     ap.add_argument("--chars", nargs="+", required=True)
     ap.add_argument("--out", default=str(ROOT / "docs" / "acceptance" / "v1.5.0" / "viewer"))

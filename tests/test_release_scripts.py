@@ -97,10 +97,12 @@ def test_viewer_evidence_white_block_and_checks():
         return f
 
     assert ve.white_block(frame(0, 32)) and not ve.white_block(frame(0, 31))
-    ok, stats = ve.checks([frame(dx) for dx in (0, 10, 20)], alive=True)
+    ok, stats = ve.checks([frame(dx) for dx in (0, 10, 20)], alive=True, expect=1.0)
+    ok.pop("period_matches")  # 三格不足以量週期；週期判定由真實擷取驗證
     assert ok == {"non_empty": True, "no_white_block": True, "moving": True, "process_alive": True}
     assert stats["frames"] == 3
-    bad, _ = ve.checks([frame(0, 40)] * 3, alive=False)
+    bad, _ = ve.checks([frame(0, 40)] * 3, alive=False, expect=1.0)
+    bad.pop("period_matches")
     assert bad == {"non_empty": True, "no_white_block": False, "moving": False, "process_alive": False}
 
 

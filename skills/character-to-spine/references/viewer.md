@@ -38,8 +38,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/install.ps1" -V
 - `BLOCKED`：找不到 Java 或 Viewer jar。照「安裝」執行後重試；仍無法安裝時照實回報 BLOCKED，其餘輸出照常交付。
 - `FAIL`：輸出沒通過驗證或 Viewer 沒有成功載入。Viewer 維持上一版；看結果的訊息與 `c2s viewer validate` 定位問題，修正後再 `c2s viewer sync`。
 
-## 熱更新與 fallback
+## 熱更新與重開
 
-- **熱更新**：Viewer 每 0.25 秒檢查 JSON 與 Atlas 的修改時間，改變就重新載入（畫面出現 `Reloaded.`），視窗不重啟。動畫幅度、速度、單一部件 PNG、Atlas 更新、還原都走這條路。
-- **fallback**：必須關掉重開 Viewer 才生效的情況（例如 Viewer 行程已結束、載入失敗後）。結果會標明 fallback，回報時不能稱為熱更新。
+`c2s viewer sync` 的結果另有：
+- `viewer`：`running`（這個角色的 Viewer 開著）或 `not_running`；開著時附 `pid`。
+- `reload`：`hot`＝Viewer 開著且這次發佈成功，JSON 最後寫入、行程沒有重啟，由 Viewer 自己重新載入；`none`＝沒有發佈（`unchanged`、FAIL、BLOCKED）或 Viewer 沒開著。
+
+- **熱更新**：Viewer 每 0.25 秒檢查 JSON 與 Atlas 的修改時間，改變就重新載入（畫面出現 `Reloaded.`），視窗不重啟。動畫幅度、速度、單一部件 PNG、Atlas 更新、還原都走這條路。`reload: "hot"` 只代表檔案已發佈給開著的 Viewer，程式不會偵測 Viewer 是否真的載入成功；要以畫面為準。
+- **重開**：`viewer` 為 `not_running`，或畫面沒有更新、停在錯誤時，執行 `c2s viewer close` 再 `c2s viewer open`。程式不會自動改用重開，回報時不能稱為熱更新。
+- 構圖：開啟時依骨架的高度與寬度設定 Zoom，讓整個角色落在 800×600 視窗內（原點在畫面正中央，左側控制面板可能蓋住角色左緣，可按面板右上的 `-` 收起）。
 - 中文路徑：Viewer 以工作目錄的相對路徑開檔，避開 Java 命令列的字碼頁問題。

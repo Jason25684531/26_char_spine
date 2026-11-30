@@ -188,3 +188,23 @@ def test_overwritten_published_file_is_republished(wd):
     target.write_text("{}", encoding="utf-8")  # 別的指令改寫了發佈位置，輸入沒有變
     assert vb.sync(wd)["status"] == "PASS"
     assert target.read_bytes() == good
+
+
+def test_sync_reports_viewer_and_reload(wd, monkeypatch):
+    r = vb.sync(wd)
+    assert r["viewer"] == "not_running" and r["reload"] == "none" and "pid" not in r
+    (wd / "spine" / "viewer_state.json").write_text(json.dumps({**json.loads(
+        (wd / "spine" / "viewer_state.json").read_text(encoding="utf-8")), "pid": 4242, "exe": "j", "created": 1}), encoding="utf-8")
+    monkeypatch.setattr(vb, "_alive", lambda pid: True)
+    monkeypatch.setattr(vb, "_proc_image", lambda pid: ("j", 1))
+    r = vb.sync(wd)
+    assert r["status"] == "unchanged" and r["viewer"] == "running" and r["pid"] == 4242 and r["reload"] == "none"
+    (wd / "animations.json").write_text('{"idle": {}, "walk": {}}', encoding="utf-8")
+    r = vb.sync(wd)
+    assert r["status"] == "PASS" and r["reload"] == "hot" and r["pid"] == 4242
+
+
+def test_zoom_keeps_tall_character_inside_window():
+    z = vb.zoom_for({"x": -250, "y": -10, "width": 500, "height": 720})
+    assert 710 * z <= 300 * 0.9 and 250 * z <= 400 * 0.9  # 原點在 800×600 視窗正中央
+    assert vb.zoom_for({"x": -50, "y": 0, "width": 100, "height": 120}) == 1.0
