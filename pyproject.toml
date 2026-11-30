@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "character-to-spine"
-version = "1.5.1"
+dynamic = ["version"]  # 唯一來源：src/character_to_spine/__init__.py 的 __version__
 description = "2D 角色圖片 → 分層 PNG → Spine 骨架與動畫"
 requires-python = ">=3.11"
 dependencies = ["numpy", "Pillow", "opencv-python"]
@@ -18,6 +18,9 @@ c2s = "character_to_spine.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "character_to_spine.__version__"}
 
 [tool.setuptools.package-data]
 character_to_spine = ["tools/*.jar"]

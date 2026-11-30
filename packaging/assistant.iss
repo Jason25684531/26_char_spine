@@ -42,14 +42,19 @@ LaunchApp=啟動 Character-to-Spine Assistant
 Name: "desktopicon"; Description: "{cm:DesktopIcon}"; GroupDescription: "{cm:ShortcutGroup}"; Flags: unchecked
 
 [Files]
+; onedir 已含 licenses\（LGPLv3、GPLv3、Python 與各第三方套件的授權全文，build_assistant.py 收集）
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Dirs]
+; 捷徑的開始位置：沒選輸出位置時新專案建在這裡（不是程式資料夾）；解除安裝不刪，使用者的專案留著
+Name: "{userdocs}\Character-to-Spine"; Flags: uninsneveruninstall
+
 [Icons]
-Name: "{autoprograms}\Character-to-Spine Assistant"; Filename: "{app}\Character-to-Spine-Assistant.exe"
-Name: "{autodesktop}\Character-to-Spine Assistant"; Filename: "{app}\Character-to-Spine-Assistant.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Character-to-Spine Assistant"; Filename: "{app}\Character-to-Spine-Assistant.exe"; WorkingDir: "{userdocs}\Character-to-Spine"
+Name: "{autodesktop}\Character-to-Spine Assistant"; Filename: "{app}\Character-to-Spine-Assistant.exe"; WorkingDir: "{userdocs}\Character-to-Spine"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Character-to-Spine-Assistant.exe"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Character-to-Spine-Assistant.exe"; WorkingDir: "{userdocs}\Character-to-Spine"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
 
 ; 解除安裝只移除 [Files] 裝進 {app} 的檔案與捷徑；%APPDATA%\character-to-spine、
-; %LOCALAPPDATA%\character-to-spine 與使用者的專案資料夾都不在此列，刻意不寫 [UninstallDelete]。
+; %LOCALAPPDATA%\character-to-spine、文件\Character-to-Spine 與使用者的專案資料夾都不在此列，刻意不寫 [UninstallDelete]。

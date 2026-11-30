@@ -19,8 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts" / "release"), str(ROOT / "tests")]
 os.environ["C2S_VIEWER_BACKGROUND"] = "1"
-JAVA = r"C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin\javaw.exe"
-FALLBACK_JAR = r"C:\Software\spine\skeletonViewer-3.8.99\skeletonViewer-3.8.99.jar"
+# 下載失敗時改用的本機 Viewer jar（環境變數 C2S_VIEWER_FALLBACK_JAR）；沒設定就照實記錄下載失敗。Java 由核心自動偵測
+FALLBACK_JAR = os.environ.get("C2S_VIEWER_FALLBACK_JAR")
 
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
@@ -71,8 +71,6 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("C2S_ASSISTANT_CONFIG", str(work / "assistant.json"))
-    if Path(JAVA).is_file():
-        os.environ.setdefault("C2S_JAVA", JAVA)
     src_hash = sha_tree(src)
     wd = work / src.name
     shutil.rmtree(wd, ignore_errors=True)
@@ -185,7 +183,7 @@ def main(argv=None):
             dlg.btnInstall.click()
             wait(lambda: dlg._job is None, 600)
             rec["install"] = dlg.labelInstall.text()
-            if not jar.is_file():
+            if not jar.is_file() and FALLBACK_JAR:
                 r = service.set_tool_paths(viewer_jar=FALLBACK_JAR)
                 rec["fallback"] = f"下載失敗，改用 set_tool_paths 指到 {FALLBACK_JAR}：{r['status']}"
                 dlg.refresh()

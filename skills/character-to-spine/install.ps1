@@ -9,7 +9,7 @@ Character-to-Spine 一鍵安裝（Windows PowerShell 5.1 以上，不需要系�
   加上 -Viewer -ViewerJar <路徑>：改用自己已下載的 skeletonViewer-3.8.99.jar（核對 SHA-256 後複製，不下載）
 
 只寫入三個位置：<SkillRoot>\character-to-spine（Codex）、<ClaudeSkillRoot>\character-to-spine（該資料夾已存在時，Claude Code）、
-<RuntimeRoot>（共用執行環境）；-Viewer 另寫入 <RuntimeRoot 的上層>iewer 與 \java。不下載或安裝 Spine、Codex，不更改執行原則或任何安全設定。
+<RuntimeRoot>（共用執行環境）；-Viewer 另寫入 <RuntimeRoot 的上層>\viewer 與 \java。不下載或安裝 Spine、Codex，不更改執行原則或任何安全設定。
 #>
 param(
     [string]$SkillRoot = (Join-Path $HOME '.agents\skills'),

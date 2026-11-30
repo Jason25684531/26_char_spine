@@ -57,7 +57,7 @@ def package(chars, out, reports=(), evidence=(), viewer_evidence=VIEWER_EVIDENCE
         shutil.copy2(src, dst)
         sources[dst.relative_to(out).as_posix()] = _rel(src)
 
-    zip_path = ROOT / "dist" / f"character-to-spine-skill-v{__version__}.zip"
+    zip_path = ROOT / "dist" / f"character-to-spine-v{__version__}.zip"
     if not zip_path.exists():
         zip_path = build_skill()[1]
     copy(zip_path, f"02_Skill/{zip_path.name}")
@@ -87,7 +87,7 @@ def package(chars, out, reports=(), evidence=(), viewer_evidence=VIEWER_EVIDENCE
     (out / "01_QuickStart" / "QUICKSTART.md").write_text(_quickstart(zip_path.name, rows), encoding="utf-8")
     (out / "README.md").write_text(_readme(rows, missing, zip_path.name), encoding="utf-8")
     copy(ROOT / "CHANGELOG.md", "CHANGELOG.md")
-    copy(ROOT / "docs" / "acceptance" / f"v{__version__}" / "LICENSES.md", "LICENSES.md")
+    copy(ROOT / "LICENSES.md", "LICENSES.md")
     files = sorted(p for p in out.rglob("*") if p.is_file())
     manifest = {"version": __version__,
                 "note": "source 為 null 的檔案由 scripts/release/package_deliverables.py 依其他檔案的內容產生；本檔不列入清單",

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 OUTPUTS = ("layers", "spine/character.json", "spine/character.atlas", "spine/character.png", "preview", "validation_report.json", "report/visual_check.png",
-           "report/repair_priority.md", "repair_tasks.md", "manual")
+           "report/repair_priority.md", "repair_tasks.md", "manual", "deliver/驗收摘要.md")
 
 
 def load(path):

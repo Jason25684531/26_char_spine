@@ -135,7 +135,7 @@ def main():
             if status == "PASS" and (not evidence or gone):
                 status, note = "NOT_TESTED", "紀錄為 PASS，但證據檔不存在：" + ("、".join(gone) or "（沒有列出證據）")
             if gid == "clean_install" and status == "PASS":
-                pkg_status, pkg_note = check_package(ROOT / "dist" / f"character-to-spine-skill-v{__version__}.zip")
+                pkg_status, pkg_note = check_package(ROOT / "dist" / f"character-to-spine-v{__version__}.zip")
                 deliv = ROOT / "output" / f"v{__version__}" / "deliverable" / f"Character-to-Spine-v{__version__}.zip"
                 if pkg_status == "PASS" and deliv.exists():  # 交付 zip 同樣不得含第三方程式、金鑰、開發機路徑
                     with zipfile.ZipFile(deliv) as z:

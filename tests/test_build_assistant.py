@@ -53,3 +53,39 @@ def test_missing_iscc_reports_blocked(tmp_path, monkeypatch):
     monkeypatch.setattr(ba, "iscc_path", lambda: None)
     status, reason = ba.build_setup(tmp_path, tmp_path, ba.version())
     assert status == "BLOCKED" and "ISCC" in reason
+
+
+def test_licenses_are_collected_from_the_build_environment(onedir):
+    """spec release-v151「授權文件」：安裝後的資料夾有 LGPLv3 全文與各第三方元件的授權檔。"""
+    for pkg in ("PySide6", "shiboken6", "numpy", "cv2", "PIL"):
+        (onedir / "_internal" / pkg).mkdir(exist_ok=True)
+    result = ba.collect_licenses(onedir)
+    lic = onedir / "licenses"
+    assert "GNU LESSER GENERAL PUBLIC LICENSE" in (lic / "LGPL-3.0.txt").read_text(encoding="utf-8")
+    assert "GNU GENERAL PUBLIC LICENSE" in (lic / "GPL-3.0.txt").read_text(encoding="utf-8")
+    assert (lic / "Python-LICENSE.txt").is_file() and (lic / "LICENSES.md").is_file() and (lic / "INDEX.txt").is_file()
+    names = {r["name"].lower() for r in result["components"]}
+    assert {"pyside6_essentials", "shiboken6", "numpy", "opencv-python", "pillow", "pyinstaller"} <= names
+    assert all(r["files"] for r in result["components"]), result["missing"]
+    assert all((lic / f).is_file() for r in result["components"] for f in r["files"])
+    assert ba.scan_onedir(onedir) == []
+
+
+def test_packaged_app_starts_children_without_a_console_window(monkeypatch):
+    """稽核 #4：視窗程式的每個子程式都加上 CREATE_NO_WINDOW（不實際開程式，桌面上不會出現任何視窗）。"""
+    import runpy
+    import subprocess
+    import types
+    seen = []
+
+    def fake_init(self, *args, creationflags=0, **kwargs):
+        self._child_created = False
+        seen.append(creationflags)
+    monkeypatch.setattr(subprocess.Popen, "__init__", fake_init)
+    app = types.ModuleType("character_to_spine_assistant.app")
+    app.main = lambda: [subprocess.Popen(["java", "-version"]), subprocess.Popen(["git"], creationflags=0x200)] and 0
+    monkeypatch.setitem(sys.modules, "character_to_spine_assistant.app", app)
+    with pytest.raises(SystemExit):
+        runpy.run_path(str(ba.ROOT / "packaging" / "launch.py"))
+    no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    assert sys.platform != "win32" or seen == [no_window, no_window | 0x200]

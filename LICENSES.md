@@ -1,0 +1,35 @@
+# Character-to-Spine v1.5.1 第三方元件授權
+
+本文件隨 Assistant 安裝在 `<安裝資料夾>\licenses\LICENSES.md`，也放在發佈資料夾的根目錄。
+
+## 隨程式散布的元件（Assistant 安裝包與可攜版）
+
+授權全文在安裝資料夾的 `licenses\`，清單見同資料夾的 `INDEX.txt`。這些檔案由 `scripts/release/build_assistant.py` 在建置時從建置環境收集，不是手打的。
+
+| 元件 | 授權 | 全文 |
+|---|---|---|
+| Qt 6、PySide6 Essentials、Shiboken6 | LGPLv3（使用的選項；另可選 GPLv2／GPLv3 或 Qt 商業授權） | `LGPL-3.0.txt`、它引用的 `GPL-3.0.txt`；PySide6 wheel 附的 `LicenseRef-Qt-Commercial.txt` |
+| Python 3.12 與它內附的元件（OpenSSL、libffi、zlib、expat 等） | PSF License 與各元件的授權 | `Python-LICENSE.txt` |
+| numpy | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | `numpy-<版本>\` |
+| opencv-python | Apache-2.0；內附第三方元件見 `LICENSE-3RD-PARTY.txt` | `opencv-python-<版本>\` |
+| Pillow | MIT-CMU | `pillow-<版本>\` |
+| PyInstaller bootloader | GPLv2 或更新版本，附允許散布以它建置之程式的例外條款 | `pyinstaller-<版本>\` |
+
+Qt 以動態連結的 DLL 放在 `_internal\PySide6\`，使用者可以換成自己編譯的相容版本（LGPLv3 第 4 節）。PySide6 的 wheel 沒有附 Qt 內部第三方元件（freetype、harfbuzz、libpng、zlib、PCRE2 等）的聲明檔，這份清單請見 https://doc.qt.io/qt-6/licenses-used-in-qt.html。
+
+## 不隨包散布、由使用者自行取得的元件
+
+安裝包與 Skill 安裝包都**不含**下列元件。需要時由使用者在自己的電腦上，從官方網址下載並核對 SHA-256（Assistant 的「環境設定」或 Skill 的 `install.ps1`）。
+
+| 元件 | 從哪裡取得 | 授權 |
+|---|---|---|
+| Spine Skeleton Viewer 3.8.99（Esoteric Software） | https://esotericsoftware.com/files/sv/skeletonViewer-3.8.99.jar（下載頁 https://esotericsoftware.com/spine-skeleton-viewer），SHA-256 `754b7d396ede3d7bba2daf898e601e31e9f6d4b89a8eec75410c0b07c4cddeea` | Esoteric Software 的軟體，官方免費提供下載；內含的 Spine Runtimes 適用 Spine Runtimes License（https://esotericsoftware.com/spine-runtimes-license）。本專案只在本機呼叫，不重新散布 |
+| Java（Eclipse Temurin 17 JRE） | 機器上已有 Java 時沿用；否則下載 https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jre_x64_windows_hotspot_17.0.21.1_2.zip，SHA-256 `739d8f2fd286dc2736d55cc8c9260980baefd275ad48cda242335bb0f08e0795` | GPLv2 with Classpath Exception |
+| MI-GAN 本機補圖模型 `migan_pipeline_v2.onnx` | `install.ps1 -Inpaint` 從 https://huggingface.co/andraniksargsyan/migan（固定 revision `406830d`）下載，SHA-256 `6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b` | 程式與權重皆 MIT（Picsart AI Research） |
+| See-through 程式與模型權重（LayerDiff 3D、Marigold 等） | `install.ps1 -SeeThrough` 從 https://github.com/shitagaki-lab/see-through 取得，權重在第一次分解時下載 | 程式 Apache-2.0；權重為 Open RAIL 系列，細節見 Skill 的 `references/seethrough-licenses.md` |
+| Spine Editor | 本專案不散布、不安裝；`.spine` 專案的建立與編輯需要使用者自己的 Spine 3.8 授權 | Esoteric Software 商業授權 |
+
+## 原則
+
+- 唯一隨包的 `.jar` 是本專案自己的取樣器 `spine38-sampler.jar`，只含本專案程式；執行時連結使用者自行取得的 Viewer jar。
+- 建置腳本會掃描安裝內容：出現第三方 jar、Java、模型權重、金鑰或開發機路徑就失敗。

@@ -21,7 +21,7 @@
 
 | 層 | 看什麼 | 對應本清單 |
 |---|---|---|
-| Technical | JSON 是 Spine 3.8.99 格式、Atlas 與貼圖頁正確、圖片引用齊全 | 第 3 項、第 6 項 |
+| Technical | JSON 是 Spine 3.8.99 格式、Atlas 與貼圖頁正確、圖片引用齊全、交付資料夾完整 | 第 3 項、第 6 項、第 7 項 |
 | Animation | 循環、跳動、部件脫離、腳沉進地面 | 第 1 項 |
 | Visual | 白縫、破洞、雜點、圖層錯位 | 第 1、2、5 項 |
 | Integration | 官方 Viewer 實際載入並播放、同步後顯示最新結果 | 第 6 項 |
@@ -73,6 +73,13 @@
 - `validation_report.json` 或 `c2s viewer validate` 的結果（若輸出資料夾內有 Viewer 截圖或證據檔，逐張看）：角色在畫面中、沒有大面積白色或洋紅方塊、動畫有在動。
 - 沒有 Viewer 證據時判 `BLOCKED` 或 `NOT_TESTED` 並說明，不要以 GIF 代替。
 
+## 7. 交付資料夾（`<輸出資料夾>/deliver/`）
+
+- 只有 `spine/`、`layers/`、`preview/`、原始角色圖、`visual_check.png` 與 `驗收摘要.md`；出現遮罩、`expose/`、`run_state.json`、`history/` 等中間檔判不通過。
+- `驗收摘要.md` 最後的檔案清單和資料夾裡實際的檔案一致。
+- 第 1～6 項有不通過時，`驗收摘要.md` 的第一段就寫出未通過，並指出部位與動畫。寫成全部通過的判不通過。
+- `spine/character.json` 只引用資料夾內的檔案（`character.atlas` 與它列的貼圖頁都在 `spine/`）。
+
 ## 回報格式
 
-逐項列出（1～6 的每個子項）：`通過`／`不通過`／`不確定`／`無法檢查`，並標出四層各自的狀態（PASS／FAIL／BLOCKED／NOT_TESTED），以及證據（檔名、影格、部件、看到什麼）。最後一行寫總結：「全部通過」或「有 N 項不通過」。
+逐項列出（1～7 的每個子項）：`通過`／`不通過`／`不確定`／`無法檢查`，並標出四層各自的狀態（PASS／FAIL／BLOCKED／NOT_TESTED），以及證據（檔名、影格、部件、看到什麼）。最後一行寫總結：「全部通過」或「有 N 項不通過」。

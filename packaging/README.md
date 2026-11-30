@@ -8,11 +8,12 @@
 
 | 檔案 | 作用 |
 |---|---|
-| `launch.py` | PyInstaller 入口，呼叫 `character_to_spine_assistant.app.main` |
+| `launch.py` | PyInstaller 入口：讓每個子程式都帶 `CREATE_NO_WINDOW`（視窗程式呼叫 claude／codex、java、git 時不跳出命令列視窗），再呼叫 `character_to_spine_assistant.app.main` |
 | `assistant.spec` | onedir、無主控台；收進兩個套件、取樣器 jar、Skill 文件；排除 tkinter 與用不到的 Qt 模組、OpenCV ffmpeg、Pillow AVIF |
-| `assistant.iss` | 每使用者安裝（不需管理員），預設 `%LOCALAPPDATA%\Programs\Character-to-Spine Assistant`；解除安裝只刪程式目錄 |
+| `assistant.iss` | 每使用者安裝（不需管理員），預設 `%LOCALAPPDATA%\Programs\Character-to-Spine Assistant`；捷徑的開始位置是「文件\Character-to-Spine」；解除安裝只刪程式目錄，使用者的專案保留 |
+| `licenses/` | LGPLv3 與 GPLv3 全文（取自本機 Git for Windows 附的 FSF 原文）。建置時與 Python、PyInstaller、各套件的授權檔一起放進 onedir 的 `licenses/`，清單與缺少的項目寫在 `licenses/INDEX.txt` |
 
-產物：onedir 在 `build/assistant/dist/Character-to-Spine-Assistant/`；`<out>/` 下有 Portable ZIP、Setup.exe、`assistant_build.json`（大小、秒數、SHA-256）。
+產物：onedir 在 `build/assistant/dist/Character-to-Spine-Assistant/`；`<out>/` 下有 Portable ZIP、Setup.exe、`assistant_build.json`（大小、秒數、SHA-256、授權收集結果）。試建時 `--out` 指到暫存資料夾，不要覆蓋 `output/v<版本>/` 裡保留的安裝包。
 
 ## Bundle 內的固定位置
 
@@ -26,7 +27,9 @@
 
 ## 內容掃描
 
-建置後自動掃描 onedir，連 exe 內嵌的 `.pyc` 也解開。擋下：第三方 `.jar`（取樣器除外）、`java.exe`／`javaw.exe`／`jvm.dll`、模型權重、這台建置機的專案與家目錄路徑；文字檔與本專案模組另擋任何 `C:\Users\…`、`C:\Project\…` 樣式路徑與金鑰樣式字串。第三方 DLL 與模組只擋本機路徑（Qt 的 PEM 字串、PIL 內嵌字型、numpy 的 CI 建置路徑會誤中通用樣式）。
+建置後自動掃描 onedir，連 exe 內嵌的 `.pyc` 也解開。擋下：第三方 `.jar`（取樣器除外）、`java.exe`／`javaw.exe`／`jvm.dll`、模型權重、這台建置機的專案與家目錄路徑；文字檔與本專案模組另擋任何 `C:\Users\…`、`C:\Project\…` 樣式路徑與金鑰樣式字串。第三方 DLL 與模組只擋本機路徑與使用者名稱（Qt 的 PEM 字串、PIL 內嵌字型、numpy 的 CI 建置路徑會誤中通用樣式）。
+
+建好的 onedir、Portable ZIP 或 Skill zip 都可以再用 `scripts/release/scan_paths.py <路徑>...` 單獨掃描。
 
 ## 驗證流程用的替身
 
