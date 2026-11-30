@@ -1,22 +1,40 @@
 # Changelog
 
-## 1.5.1（2026-11-30）— 桌面 Assistant
+## 1.5.1 — 桌面 Assistant 與 Skill 同一版核心
 
-### 新增
-- **Character-to-Spine Assistant（Windows 桌面程式，PySide6）**：開啟或匯入角色、開啟官方 Skeleton Viewer 3.8.99 即時預覽、用滑桿調整動畫參數並同步到同一個 Viewer 行程、局部補圖（替換單一部件）、版本還原、品質檢查、匯出 Spine 3.8.99。發佈為 `Character-to-Spine-Assistant-v1.5.1-Setup.exe`（每使用者安裝，不需管理員）與 `-Portable.zip`；不隨包散布 Skeleton Viewer 與 Java，環境設定視窗從官方下載並核對 SHA-256。
-- **`speed` 動畫參數**：`motion_overrides.<動作>.speed`（0.5～2.0 倍率），只縮放時間軸，數值不變。
-- **Agent Adapter**：新圖片沒有 `parts.json` 時，交給本機的 Claude Code／Codex 依 Skill 產生拆圖資料；沒有可用 Agent 時明確告知下一步，不靜默失敗；Agent 的寫檔權限依 Adapter 規則限制。
+### 給使用者的改變
+- **桌面程式 Character-to-Spine Assistant（Windows）**：開啟或匯入角色、在官方 Skeleton Viewer 3.8.99 即時預覽、用滑桿調整動畫參數、只替換一個部件、版本還原、品質檢查、匯出。安裝檔 `Character-to-Spine-Assistant-v1.5.1-Setup.exe`（每使用者安裝，不需要管理員，不需要 Python）與可攜版 zip。Skill 安裝包改名為 `character-to-spine-v1.5.1.zip`，兩者是同一版核心。
+- **一次套用多個參數**：速度、幅度、頭髮擺動、彈性可以一次改好再套用；只產生一個新版本，Viewer 只重新載入一次，Viewer 視窗不重開。
+- **更新變快**：只改速度時不重算圖片與露出範圍；沒有改到的階段沿用上一次的結果。
+  - 〔待填：最終量測的前後秒數，來源 PERFORMANCE_REPORT.md〕
+  - 懷疑結果沒更新時，`c2s run … --no-cache` 讓每個階段都重做。
+- **只修一個部件**：`c2s prepare --replace <部件>=<圖>`（Assistant 的「替換部件」）只改寫這個部件，其他部件的圖檔不變。會因此露出空白的相鄰部件列在結果裡，由你決定要不要一併更新（`--expand`／「一併更新相鄰部件」）。
+- **共用專案鎖**：同一個角色同時只能有一個寫入者。Assistant 正在處理時，`c2s` 的寫入指令回報 BLOCKED（結束碼 4），不會改到任何檔案；反過來也一樣。不同角色互不影響。
+- **唯讀檢查**：新指令 `c2s check`（Assistant 的「品質檢查」）只看不改；加 `--part`／`--motion` 是只看部分範圍的快速檢查。
+- **精簡的交付資料夾**：`c2s export --to <資料夾>`、Assistant 的「匯出」與 `c2s run` 的結尾都產生同一種資料夾，只有 `spine/`、`layers/`、`preview/`、原圖、總覽圖與一份白話的 `驗收摘要.md`。
+- **動畫參數**：`motion_overrides.<動作>.speed`（0.5～2.0）只改播放速度；幅度、各部位倍率與 `squash` 照舊。
+- **Walk**：原地踏步加上重心左右移、身體傾斜，頭髮與裙擺跟著晚一點擺。
+- **AI 設定**（Assistant）：可選 Claude Code、Codex 或自動，設定逾時與重試次數。第一次把角色圖交給 Claude Code／Codex 前會詢問，不同意就不送；同一張圖的解析結果會快取，不重複呼叫。
+- **一鍵生成可以取消**：在階段之間取消，已完成的階段保留。
+- **安裝**：Assistant 安裝資料夾附第三方授權全文（`licenses\`：LGPLv3、GPLv3、Python 與各套件）；從開始功能表啟動時，新專案預設建在「文件\Character-to-Spine」；解除安裝不刪使用者的專案。Assistant 呼叫外部程式（Claude Code、Codex、Java、git）時不再跳出黑色命令列視窗。
+
+### 移除
+- `--spine-version`：只輸出 Spine 3.8.99，不再需要指定。
+- `c2s export --format`：只有一種格式。
+- 既有專案與既有的日常指令照常可用。
 
 ### 修正
-- **Viewer 同步安全**：多頁 Atlas 還原、精確檔名比對、含空白的路徑、同步歷史上限、匯出寫檔順序（先驗證再發佈）、JSON 原子寫入；版本還原可回到局部補圖前；操作失敗時回到操作前的狀態。
+- Viewer 同步：多頁 Atlas 還原、精確檔名比對、含空白的路徑、同步歷史上限、先驗證再發佈、JSON 原子寫入；發佈中途被終止後重新開啟時回到完整的上一版。
+- 專案鎖改由作業系統管理，程式結束（含被強制結束）就釋放。
 - 曲線細分上限改為層數，與動畫速度無關。
 
-### 驗收
-- 見 `ACCEPTANCE_REPORT.md`（交付資料夾）與 `evidence/SUMMARY.md`。
-
 ### 已知限制
-- 一次參數同步約 47～51 秒，九成時間在重算露出範圍；一鍵生成無法中途取消；局部補圖可能連帶改變相鄰部件的補圖範圍。
-- Spine Editor 的 `.spine` 匯入、儲存、編輯仍為 BLOCKED（只有試用版）。
+- 沒有網格變形（Mesh）、IK 與表情。
+- 原生 `.spine` 專案需要 Spine 3.8 授權；本機只有試用版，維持 BLOCKED。
+- 原圖是跳在半空中的姿勢時，Walk 會變成原地小跳步。
+
+### 驗收
+- 見交付資料夾的 `ACCEPTANCE_REPORT.md`。
 
 ## 1.5.0（2026-11-30）— Spine 3.8.99 輸出、官方 Skeleton Viewer 即時預覽、自主驗收
 

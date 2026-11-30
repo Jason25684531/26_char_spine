@@ -4,17 +4,17 @@
 
 | 項目 | 內容 |
 |---|---|
-| 版本 | **1.5.0**（2026-11-30）：輸出 Spine 3.8.99、官方 Skeleton Viewer 自動開啟與同步 |
-| 用法 | 一條指令 `c2s run <圖片> --viewer`，或在 Codex／Claude Code 對 Skill 說一句話 |
-| 交付 | Spine JSON（3.8.99 格式）＋Atlas＋部件圖片＋分層 PNG＋預覽 GIF＋驗收報告 |
-| 環境 | Windows、Python 3.11 以上；不需要 API Key |
-| 狀態 | v1.5.0 驗收結果見 `docs/acceptance/v1.5.0/ACCEPTANCE_REPORT.md`；以下 v1.4.1 成品與數字保留作為基準 |
+| 版本 | **1.5.1**：桌面程式 Character-to-Spine Assistant 與 Skill 使用同一版核心；一次套用多個參數、只修一個部件、唯讀檢查、精簡的交付資料夾（見 [v1.5.1 改了什麼](#v151-改了什麼)） |
+| 用法 | 美術：安裝 `Character-to-Spine-Assistant-v1.5.1-Setup.exe`。Agent：在 Codex／Claude Code 對 Skill 說一句話。指令：`c2s run <圖片> --resume --viewer` |
+| 交付 | 交付資料夾：Spine 3.8.99 JSON＋Atlas＋貼圖頁、分層 PNG、預覽 GIF、原圖、總覽圖、`驗收摘要.md` |
+| 環境 | Windows；Assistant 不需要安裝 Python，Skill 需要 Python 3.11 以上；不需要 API Key |
+| 狀態 | v1.5.1 驗收結果見交付資料夾的 `ACCEPTANCE_REPORT.md`；以下 v1.4.1 成品與數字保留作為基準 |
 
 | 人（Happy） | 人物 拷贝（Happy） | 转场2（Happy） | 预中奖（Walk） |
 |---|---|---|---|
 | ![人 Happy](docs/img/v1.4.1/c01_happy.gif) | ![人物 拷贝 Happy](docs/img/v1.4.1/c02_happy.gif) | ![转场2 Happy](docs/img/v1.4.1/c03_happy.gif) | ![预中奖 Walk](docs/img/v1.4.1/c04_walk.gif) |
 
-> 預覽 GIF 是 Python 模擬（Python Simulation Preview），不是 Spine 算圖；官方播放請用 Skeleton Viewer 3.8.99（`c2s viewer open`，見[官方 Skeleton Viewer](#官方-skeleton-viewer)）。原生 `.spine` 專案需要完整版 Spine，本機只有試用版，這一項是 BLOCKED；交付的是 Spine 3.8.99 JSON＋Atlas＋圖片。Spine 4.3 輸出不再維護，只保留在 v1.4.1。
+> 預覽 GIF 是 Python 模擬（Python Simulation Preview），不是 Spine 算圖；官方播放請用 Skeleton Viewer 3.8.99（`c2s viewer open`，見[官方 Skeleton Viewer](#官方-skeleton-viewer)）。原生 `.spine` 專案需要使用者自己的 Spine 3.8 授權，本機只有試用版，這一項是 BLOCKED；交付的是 Spine 3.8.99 JSON＋Atlas＋圖片。輸出只有 Spine 3.8.99 一種格式。
 
 ## 目錄
 
@@ -25,13 +25,14 @@
 5. [安裝](#安裝)
 6. [使用](#使用)
 7. [輸出與驗收](#輸出與驗收)
-8. [v1.4.1 成品](#v141-成品)
-9. [v1.4.1 驗收結果](#v141-驗收結果)
-10. [發佈資料夾](#發佈資料夾)
-11. [v1.4.1 改了什麼](#v141-改了什麼)
-12. [限制](#限制)
-13. [文件索引](#文件索引)
-14. [開發者](#開發者)
+8. [v1.5.1 改了什麼](#v151-改了什麼)
+9. [v1.4.1 成品](#v141-成品)
+10. [v1.4.1 驗收結果](#v141-驗收結果)
+11. [發佈資料夾](#發佈資料夾)
+12. [v1.4.1 改了什麼](#v141-改了什麼)
+13. [限制](#限制)
+14. [文件索引](#文件索引)
+15. [開發者](#開發者)
 
 ## 它做什麼
 
@@ -145,8 +146,12 @@ flowchart LR
 
 ## 安裝
 
+**美術（桌面程式）**：執行 `Character-to-Spine-Assistant-v1.5.1-Setup.exe`，不需要系統管理員、不需要 Python。預設裝在 `%LOCALAPPDATA%\Programs\Character-to-Spine Assistant`，從開始功能表啟動時，沒選輸出位置的新專案建在「文件\Character-to-Spine」底下。Skeleton Viewer 與 Java 不在安裝包裡，在「環境設定」按一下就從官方下載並核對。解除安裝不會刪掉你的專案。第三方授權全文在安裝資料夾的 `licenses\`。
+
+**Agent（Skill）**：
+
 ```powershell
-# 1. 產生 Skill 安裝包（在本專案內）
+# 1. 產生 Skill 安裝包（在本專案內）：dist\character-to-spine-v1.5.1.zip，打包後自動掃描內容
 .venv\Scripts\python.exe scripts\release\build_skill.py
 
 # 2. 安裝（不需要系統管理員權限）
@@ -156,10 +161,10 @@ powershell -ExecutionPolicy Bypass -File dist\character-to-spine\install.ps1
 c2s doctor
 ```
 
-拿到的是發佈資料夾時，改用裡面的 zip：
+拿到的是發佈資料夾時，改用裡面的 zip（路徑可以有中文與空白）：
 
 ```powershell
-Expand-Archive 02_Skill\character-to-spine-skill-v1.4.1.zip -DestinationPath skill
+Expand-Archive character-to-spine-v1.5.1.zip -DestinationPath skill
 powershell -ExecutionPolicy Bypass -File skill\character-to-spine\install.ps1
 ```
 
@@ -219,22 +224,25 @@ c2s run hero.png --resume --motion happy,shake  # 再加 Shake
 |---|---|
 | 「加一段原地踏步」 | 加上 Walk |
 | 「加一段左右搖擺」 | 加上 Shake |
-| 「動作更活潑」「頭髮多擺一點」 | 調整幅度後重跑，回報倍率 |
-| 「用 fixed_body.png 取代 body」 | 匯回補畫的部件並重新產生動畫 |
-| 「完成後直接在 Skeleton Viewer 顯示」 | `c2s run … --viewer` |
-| 「讓 Happy 幅度增加 20%，並同步更新預覽」 | 改 `motion_overrides` → `c2s animate` → `c2s export` → `c2s viewer sync`，圖片不變 |
-| 「只修正後髮破圖，完成後更新 Viewer」 | 只動該部件 → `c2s expose` → `c2s export` → `c2s viewer sync` |
-| 「檢查所有動畫…修正後重新驗收」 | `c2s refine`、`c2s validate`、`c2s viewer validate`，修正後重驗 |
-| 「請輸出 Spine 動畫專案」 | 有完整版 Spine 時另存 `.spine`；沒有時回報 BLOCKED，只交付 Spine JSON |
+| 「完成後直接在 Skeleton Viewer 顯示」 | `c2s run … --resume --viewer` |
+| 「Happy 快一點、幅度大 20%、頭髮多擺一點，然後同步」 | 把幾個參數一次寫進 `motion_overrides` → `c2s run … --resume --viewer`，Viewer 只同步一次 |
+| 「用 fixed_hair.png 取代後髮，其他不要動」 | `c2s prepare --replace hair_back=fixed_hair.png`：只改寫這個部件；相鄰部件也要更新時加 `--expand` |
+| 「檢查所有動畫，有問題就修好」 | `c2s check`（唯讀）→ 修正 → 重跑 → 再檢查 |
+| 「回到上一版」 | `c2s viewer sync --restore` |
+| 「把成果交給我」 | `c2s export --to <資料夾>`，只含交付需要的檔案 |
+| 「請輸出 Spine 動畫專案」 | 有 Spine 3.8 授權時另存 `.spine`；沒有時回報 BLOCKED，只交付 Spine JSON |
+
+Claude Code 與 Codex 都能用。角色圖片只在本機處理，只有使用者明確同意後才會交給雲端服務（Codex 的 image_gen；Assistant 第一次把圖交給 Claude Code／Codex 前也會詢問）。同一個角色同時只能有一個寫入者：Assistant 正在處理時，`c2s` 的寫入指令回報 BLOCKED（結束碼 4），不會改到任何檔案。
 
 ### 自己補畫一個部件
 
 ```powershell
-c2s prepare hero.png -w output\hero --replace body=fixed_body.png
-c2s run hero.png -w output\hero --resume
+c2s prepare -w output\hero --replace body=fixed_body.png            # 只改寫 body，重新輸出
+c2s prepare -w output\hero --replace body=fixed_body.png --expand   # 結果的 affected 有相鄰部件時，一併更新它們
+c2s viewer sync -w output\hero
 ```
 
-被取代的部件狀態是 `replaced`，報告會照實標示，不算補圖鏈自動通過。
+已經跑完的角色只會改寫被取代的部件，其他部件的圖檔不變；替換後會露出空白的相鄰部件列在結果的 `affected`。被取代的部件狀態是 `replaced`，報告會照實標示，不算補圖鏈自動通過。
 
 ## 輸出與驗收
 
@@ -273,6 +281,26 @@ python skills\character-to-spine\scripts\summary.py output\hero
 | PASS／FAIL | 量測通過／沒通過 |
 | BLOCKED | 缺少外部條件（Spine 授權、人工補畫），不是程式錯誤 |
 | NOT_TESTED | 沒有測 |
+
+**交給美術或客戶的是交付資料夾**（`c2s run` 結束時產生在 `<工作目錄>\deliver\`，或 `c2s export --to <資料夾>`、Assistant 的「匯出」）：只有 `spine\`、`layers\`、`preview\`、原圖、`visual_check.png` 與 `驗收摘要.md`。摘要的第一段就寫出有沒有未通過的項目，不必再開其他 JSON。
+
+## v1.5.1 改了什麼
+
+| 類別 | 內容 |
+|---|---|
+| 一次套用多個參數 | 速度、幅度、頭髮擺動、彈性可以一次改好再套用，只產生一個新版本，Viewer 只重新載入一次 |
+| 更新變快 | 只改速度時不重算圖片與露出範圍；沒變的階段沿用上一次的結果。〔待填：最終量測的前後秒數〕 |
+| 只修一個部件 | 替換一個部件時，其他部件的圖檔不變；會受影響的相鄰部件列出來，由你決定要不要一併更新（`--expand`） |
+| 共用專案鎖 | Assistant、`c2s` 與 Agent 不會同時改同一個角色；被擋下的一方回報 BLOCKED，什麼都不改 |
+| 唯讀檢查 | `c2s check` 與 Assistant 的「品質檢查」只看不改 |
+| 精簡交付 | 交付資料夾只放美術接手需要的檔案，附一份白話的驗收摘要 |
+| AI 設定 | Assistant 可選 Claude Code、Codex 或自動，設定逾時與重試；第一次送圖前詢問；同一張圖的解析結果會快取 |
+| Walk | 原地踏步加上重心左右移與身體傾斜，頭髮與裙擺跟著晚一點擺 |
+| 生成可取消 | 一鍵生成可以在階段之間取消；已完成的階段保留，下次從中斷處接續 |
+| 移除 | 指定 Spine 版本的選項（只輸出 Spine 3.8.99）與匯出格式的選項（只有一種格式） |
+| 安裝 | Skill 與 Assistant 用同一版核心；安裝包附第三方授權全文；Assistant 呼叫外部程式時不再跳出黑色命令列視窗 |
+
+完整內容見 [CHANGELOG.md](CHANGELOG.md)。
 
 ## v1.4.1 成品
 
@@ -398,8 +426,9 @@ Character-to-Spine-Deliverables-v1.4.1/
 ## 限制
 
 - 補圖只對交付的動畫有效；改動作要重算露出圈。
-- 沒有表情、手肘膝蓋與網格變形；裙襬與頭髮只有整塊旋轉與縮放。
-- 沒有完整版 Spine，`.spine` 的建立與 Editor 內可編輯性無法驗證。
+- 沒有表情、IK、手肘膝蓋與網格變形（Mesh）；裙襬與頭髮只有整塊旋轉與縮放。
+- 原生 `.spine` 專案需要 Spine 3.8 授權；本機只有試用版，`.spine` 的建立與 Editor 內可編輯性無法驗證。
+- 原圖是跳在半空中的姿勢時，Walk 會變成原地小跳步。
 - Codex 生圖會重畫整張圖、和原圖對不齊，7 次嘗試都沒有採用（K-81）。
 - 三個部件使用程式產生的覆寫圖（[DECISIONS.md](docs/DECISIONS.md) D-101）；覆寫圖只有平滑的顏色延伸，沒有紋理。
 - 03_cyber_gambler 需要人工修圖，或把右手拆成前後兩段。
