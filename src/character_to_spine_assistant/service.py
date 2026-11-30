@@ -371,16 +371,7 @@ def get_params(workdir):
             for m in (_motions(wd) or ["idle", "happy"])}
 
 
-def _write_overrides(wd, ov):
-    """只寫工作目錄內的 parts.json，並讓它比 source 記的來源新（prepare 才不會要求重跑 analyze）。
-    不寫 source：專案被複製或搬移後它是別的專案的絕對路徑，寫進去會改到原專案。"""
-    doc = load_json(wd / "parts.json")
-    src = Path(doc["source"]) if doc.get("source") else None
-    t = src.stat().st_mtime if src and src.exists() and src.resolve() != (wd / "parts.json").resolve() else None
-    doc["motion_overrides"] = ov
-    save_json(wd / "parts.json", doc)
-    if t is not None and (wd / "parts.json").stat().st_mtime <= t:  # 檔案系統時間解析度不足時明確拉開
-        os.utime(wd / "parts.json", (t + 1, t + 1))
+_write_overrides = incremental.write_overrides
 
 
 @_safe

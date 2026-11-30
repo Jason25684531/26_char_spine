@@ -7,12 +7,13 @@
 """
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
 from pathlib import Path
 
-from . import exposure, gen_repair, inpaint, load_json, save_json, spine_exporter
+from . import C2SError, NeedsInput, exposure, gen_repair, inpaint, load_json, save_json, spine_exporter
 from .animation_builder import build_animations
 
 RECORD = "incremental.json"
@@ -146,3 +147,35 @@ def update(workdir, progress=None, cancelled=None, no_cache=False, motions=None)
         rec[stage] = _components(wd, stage, motions)  # 寫完之後的內容：下次比對用
         save_json(wd / RECORD, {"stages": rec})
     return {"status": "ok", "steps": steps, "redone": redone}
+
+
+def write_overrides(wd, ov):
+    """只寫工作目錄內的 parts.json，並讓它比 source 記的來源新（prepare 才不會要求重跑 analyze）。
+    不寫 source：專案被複製或搬移後它是別的專案的絕對路徑，寫進去會改到原專案。"""
+    wd = Path(wd)
+    doc = load_json(wd / "parts.json")
+    src = Path(doc["source"]) if doc.get("source") else None
+    t = src.stat().st_mtime if src and src.exists() and src.resolve() != (wd / "parts.json").resolve() else None
+    doc["motion_overrides"] = ov
+    save_json(wd / "parts.json", doc)
+    if t is not None and (wd / "parts.json").stat().st_mtime <= t:  # 檔案系統時間解析度不足時明確拉開
+        os.utime(wd / "parts.json", (t + 1, t + 1))
+
+
+def update_from_source(workdir, no_cache=False):
+    """c2s update：把正式 parts.json（圖片旁那份）的 motion_overrides 帶進工作目錄，只重做受影響的階段。
+    只看 motion_overrides：正式檔的其他修改（部件、圖層順序）要 c2s run --resume 才會生效。"""
+    from .analyzer import check_motion_overrides
+    wd = Path(workdir)
+    if not (wd / "animations.json").exists() or not (wd / "spine" / "character.json").exists():
+        raise NeedsInput("這個工作目錄還沒有完整跑過，請先執行 c2s run <圖片> --resume")
+    doc = load_json(wd / "parts.json")
+    src = Path(doc.get("source") or wd / "parts.json")
+    ov = (load_json(src) if src.exists() else doc).get("motion_overrides", {})
+    errors = check_motion_overrides(ov)
+    if errors:
+        raise C2SError("；".join(errors))
+    if ov != doc.get("motion_overrides", {}):
+        write_overrides(wd, ov)
+    return {**update(wd, no_cache=no_cache), "motion_overrides": ov,
+            "note": "只套用了 motion_overrides，沒有重做品質修正與驗收報告；交付前執行 c2s run <圖片> --resume"}

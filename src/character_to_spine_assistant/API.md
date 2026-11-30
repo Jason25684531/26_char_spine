@@ -42,7 +42,7 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 | `speed_note(workdir, motion, speed)` | 這個速度會讓動畫短於品質檢查下限（`validator.HAPPY_MIN_SECONDS`）時回提示文字，否則回空字串；UI 顯示在速度滑桿下方 |
 | `check(workdir)` | validate ＋ viewer validate；`checks: [{name, status, detail}]`；不改素材 |
 | `restore(workdir)` | Viewer 回到上一個發佈版本，參數一起回到該版；那一版有工作目錄紀錄時 layers/、metadata.json 等一起放回（之後套用參數不會把補的圖帶回來）。放回後已發佈的 spine/images 與 layers/ 仍有像素不同的部件時回 `warning`，`message`「只還原了 Viewer 顯示，圖層仍是新版：…」；`params` 為還原後的參數 |
-| `export_assets(workdir, dest)` | 複製 spine/（JSON、Atlas、貼圖頁、images/）、layers/、validation_report.json 到 `dest/<角色名>/`；回 `{status, message, path, files}`。UI 完成後顯示 `path` 並提供「開啟資料夾」 |
+| `export_assets(workdir, dest)` | 產生精簡交付資料夾 `dest/<角色名>/`（核心 `deliver`，與 `c2s export --to` 相同：spine/、layers/、preview/、原圖、總覽圖、`驗收摘要.md`）；回 `{status, message, path, files}`。UI 完成後顯示 `path` 並提供「開啟資料夾」 |
 
 ## Viewer
 

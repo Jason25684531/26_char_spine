@@ -10,7 +10,7 @@ from . import C2SError, NeedsInput, ProjectBusy, __version__, pipeline, project_
 from .analyzer import analyze
 from .doctor import doctor
 from .animation_builder import MOTIONS, build_animations, parse_motions
-from . import gen_repair
+from . import gen_repair, incremental
 from .image_processor import ENGINES, prepare
 from .preview import write_previews
 from .deliver import deliver
@@ -105,6 +105,10 @@ def _parser():
     s.add_argument("action", choices=["open", "sync", "validate", "close"])
     s.add_argument("--restore", action="store_true", help="sync：回到上一個發佈版本")
 
+    s = cmd("update", "只套用動畫參數：讀正式 parts.json 的 motion_overrides，沒受影響的階段沿用（只改速度約 1 秒）；不含品質修正與驗收")
+    s.add_argument("--viewer", action="store_true", help="完成後同步到官方 Skeleton Viewer（沒開就開啟）")
+    s.add_argument("--no-cache", action="store_true", help="動畫、露出圈、輸出全部重做")
+
     s = cmd("run", "一次跑完整個流程", "required")
     s.add_argument("--motion", default="happy", type=_motions, help="idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
     s.add_argument("--parts")
@@ -166,6 +170,9 @@ def _dispatch(a, wd):
         return build_animations(wd, a.motion)
     if a.command == "expose":
         return expose(wd, cache=not a.no_cache)
+    if a.command == "update":
+        out = incremental.update_from_source(wd, a.no_cache)
+        return {**out, "viewer": pipeline._open_viewer(wd)} if a.viewer else out
     if a.command == "export":
         out = export(wd, spine_exe=a.spine_exe)
         return {**out, "deliver": deliver(wd, a.to)} if a.to else out

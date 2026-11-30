@@ -223,3 +223,29 @@ def test_pack_output_matches_a_fresh_pack(tmp_path):
     atlas.pack(tmp_path / "b", ["x", "y"])
     read = lambda d: [(d / f).read_bytes() for f in ("character.png", "character.atlas")]
     assert read(tmp_path / "a") == read(tmp_path / "a2") and read(tmp_path / "a")[0] != read(tmp_path / "b")[0]
+
+
+def test_cli_update_takes_overrides_from_the_source_file_and_redoes_only_what_changed(workcopy, tmp_path, capsys):
+    from character_to_spine import cli
+    w = workcopy("synth_b")
+    doc = load_json(w / "parts.json")
+    src = tmp_path / "official.parts.json"  # 正式檔在別處：update 只讀它
+    save_json(src, doc)
+    save_json(w / "parts.json", {**doc, "source": str(src)})
+    assert cli.main(["update", "-w", str(w)]) == 0  # 建立紀錄
+    before, happy = _digest(w), load_json(w / "animations.json")["happy"]
+    save_json(src, {**doc, "motion_overrides": {"happy": {"speed": 1.25}}})
+    official = src.read_bytes()
+    capsys.readouterr()
+    assert cli.main(["update", "-w", str(w)]) == 0
+    out = capsys.readouterr().out
+    import json as _json
+    assert _json.loads(out)["steps"]["expose"]["status"] == "reused" and src.read_bytes() == official
+    assert load_json(w / "parts.json")["motion_overrides"] == {"happy": {"speed": 1.25}}
+    assert duration(load_json(w / "animations.json")["happy"]) == pytest.approx(duration(happy) / 1.25, abs=1e-3)
+    after = _digest(w)
+    assert {k for k in before if before[k] != after[k]} == {"spine/character.json"}
+
+    save_json(src, {**doc, "motion_overrides": {"happy": {"speed": 9}}})  # 超出範圍：不寫入、不重算
+    assert cli.main(["update", "-w", str(w)]) == 1
+    assert load_json(w / "parts.json")["motion_overrides"] == {"happy": {"speed": 1.25}} and _digest(w) == after
