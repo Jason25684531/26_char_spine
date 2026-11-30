@@ -1,0 +1,162 @@
+"""一條指令建出 Assistant 的交付物：PyInstaller onedir → 內容掃描 → Portable ZIP → Inno Setup → SHA-256。
+
+python scripts/release/build_assistant.py [--out output/v<版本>]
+  → <out>/Character-to-Spine-Assistant-v<版本>-Portable.zip
+  → <out>/Character-to-Spine-Assistant-v<版本>-Setup.exe（找不到 ISCC 時標 BLOCKED，仍交付 ZIP）
+  → <out>/assistant_build.json（大小、建置秒數、雜湊、Setup 狀態）
+onedir 留在 build/assistant/dist/Character-to-Spine-Assistant/。驗證流程時可設 C2S_BUILD_PATH 指向替身套件（見 packaging/README.md）。
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_gate import ABS_PATH, OWN_JARS, SECRET, TEXT  # noqa: E402
+
+NAME = "Character-to-Spine-Assistant"
+FORBIDDEN_FILES = {"java.exe", "javaw.exe", "jvm.dll"}
+WEIGHTS = (".safetensors", ".onnx", ".ckpt", ".pt", ".pth", ".gguf")
+BINARY = (".dll", ".pyd", ".exe")
+OWN_MODULES = ("character_to_spine", "launch")
+
+
+def version():
+    from character_to_spine import __version__
+    return __version__
+
+
+def machine_paths():
+    """這台建置機的專案與家目錄路徑；出現在 binaries 裡才算洩漏（第三方 DLL 本來就帶著別人 CI 的路徑）。"""
+    paths = {str(ROOT), str(Path.home())}
+    return [p for s in paths for p in (s, s.replace("\\", "/"), s.replace("\\", "\\\\"))]
+
+
+def _bytes_patterns(paths):
+    return [re.compile(re.escape(p.encode(enc)), re.I) for p in paths for enc in ("utf-8", "utf-16-le")]
+
+
+def _pyz_entries(exe):
+    """onedir 的 .pyc 都壓在 exe 尾端的 PKG→PYZ 裡，要解開才看得到 co_filename 之類的字串。"""
+    from PyInstaller.archive.readers import PKG_ITEM_PYZ, CArchiveReader
+    pkg = CArchiveReader(str(exe))
+    for name, entry in pkg.toc.items():
+        if entry[-1] == PKG_ITEM_PYZ:
+            pyz = pkg.open_embedded_archive(name)
+            for mod in pyz.toc:
+                data = pyz.extract(mod, raw=True)
+                if data:
+                    yield f"{exe.name}!/{name}/{mod}", data
+        elif entry[-1] in ("s", "m", "M"):  # 進入點腳本與 bootstrap 模組
+            yield f"{exe.name}!/{name}", pkg.extract(name)
+
+
+def scan_onedir(onedir, extra_paths=()):
+    """回傳問題清單；空的就是乾淨。規則同 release_gate.scan_zip，另加 Java、權重與 exe 內嵌的 .pyc。"""
+    onedir = Path(onedir)
+    local = _bytes_patterns([*machine_paths(), *extra_paths])
+    abs_bytes = re.compile(ABS_PATH.pattern.encode(), re.I)
+    problems = []
+
+    def check_bytes(label, data, strict):
+        """strict（文字檔、本專案模組）：任何開發機路徑樣式與金鑰樣式都擋。第三方的 DLL／模組只擋這台機器的路徑：
+        Qt 的 PEM 解析字串、PIL 內嵌字型的 base64、numpy 的 CI 建置路徑都會誤中通用樣式（實測）。"""
+        if any(p.search(data) for p in local) or (strict and abs_bytes.search(data)):
+            problems.append(f"{label} 含有開發機的絕對路徑")
+        if strict and SECRET.search(data.decode("latin-1")):
+            problems.append(f"{label} 含有金鑰樣式的字串")
+
+    for f in sorted(p for p in onedir.rglob("*") if p.is_file()):
+        rel, low = f.relative_to(onedir).as_posix(), f.name.lower()
+        if low.endswith(".jar") and f.name not in OWN_JARS:
+            problems.append(f"不得包含第三方 jar：{rel}")
+        elif low in FORBIDDEN_FILES or "/jre/" in f"/{rel.lower()}" or "/jdk" in f"/{rel.lower()}":
+            problems.append(f"不得包含 Java 執行環境：{rel}")
+        elif low.endswith(WEIGHTS):
+            problems.append(f"不得包含模型權重：{rel}")
+        elif low.endswith(TEXT):
+            check_bytes(rel, f.read_bytes(), strict=True)
+        elif low.endswith(BINARY + (".pyc",)):
+            check_bytes(rel, f.read_bytes(), strict=False)
+    exe = onedir / f"{NAME}.exe"
+    if exe.exists():
+        for label, data in _pyz_entries(exe):
+            mod = label.rsplit("/", 1)[-1]
+            check_bytes(label, data, strict=mod.startswith(OWN_MODULES) or "PYZ" not in label)
+    return problems
+
+
+def iscc_path():
+    found = shutil.which("ISCC")
+    if found:
+        return Path(found)
+    local = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe"
+    return local if os.environ.get("LOCALAPPDATA") and local.exists() else None
+
+
+def build_setup(onedir, out, ver, iscc=None):
+    """回傳 (狀態, Setup.exe 路徑或 BLOCKED 原因)。"""
+    iscc = iscc or iscc_path()
+    if iscc is None:
+        return "BLOCKED", "找不到 Inno Setup 6 的 ISCC.exe（PATH 與 %LOCALAPPDATA%\\Programs\\Inno Setup 6），只交付 Portable ZIP"
+    r = subprocess.run([str(iscc), "/Q", f"/DAppVersion={ver}", f"/DSourceDir={onedir}", f"/DOutputDir={out}",
+                        str(ROOT / "packaging" / "assistant.iss")], capture_output=True, text=True, errors="replace")
+    setup = Path(out) / f"{NAME}-v{ver}-Setup.exe"
+    if r.returncode or not setup.exists():
+        return "BLOCKED", f"ISCC 失敗（{r.returncode}）：{(r.stdout + r.stderr).strip()[-300:]}"
+    return "PASS", setup
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def dir_size(path):
+    return sum(p.stat().st_size for p in Path(path).rglob("*") if p.is_file())
+
+
+def main(argv=None):
+    ver = version()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=str(ROOT / "output" / f"v{ver}"))
+    a = ap.parse_args(argv)
+    out, work = Path(a.out).resolve(), ROOT / "build" / "assistant"
+    out.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    subprocess.run([sys.executable, "-m", "PyInstaller", str(ROOT / "packaging" / "assistant.spec"), "--noconfirm", "--clean",
+                    "--distpath", str(work / "dist"), "--workpath", str(work / "work")], check=True)
+    onedir = work / "dist" / NAME
+    t_pyi = time.time() - t0
+    if problems := scan_onedir(onedir):
+        print("內容掃描 FAIL：\n" + "\n".join(problems))
+        return 2
+    zip_path = Path(shutil.make_archive(str(out / f"{NAME}-v{ver}-Portable"), "zip", onedir.parent, onedir.name))
+    with zipfile.ZipFile(zip_path) as z:
+        assert f"{NAME}/{NAME}.exe" in z.namelist(), "Portable ZIP 缺少主程式"
+    status, setup = build_setup(onedir, out, ver)
+    report = {"version": ver, "seconds": {"pyinstaller": round(t_pyi), "total": round(time.time() - t0)},
+              "onedir_bytes": dir_size(onedir), "scan": "PASS",
+              "portable": {"file": zip_path.name, "bytes": zip_path.stat().st_size, "sha256": sha256(zip_path)},
+              "setup": ({"status": status, "file": setup.name, "bytes": setup.stat().st_size, "sha256": sha256(setup)}
+                        if status == "PASS" else {"status": status, "reason": setup})}
+    (out / "assistant_build.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.exit(main())

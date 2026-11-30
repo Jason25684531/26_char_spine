@@ -4,13 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "character-to-spine"
-version = "1.5.0"
+version = "1.5.1"
 description = "2D 角色圖片 → 分層 PNG → Spine 骨架與動畫"
 requires-python = ">=3.11"
 dependencies = ["numpy", "Pillow", "opencv-python"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+assistant = ["PySide6-Essentials"]
 
 [project.scripts]
 c2s = "character_to_spine.cli:main"

@@ -302,6 +302,14 @@ def _animation(rig, motion, tuning=None, overrides=None):
         # 抱在身上的道具（掛在身體下）不適用：身體傾斜時它要跟著傾斜，否則會在懷裡轉動
         f = rotations[prop][1] if rotations.get(prop) else 1.0
         bones[prop]["rotate"] = _keys([(t, v * (PROP_TILT * f - 1)) for t, v in frames], CHANNELS["rotate"])
+    speed = min(2.0, max(0.5, over.get("speed", 1.0)))
+    if speed != 1.0:  # 只縮時間軸：關鍵格時間與曲線的時間控制點（每 4 個數的第 1、3 個）除以 speed，數值不變
+        for keys in (k for tls in bones.values() for k in tls.values()):
+            for key in keys:
+                if "time" in key:
+                    key["time"] = round(key["time"] / speed, 4)
+                if "curve" in key:
+                    key["curve"] = [round(n / speed, 4) if i % 2 == 0 else n for i, n in enumerate(key["curve"])]
     return {"bones": bones}
 
 

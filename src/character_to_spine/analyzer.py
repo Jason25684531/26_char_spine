@@ -158,8 +158,11 @@ def check_motion_overrides(ov):
             errors.append(f"motion_overrides 的動作 {motion} 不存在（可用：{', '.join(MOTIONS)}）")
             continue
         for key, v in (table.items() if isinstance(table, dict) else [("?", None)]):
-            if key not in ("energy", "squash") and key not in ROLES:
-                errors.append(f"motion_overrides.{motion} 的 {key} 不是 energy、squash 或部件 role（{', '.join(ROLES)}）")
+            if key == "speed":  # 動畫速度：animation_builder 把關鍵格時間除以它
+                if not _num(v) or not 0.5 <= v <= 2.0:
+                    errors.append(f"motion_overrides.{motion}.speed 必須是 0.5～2.0 的倍率")
+            elif key not in ("energy", "squash") and key not in ROLES:
+                errors.append(f"motion_overrides.{motion} 的 {key} 不是 energy、squash、speed 或部件 role（{', '.join(ROLES)}）")
             elif not _num(v) or not OVERRIDE_RANGE[0] <= v <= OVERRIDE_RANGE[1]:
                 errors.append(f"motion_overrides.{motion}.{key} 必須是 0～2.5 的倍率")
     return errors

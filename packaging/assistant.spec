@@ -1,0 +1,39 @@
+# PyInstaller：Character-to-Spine Assistant（onedir、視窗程式）。由 scripts/release/build_assistant.py 呼叫。
+# Bundle 內固定位置（sys._MEIPASS = <安裝目錄>/_internal）：
+#   character_to_spine/tools/spine38-sampler.jar
+#   skill/SKILL.md、skill/references/*.md      （Agent Adapter 讀 parts-format.md）
+import os
+import sys
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+ROOT = Path(SPECPATH).parent
+SKILL = ROOT / "skills" / "character-to-spine"
+# C2S_BUILD_PATH：驗證打包流程時放替身套件的資料夾，排在 src 前面；正式建置不設
+PATHEX = [p for p in (os.environ.get("C2S_BUILD_PATH"), str(ROOT / "src")) if p]
+sys.path[:0] = PATHEX  # collect_submodules 在 Analysis 之前執行，要先看得到這兩個套件
+
+datas = [(str(SKILL / "SKILL.md"), "skill"), (str(SKILL / "references" / "*.md"), "skill/references")]
+datas += collect_data_files("character_to_spine", includes=["tools/spine38-sampler.jar"])
+datas += collect_data_files("character_to_spine_assistant", excludes=["**/*.md", "**/__pycache__/*"])
+hidden = collect_submodules("character_to_spine") + collect_submodules("character_to_spine_assistant")
+
+# Essentials 版本身沒有 WebEngine／3D，列出來是防止日後換成完整 PySide6 時被帶進來
+EXCLUDES = ["tkinter", "_tkinter", "unittest", "pydoc_data", "pytest", "matplotlib", "scipy", "pandas", "torch", "IPython",
+            "PySide6.Qt3DCore", "PySide6.Qt3DRender", "PySide6.Qt3DInput", "PySide6.Qt3DLogic", "PySide6.Qt3DAnimation",
+            "PySide6.Qt3DExtras", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
+            "PySide6.QtWebChannel", "PySide6.QtWebSockets", "PySide6.QtQuick", "PySide6.QtQuick3D", "PySide6.QtQuickWidgets",
+            "PySide6.QtQuickControls2", "PySide6.QtQml", "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets",
+            "PySide6.QtCharts", "PySide6.QtDataVisualization", "PySide6.QtPdf", "PySide6.QtPdfWidgets", "PySide6.QtDesigner",
+            "PySide6.QtHelp", "PySide6.QtSql", "PySide6.QtTest", "PySide6.QtBluetooth", "PySide6.QtPositioning",
+            "PySide6.QtSensors", "PySide6.QtSerialPort", "PySide6.QtNfc", "PySide6.QtOpenGL", "PySide6.QtOpenGLWidgets"]
+
+a = Analysis([str(ROOT / "packaging" / "launch.py")], pathex=PATHEX, datas=datas, hiddenimports=hidden,
+             excludes=EXCLUDES, noarchive=False)
+# 核心與 Assistant 不讀寫影片、不用 AVIF：拿掉 OpenCV 的 ffmpeg（39 MB）與 Pillow 的 AVIF 外掛（7.5 MB）
+a.binaries = [b for b in a.binaries if not Path(b[0]).name.startswith(("opencv_videoio_ffmpeg", "_avif"))]
+pyz = PYZ(a.pure)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Character-to-Spine-Assistant", console=False,
+          upx=False, debug=False, strip=False)
+coll = COLLECT(exe, a.binaries, a.datas, upx=False, name="Character-to-Spine-Assistant")
