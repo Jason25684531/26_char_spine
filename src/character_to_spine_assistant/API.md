@@ -96,7 +96,7 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 | `make_parts(image, workdir=None, hint="", which=None, timeout=600, model=None, retries=0, refresh=False)` | Agent 只讀圖、從標準輸出回 parts.json 內容 → 在暫存資料夾以核心 analyze 驗證 → 本機寫 `<圖片>.parts.json` 並存入解析快取。`which`：None＝自動（依序嘗試可用的）；指定時只用它，失敗不改用另一家。快取命中不呼叫 Agent；`refresh=True`（「重新解析」）略過快取。逾時立即停止、不自動重試。沒有輸出或沒通過驗證＝FAIL，舊檔不動；超出支援範圍時訊息寫出原因。回 `{status, message, next, parts_file, workdir, agent, agent_calls（含失敗重試）, cache: hit/miss, detail（給進階紀錄）}` |
 | `adjust_motion(workdir, text, which=None, timeout=300, motion=None)` | `motion`＝介面選取的動畫，需求沒點名其他動畫時只改它。請 Agent 把描述換成參數，不寫檔；`{status, message, changes（[{motion, name, value（夾在範圍內）}]）, updates, agent, agent_calls}`。也接受 `model`、`retries`。之後由 UI 呼叫 `apply_params(changes=updates)` |
 
-提示（含使用者輸入與圖片路徑）一律從 stdin 送入：`claude -p …`、`codex exec … -`；兩個 Agent 都沒有寫入權限：Claude `--allowedTools Read`、拒絕 Bash／Edit／Write／NotebookEdit；Codex `--sandbox read-only`、圖片以 `-i` 附件交給它。argv 只有必要的參數（`--add-dir`、`-C`、`-i <圖片>`、`--model`／`-m`），子行程不開命令列視窗（`CREATE_NO_WINDOW`）。路徑含 `& | < > ^ % "` 或換行時直接回 FAIL，請使用者把圖片移到名稱單純的資料夾（npm 安裝的 `.cmd` 會經過 cmd.exe）。
+提示（含使用者輸入與圖片路徑）一律從 stdin 送入：`claude -p …`、`codex exec … -`；兩個 Agent 都沒有寫入權限：Claude 拒絕 Bash／Edit／Write／NotebookEdit；Codex `--sandbox read-only`、圖片以 `-i` 附件交給它。每次呼叫都在新的暫存資料夾執行：`make_parts` 只放進這張圖的複本（提示裡的路徑換成複本），Claude 只能 `Read(./**)`（只給 `Read` 實測讀得到整顆硬碟）；`adjust_motion` 的資料夾是空的，Claude 連 Read 都拒絕。送圖前檢查同意：沒同意過的 Agent 不送（自動選擇時跳過它，全部沒同意回 BLOCKED 並說明）。argv 只有必要的參數（`-C`、`-i <圖片>`、`--model`／`-m`），子行程不開命令列視窗（`CREATE_NO_WINDOW`）。路徑含 `& | < > ^ % "` 或換行時直接回 FAIL，請使用者把圖片移到名稱單純的資料夾（npm 安裝的 `.cmd` 會經過 cmd.exe）。
 
 ## 已知限制
 
