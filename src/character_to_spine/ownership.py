@@ -258,7 +258,7 @@ def build(rgba, parts, hints, layer_sets):
         if not got.any():
             continue
         base = (owner == qi) & ~moved
-        n_lab, lab = cv2.connectedComponents((cover[qi] | base | got).astype(np.uint8))
+        _, lab = cv2.connectedComponents((cover[qi] | base | got).astype(np.uint8))
         keep = np.unique(lab[base & (lab > 0)])
         back = got & ~np.isin(lab, keep[keep > 0])
         owner[back] = hint[back]
@@ -270,7 +270,7 @@ def build(rgba, parts, hints, layer_sets):
     hole_max = max(6, round(HOLE_FRAC * int(fg.sum())))
     ring_k = np.ones((3, 3), np.uint8)
     for qi in range(len(names) - 1):
-        n_lab, lab, stats, _ = cv2.connectedComponentsWithStats(((owner == qi) & fg).astype(np.uint8))
+        _, lab, stats, _ = cv2.connectedComponentsWithStats(((owner == qi) & fg).astype(np.uint8))
         for c in np.nonzero(stats[1:, cv2.CC_STAT_AREA] <= hole_max)[0] + 1:
             x, y, bw, bh = stats[c, :4]
             y0, x0, y1, x1 = max(0, y - 1), max(0, x - 1), y + bh + 1, x + bw + 1
@@ -390,6 +390,31 @@ def from_masks(rgba, parts, masks):
             "unresolved": {}}
 
 
+ENCLOSED_MIN = 12  # 封閉區塊至少這麼多像素才提示：再小的是反鋸齒縫，不是眼睛或蕾絲孔
+
+
+def enclosed_behind(owner, names):
+    """每個部件看得見的範圍裡，被它整圈包住、卻歸給排在它後面的部件的區塊（例如臉上的眼嘴歸給後髮，或蕾絲的鏤空孔）。
+    owner：每個像素屬於 names 的第幾個（由後到前，-1＝沒有歸屬）。回傳 [{part, owner, px, regions, bbox}]，每對部件一筆。
+    只提示：幾何上分不出鏤空與歸屬錯誤（K-78），不改歸屬。"""
+    out = []
+    for i, part in enumerate(names):
+        n, lab = cv2.connectedComponents((~np.pad(owner == i, 1)).astype(np.uint8), connectivity=4)
+        holes = np.where(lab[1:-1, 1:-1] == lab[0, 0], 0, lab[1:-1, 1:-1])  # 連到圖外的是外面，不是洞
+        found = {}
+        for j in range(i):
+            ids, counts = np.unique(holes[(owner == j) & (holes > 0)], return_counts=True)
+            ids = ids[counts >= ENCLOSED_MIN]
+            if len(ids):
+                found[j] = np.isin(holes, ids) & (owner == j)
+        for j, region in found.items():
+            ys, xs = np.nonzero(region)
+            out.append({"part": part, "owner": names[j], "px": int(region.sum()),
+                        "regions": int(len(np.unique(holes[region]))),
+                        "bbox": [int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)]})
+    return out
+
+
 def _palette(n):
     hsv = np.zeros((1, max(n, 1), 3), np.uint8)
     hsv[0, :, 0] = (np.arange(max(n, 1)) * 180 * 0.618) % 180  # 黃金比例取色相：相鄰索引顏色差很多
@@ -403,7 +428,8 @@ def write(wd, own, evidence):
     out = wd / "masks"
     out.mkdir(exist_ok=True)
     for old in out.glob("*.png"):
-        old.unlink()
+        if not old.name.endswith(".exposed.png"):  # 露出圈歸 expose 管：重跑 prepare 匯入生成圖時還要用上一次的圈（D-97）
+            old.unlink()
     names = own["names"]
     index = np.where(own["owner"] >= 0, own["owner"] + 1, 0).astype(np.uint8)
     index[own["unknown"]] = UNKNOWN

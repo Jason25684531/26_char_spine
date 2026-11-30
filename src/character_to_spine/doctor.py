@@ -46,6 +46,21 @@ def seethrough_checks(hw=None):
     return out
 
 
+def inpaint_checks():
+    """本機補圖模型（露出圈補圖鏈的第 4 個來源）：沒有也能跑，只是跳過這個來源。"""
+    import hashlib
+    from . import inpaint
+    h = inpaint.home()
+    if inpaint.missing(h):
+        return [_check("本機補圖模型", "NOT_TESTED", f"未安裝（{h}）：露出圈補圖鏈跳過這個來源",
+                       "執行 Skill 資料夾內的 install.ps1 -Inpaint（MI-GAN，只用 CPU，約 170 MB）")]
+    sha = hashlib.sha256((h / inpaint.MODEL).read_bytes()).hexdigest()
+    if sha != inpaint.MODEL_SHA256:
+        return [_check("本機補圖模型", "FAIL", f"{h / inpaint.MODEL} 的 SHA-256 與官方檔案不同（{sha[:16]}）",
+                       "重新執行 install.ps1 -Inpaint 下載")]
+    return [_check("本機補圖模型", "PASS", f"MI-GAN（{h}，SHA-256 {sha[:16]}）")]
+
+
 def doctor(run=_run, which=shutil.which, spine=None):
     checks = []
     v = sys.version.split()[0]
@@ -99,6 +114,7 @@ def doctor(run=_run, which=shutil.which, spine=None):
                          "執行 Skill 資料夾內的 install.ps1"))
 
     checks += seethrough_checks()
+    checks += inpaint_checks()
 
     shared = shared_runtime() / ".venv"
     here = Path(sys.prefix)

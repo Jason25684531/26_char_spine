@@ -19,6 +19,7 @@ HAPPY_MIN_SECONDS = 2.0
 
 FOOT_SINK_MAX = 0.2   # 腳低於初始位置的上限（角色高度的 %）
 LOOP_JUMP_MAX = 0.5   # 循環最後一格到第一格，任何骨頭的位置跳動上限（角色高度的 %）
+ORDER = ("FAIL", "BLOCKED", "NOT_TESTED", "PASS")  # 由差到好：整體與逐動作的結論都取最差的一項
 
 
 def stress(wd):
@@ -79,7 +80,7 @@ def validate(workdir):
     add("slots", p, f"{len(slots)} 個插槽都對應到骨頭與附件")
 
     p = []
-    for slot_name, atts in skin.items():
+    for atts in skin.values():
         for att_name, att in atts.items():
             img_path = wd / "spine" / "images" / f"{att.get('path', att_name)}.png"
             if not img_path.exists():
@@ -144,7 +145,7 @@ def validate(workdir):
                        not (unsure or waiting) and "全部目視通過：" + ", ".join(seen)]))})
 
     # 補圖只補了交付動畫會露出的那一圈：動畫或圖層順序和當時不同，這份補圖就沒有驗證過
-    scope = meta.get("exposure_scope")
+    scope, changed = meta.get("exposure_scope"), []
     if scope is not None and (wd / "animations.json").exists():
         now = scope_fingerprint(wd)
         changed = sorted(n for n in set(scope) | set(now) if scope.get(n) != now.get(n))
@@ -166,16 +167,16 @@ def validate(workdir):
                        "detail": "畫面上看不到、沒有骨頭也沒有動畫的必要部件：" + ", ".join(meta["absent"]) + "（可選擇補畫，見 repair_tasks.md）"})
 
     qpath = wd / "quality" / "quality_report.json"
+    q = load_json(qpath) if qpath.exists() else None
     st = stress(wd) if (wd / "spine" / "character.json").exists() else None
     bad = []
     if st and st["foot_sink_pct"] > FOOT_SINK_MAX:
         bad.append(f"腳沉進地面 {st['foot_sink_pct']}% 角色高度（{st['foot_sink_at']}，門檻 {FOOT_SINK_MAX}%）")
     if st and st["loop_jump_pct"] > LOOP_JUMP_MAX:
         bad.append(f"循環接縫跳動 {st['loop_jump_pct']}% 角色高度（{st['loop_jump_at']}，門檻 {LOOP_JUMP_MAX}%）")
-    if not qpath.exists():
+    if q is None:
         status, detail, tuning = "NOT_TESTED", "沒有品質報告，請執行 c2s refine", {}
     else:
-        q = load_json(qpath)
         left, tuning = q["unresolved"], q.get("tuning", {})
         detail = ("自我修正後仍有異常（需人工在 Spine 調整）：" + "；".join(
             f"{a['kind']}:{a['subject']}={a['value']}（門檻 {a['threshold']}，{a['anim']} t={a['t']}s，{a['frame']}）" for a in left)
@@ -192,6 +193,18 @@ def validate(workdir):
     checks.append({"check": "animation_quality", "status": "FAIL" if bad else status, "stress": st,
                    "detail": ("；".join(bad) + "；" if bad else "") + detail})
 
+    # 部件交界的細縫：數值的破洞與關節縫隙都在門檻內、目視卻看得到的白縫（v1.4.0 半身三張）。
+    # 與關節縫隙一樣判 BLOCKED：成品已產生，要擴大相鄰部件的重疊後重跑
+    seam = (q or {}).get("seams")
+    if seam is None:
+        checks.append({"check": "seams", "status": "NOT_TESTED", "detail": "品質報告沒有細縫量測，請執行 c2s refine"})
+    elif seam["found"]:
+        checks.append({"check": "seams", "status": "BLOCKED", "detail": "沿部件交界出現細縫（擴大相鄰部件的重疊後重跑）：" + "；".join(
+            f"{a['subject']}={a['value']}（門檻 {a['threshold']}，{a['anim']} t={a['t']}s，{a.get('frame')}）" for a in seam["found"])})
+    else:
+        checks.append({"check": "seams", "status": "PASS", "detail": "沿部件交界沒有新出現的細縫（最大 "
+                       f"{max([w['value'] for by in seam['worst'].values() for w in by.values()] or [0])}，門檻 {seam['threshold']}）"})
+
     report_path = wd / "export_report.json"
     imp = load_json(report_path)["spine_import"] if report_path.exists() else {"status": "NOT_TESTED", "detail": "沒有 export_report.json"}
     checks.append({"check": "spine_import", "status": imp["status"], "detail": imp["detail"]})
@@ -201,7 +214,47 @@ def validate(workdir):
                    "detail": "需要在 Spine Editor 內人工開啟專案並修改關鍵影格確認，程式無法代為宣稱"})
 
     statuses = [c["status"] for c in checks]
-    overall = next(s for s in ("FAIL", "BLOCKED", "NOT_TESTED", "PASS") if s in statuses)
-    result = {"status": overall, "checks": checks}
+    overall = next(s for s in ORDER if s in statuses)
+    result = {"status": overall, "checks": checks, "animations": _per_animation(anims, q, manual, changed, st)}
+    # 只提示、不影響結論：幾何上分不出鏤空與歸屬錯誤（K-78）
+    warnings = [f"{w['part']} 看得見的範圍內有 {w['px']} px（{w['regions']} 塊，x={w['bbox'][0]} y={w['bbox'][1]} "
+                f"寬={w['bbox'][2]} 高={w['bbox'][3]}）歸給排在後面的 {w['owner']}：請確認是鏤空還是歸屬錯誤"
+                for w in meta.get("enclosed_behind", [])]
+    if warnings:
+        result["warnings"] = warnings
     save_json(wd / "validation_report.json", result)
     return result
+
+
+def _per_animation(anims, q, manual, changed, st):
+    """逐動作的結論：只算這段動畫自己的問題（未解決的異常、露出的待人工部件、細縫、補圖後被改過、腳下沉）。
+    某段沒過不影響其他段；整體狀態仍取所有檢查中最差的一項。"""
+    found = {n: [] for n in anims}
+
+    def blame(anim, status, why):
+        if anim in found:
+            found[anim].append((status, why))
+
+    def each(a):  # 舊版品質報告沒有 animations：只知道最嚴重的那一段
+        return (a.get("animations") or {a["anim"]: a}).items()
+    q = q or {}
+    for n in anims:
+        if not q or "seams" not in q:
+            blame(n, "NOT_TESTED", "沒有品質報告" if not q else "品質報告沒有細縫量測")
+    for a in q.get("unresolved", []):
+        for n, w in each(a):
+            blame(n, "BLOCKED", f"{a['kind']}:{a['subject']}={w['value']}（門檻 {a['threshold']}，t={w['t']}s）")
+    for a in (q.get("rounds") or [{"anomalies": []}])[0]["anomalies"]:
+        if a["kind"] == "exposure" and a["subject"] in manual:
+            for n, w in each(a):
+                blame(n, "BLOCKED", f"待人工補畫的 {a['subject']} 露出 {w['value']:.1%}（t={w['t']}s）")
+    for a in (q.get("seams") or {}).get("found", []):
+        blame(a["anim"], "BLOCKED", f"{a['subject']} 之間出現細縫 {a['value']}（門檻 {a['threshold']}，t={a['t']}s）")
+    for n in changed:
+        blame(n, "FAIL", "補圖之後動畫或骨架改過，露出範圍要重算")
+    if st and st["foot_sink_pct"] > FOOT_SINK_MAX:
+        blame(st["foot_sink_at"].split()[0], "FAIL", f"腳沉進地面 {st['foot_sink_pct']}%")
+    if st and st["loop_jump_pct"] > LOOP_JUMP_MAX:
+        blame(st["loop_jump_at"].split()[0], "FAIL", f"循環接縫跳動 {st['loop_jump_pct']}%")
+    return {n: {"status": next((s for s in ORDER if s in {x for x, _ in why}), "PASS"), "reasons": [w for _, w in why]}
+            for n, why in found.items()}

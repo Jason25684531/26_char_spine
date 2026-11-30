@@ -68,6 +68,15 @@ def test_generation_input_marks_only_the_ring(striped):
     assert (is_marker == ring).all()
 
 
+def test_local_generation_input_shows_only_the_part_itself(striped):
+    """局部輸入圖：只有這個部件看得見的像素與標記色的圈，遮擋物不在畫面上（生成工具才不會把它重畫回去）。"""
+    x0, y0, x1, y1 = load_json(striped / "gen_inputs" / "hair_back_local.json")["box"]
+    local = np.array(Image.open(striped / "gen_inputs" / "hair_back_local.png").convert("RGBA"))
+    seen = (np.array(Image.open(striped / "masks" / "hair_back.visible.png")) > 0)[y0:y1, x0:x1]
+    ring = (np.array(Image.open(striped / "masks" / "hair_back.exposed.png")) > 0)[y0:y1, x0:x1]
+    assert ring.any() and not (local[..., 3] > 0)[~seen & ~ring].any()
+
+
 def test_an_unavailable_tool_does_not_use_up_an_attempt(tmp_path, striped):
     """雲端生圖用不了（沒登入、額度用完）：撤回剛登記的那一次，不計次數，原因留在紀錄裡。"""
     import shutil

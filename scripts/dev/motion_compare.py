@@ -95,13 +95,15 @@ def measure(skel, anim, roles, height):
     else:  # 整段動畫裡找不到更短的重複：這段循環本身就是一個週期
         out["period"] = duration(skel["animations"][anim])
     # 流暢度：相鄰兩格的位移不應該突然比前後大很多；最後一格要接回第一格
-    out["skips"], out["loop_gap"] = 0, 0.0
-    for t in tracks.values():
+    out["skip_at"], out["loop_gap"] = [], 0.0  # 跳格：(動畫內的秒數, 骨頭)
+    for bone, t in tracks.items():
         bend = (t[2:, :2] - 2 * t[1:-1, :2] + t[:-2, :2]) / height  # 每一格偏離前後中點的兩倍
         size = np.linalg.norm(bend, axis=1)
         flips = ((bend[1:-1] * bend[:-2]).sum(1) < 0) & ((bend[1:-1] * bend[2:]).sum(1) < 0)
-        out["skips"] += int((flips & (size[1:-1] > 2 * SPIKE_MIN)).sum())
+        # bend[i] 是第 i+1 格；flips[j] 對應 bend[j+1]，也就是第 j+2 格
+        out["skip_at"] += [(round((j + 2) / FPS, 4), bone) for j in np.flatnonzero(flips & (size[1:-1] > 2 * SPIKE_MIN))]
         out["loop_gap"] = max(out["loop_gap"], float(np.linalg.norm(t[-1, :2] - t[0, :2]) / height))
+    out["skips"] = len(out["skip_at"])
     return out
 
 
@@ -139,7 +141,11 @@ def judge(motion, m, ranges):
             rows.append((label, "腳沒有擺動" if c is None else f"兩腳相關係數 {c:.2f}", "< -0.5", PASS if c is not None and c < -0.5 else FAIL))
         elif key == "smooth":
             ok = m["skips"] == 0 and m["loop_gap"] <= LOOP_GAP_MAX
-            rows.append((label, f"跳格 {m['skips']} 次、首尾差 {m['loop_gap']:.2%}",
+            at = {}
+            for t, bone in m["skip_at"]:
+                at.setdefault(t, []).append(bone)
+            where = "（" + "；".join(f"{t:.2f} 秒 {'、'.join(b)}" for t, b in sorted(at.items())) + "）" if at else ""
+            rows.append((label, f"跳格 {m['skips']} 次{where}、首尾差 {m['loop_gap']:.2%}",
                          f"0 次、≤ {LOOP_GAP_MAX:.1%}", PASS if ok else FAIL))
         else:
             rows.append(_range_row(key, spec, m.get(key)))

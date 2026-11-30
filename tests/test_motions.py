@@ -1,9 +1,14 @@
-"""spec（skill-v1-4-0-exposure-driven-pipeline）：reference-driven-motions"""
+"""spec（skill-v1-4-0-exposure-driven-pipeline）：reference-driven-motions；（skill-v1-4-1-delivery-quality）：expressive-motion"""
+import json
+import math
+
+import numpy as np
 import pytest
 
 from character_to_spine import C2SError, load_json
 from character_to_spine import animation_builder as ab
-from character_to_spine.preview import _sample
+from character_to_spine.analyzer import check_motion_overrides
+from character_to_spine.preview import _sample, world_matrices
 
 
 def _anims(workcopy, motion):
@@ -88,3 +93,104 @@ def test_a_hugged_prop_leans_with_the_body():
     bones = ab._animation(rig, "shake")["bones"]
     assert max(abs(k["value"]) for k in bones["body"]["rotate"]) == 5
     assert max(abs(k["value"]) for k in bones["guitar"]["rotate"]) <= 0.5
+
+
+# ---- v1.4.1 擠壓伸展（expressive-motion） ----
+
+def _skel(wd, anims):
+    """匯出的骨架配上這次建的動畫（匯出時動畫原樣複製）。"""
+    skel = load_json(wd / "spine" / "character.json")
+    skel["animations"] = anims
+    return skel
+
+
+def _screen(skel, anim, bone, t):
+    """骨頭在畫面上相對初始姿勢的（寬, 高）倍率。"""
+    d = world_matrices(skel, anim, t)[bone][:2, :2] @ np.linalg.inv(world_matrices(skel)[bone][:2, :2])
+    return np.linalg.norm(d @ [1, 0]), np.linalg.norm(d @ [0, 1])
+
+
+def _aspect(skel, anim, bone, t):
+    w, h = _screen(skel, anim, bone, t)
+    return h / w
+
+
+def _with_overrides(wd, motion, overrides):
+    doc = load_json(wd / "parts.json")
+    doc["motion_overrides"] = overrides
+    (wd / "parts.json").write_text(json.dumps(doc), encoding="utf-8")
+    ab.build_animations(wd, motion)
+    return load_json(wd / "animations.json")
+
+
+def test_happy_head_stretches_at_launch_and_squashes_at_landing(workcopy):
+    """頭本來就繼承身體的壓扁伸展；頭自己的擠壓伸展疊在上面：起跳時比身體更瘦高、落地時更矮胖，結束時回到原比例。"""
+    wd, _, anims = _anims(workcopy, "happy")
+    skel = _skel(wd, anims)
+    ts = np.arange(0, 1.2, 1 / 60)
+    launch, landing = ts[(ts > 0.13) & (ts <= 0.33)], ts[(ts >= 0.53) & (ts < 0.79)]  # 蹲到最低 → 頂點；著地 → 小彈跳頂點
+    asp = lambda b, t: _aspect(skel, "happy", b, t)  # noqa: E731
+    assert max(asp("head", t) for t in launch) > max(asp("body", t) for t in launch) + 0.02
+    assert min(asp("head", t) for t in landing) < min(asp("body", t) for t in landing) - 0.02
+    for window, taller in ((launch, True), (landing, False)):  # 一個方向放大時另一個方向縮小（體積感）
+        t = (max if taller else min)(window, key=lambda t: asp("head", t) / asp("body", t))
+        (hw, hh), (bw, bh) = _screen(skel, "happy", "head", t), _screen(skel, "happy", "body", t)
+        assert (hh / bh > 1 > hw / bw) if taller else (hh / bh < 1 < hw / bw)
+    end = ab.duration(anims["happy"])
+    assert np.allclose(world_matrices(skel, "happy", end)["head"], world_matrices(skel)["head"], atol=1e-6)
+    assert _loops(anims["happy"])
+
+
+def test_idle_head_breathes_and_loops(workcopy):
+    """Idle 的頭有自己的週期起伏：可量測，但小到不改變輪廓（約 ±1%）；首尾相接。"""
+    wd, _, anims = _anims(workcopy, "happy")
+    skel = _skel(wd, anims)
+    ts = np.arange(0, ab.duration(anims["idle"]) + 1e-9, 1 / 60)
+    own = [_aspect(skel, "idle", "head", t) / _aspect(skel, "idle", "body", t) for t in ts]
+    assert 0.01 < max(own) - min(own) <= 0.05
+    assert own[0] == pytest.approx(own[-1], abs=1e-6) and _loops(anims["idle"])
+
+
+def test_squash_override_scales_and_zero_restores_the_motion_without_it(workcopy):
+    """motion_overrides 的 squash：頭部擠壓伸展的倍率。0 時頭沒有 scale 時間軸，其餘骨頭與時間軸和預設完全相同。"""
+    wd, _, before = _anims(workcopy, "happy,walk,shake")
+    motions = list(before)
+    off = _with_overrides(wd, ",".join(motions), {m: {"squash": 0} for m in motions})
+    for m in motions:
+        assert "scale" not in off[m]["bones"].get("head", {}), m
+        expect = json.loads(json.dumps(before[m]))
+        expect["bones"].get("head", {}).pop("scale", None)
+        assert off[m] == expect, m
+    double = _with_overrides(wd, "happy", {"happy": {"squash": 2}})
+    dev = lambda a: max(abs(k.get(c, 1) - 1) for k in a["happy"]["bones"]["head"]["scale"] for c in "xy")  # noqa: E731
+    assert dev(double) == pytest.approx(2 * dev(before), rel=0.02)
+    assert check_motion_overrides({"happy": {"squash": 0}, "idle": {"squash": 1.5}}) == []
+
+
+def test_head_squash_stays_on_the_neck(workcopy):
+    """頭以脖子為固定點縮放：頭部圖層的下緣跟著身體走，擠壓伸展造成的位移不到頭高的 1%（以中心縮放約 1.7%）。"""
+    wd, _, on = _anims(workcopy, "happy")
+    off = _with_overrides(wd, "happy", {"idle": {"squash": 0}, "happy": {"squash": 0}})
+    a = load_json(wd / "spine" / "character.json")["skins"][0]["attachments"]["head"]["head"]
+    r, dy = math.radians(a.get("rotation", 0)), -a["height"] / 2
+    bottom = np.array([a.get("x", 0) - dy * math.sin(r), a.get("y", 0) + dy * math.cos(r), 1.0])  # 附件下緣中點（骨頭座標）
+    skels = _skel(wd, on), _skel(wd, off)
+    for anim in ("idle", "happy"):
+        for t in np.arange(0, ab.duration(on[anim]) + 1e-9, 1 / 30):
+            p_on, p_off = ((world_matrices(s, anim, t)["head"] @ bottom)[:2] for s in skels)
+            assert np.linalg.norm(p_on - p_off) <= 0.01 * a["height"], (anim, round(t, 2))
+
+
+BUST_RIG = {"preset": "humanoid-bust", "height": 300.0, "motion": {}, "contacts": [],
+            "roles": {"body": "body", "head": "head", "hat": "accessory"},
+            "bones": [{"name": "root", "world": [0, 0, 0]}, {"name": "hip", "parent": "root", "world": [0, 0, 0]},
+                      {"name": "body", "parent": "hip", "world": [0, 0, 90]}, {"name": "head", "parent": "body", "world": [0, 120, 90]},
+                      {"name": "hat", "parent": "head", "world": [0, 220, 90]}],
+            "attachments": {"body": {"x": 60, "y": 0, "rotation": -90, "width": 160, "height": 130}}}
+
+
+def test_bust_squash_moves_only_the_head():
+    """半身只加頭部：身體、hip 與其他骨頭的時間軸和關閉擠壓伸展時完全相同，被切斷的下緣不受影響（不上移見 test_half_body）。"""
+    on, off = (ab._animation(BUST_RIG, "happy", overrides=o)["bones"] for o in (None, {"happy": {"squash": 0}}))
+    assert "scale" in on["head"] and "scale" not in off["head"]
+    assert {b: v for b, v in on.items() if b != "head"} == {b: v for b, v in off.items() if b != "head"}

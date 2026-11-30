@@ -16,7 +16,9 @@ CHANNELS = {"rotate": ["value"], "translate": ["x", "y"], "scale": ["x", "y"]}
 IDLE = {  # 週期 1.3 秒（I1：影片 1.0～1.33 秒）：呼吸下沉、頭部起伏約 2.5%（I2），手比頭早 0.15 秒（I4/I5），頭髮晚 0.1 秒（I7）
     "hip": {"translate": lambda s, a, h: [(0, 0, 0), (0.65, 0, -0.02 * h), (1.3, 0, 0)]},
     "body": {"scale": lambda s, a, h: [(0, 1, 1), (0.65, 1.015, 0.985), (1.3, 1, 1)]},
-    "head": {"rotate": lambda s, a, h: [(0, 0), (0.33, 1.5), (0.98, -1.5), (1.3, 0)]},  # I6：±1～2°
+    "head": {"rotate": lambda s, a, h: [(0, 0), (0.33, 1.5), (0.98, -1.5), (1.3, 0)],  # I6：±1～2°
+             # v1.4.1 頭部呼吸：頭已繼承身體的 ±1.5%，自己再加 1%、晚身體 0.1 秒（同頭髮對頭的延遲），合計約 2.5% 不改變輪廓
+             "scale": lambda s, a, h: [(0, 1, 1), (0.75, 1.01, 0.99), (1.3, 1, 1)]},
     "arm": {"rotate": lambda s, a, h: [(0, 0), (0.5, 4 * s), (1.3, 0)]},
     "hair": {"rotate": lambda s, a, h: [(0, 0), (0.43, 3), (1.08, -3), (1.3, 0)]},
     "skirt": {"scale": lambda s, a, h: [(0, 1, 1), (0.75, 1.012, 0.99), (1.3, 1, 1)]},
@@ -44,7 +46,12 @@ HAPPY = {  # 週期 1.2 秒，2 次（左右交替）：蹲 0.13s（H1）→ 起
     "body": {"scale": lambda s, a, h: [(0, 1, 1), (0.13, 1.05, 0.93), (0.22, 0.96, 1.06), (0.33, 1, 1), (0.6, 1.05, 0.94),
                                        (0.7, 0.98, 1.03), (0.79, 1, 1), (0.96, 1.03, 0.97), (1.2, 1, 1)],
              "rotate": lambda s, a, h: [(0, 0), (0.33, 4 * a), (1.2, 0)]},
-    "head": {"rotate": lambda s, a, h: [(0, 0), (0.13, -3 * a), (0.45, 10 * a), (0.85, -3 * a), (1.2, 0)]},  # H5：約 11°
+    "head": {"rotate": lambda s, a, h: [(0, 0), (0.13, -3 * a), (0.45, 10 * a), (0.85, -3 * a), (1.2, 0)],  # H5：約 11°
+             # v1.4.1 頭的擠壓伸展（D8）：頭是 body 的子骨頭，已繼承身體的 1.05×0.93／0.96×1.06（合計再翻倍就太軟）；
+             # 參考影片的頭幾乎不變形（目測 Happy.mp4 f124–f147 的頭部放大圖，估計），所以只疊 2.5～3.5%，
+             # 每個高點晚身體 0.03 秒（一格）：形變由軀幹傳到頭，身體回正時頭還有一點餘勢，活潑感來自時間差而不是幅度
+             "scale": lambda s, a, h: [(0, 1, 1), (0.16, 1.025, 0.97), (0.25, 0.975, 1.03), (0.36, 1, 1), (0.63, 1.03, 0.965),
+                                       (0.73, 0.985, 1.015), (0.82, 1, 1), (0.99, 1.015, 0.985), (1.2, 1, 1)]},
     "arm": {"rotate": _happy_arm},
     "leg": {"rotate": lambda s, a, h: [(0, 0), (0.33, 12 * s), (0.53, 0), (1.2, 0)]},
     # 被道具帶著的手（雙手抱樂器）：幅度受接觸約束限制，改用一個週期 5 次的撥弦節奏表現動作（最大轉角與 arm 相同，約束上限不變）
@@ -224,6 +231,8 @@ def arm_reach(rotation, s):
 
 
 ANCHOR_BOTTOM = ("body", "skirt")  # 擠壓伸展時下緣固定：以腰為中心縮放會讓長袍、裙襬往上縮，露出底下的腿（草稿）
+# 頭不列入：頭的骨頭原點就是脖子（pivot「頭接脖子」，預設在外框 90% 高處），Spine 以原點縮放，脖子本來就不動。
+# 改成固定外框下緣，頭部圖層含長髮時固定點會跑到髮尾，反而讓脖子移位（test_motions.py::test_head_squash_stays_on_the_neck）
 
 
 def _bottom_drop(rig, bone):
@@ -261,7 +270,11 @@ def _animation(rig, motion, tuning=None, overrides=None):
             continue
         tls = {}
         for tl, make in template[role].items():
-            frames = _timeline(make, s, rig["height"], period, count, factor, 1 if tl == "scale" else 0)
+            # squash 只乘在 v1.4.1 加的頭部擠壓伸展；身體、裙擺原有的縮放不受影響，所以 squash 0 等於 v1.4.0 的動畫
+            f = factor * over.get("squash", 1.0) if tl == "scale" and role == "head" else factor
+            if f == 0:
+                continue
+            frames = _timeline(make, s, rig["height"], period, count, f, 1 if tl == "scale" else 0)
             if tl == "scale" and role in ANCHOR_BOTTOM:
                 # 畫面上的高度縮放 sy 讓下緣移動 d·(1-sy)，在父骨頭座標裡反向位移抵銷
                 d, pr = _bottom_drop(rig, bone), math.radians(world.get(parent_of[bone], (0, 0, 0))[2])

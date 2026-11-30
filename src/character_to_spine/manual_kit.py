@@ -28,6 +28,7 @@ def _best(odir, rec):
 
 def write(wd, entries, canvas, odir, prov):
     """為每個 needs_manual 的部件寫出素材包，刪除已不需要的舊素材包。回傳 {部件: 資料夾}。"""
+    from .exposure import describe_sources
     wd = Path(wd)
     root = wd / "manual"
     keep = {e["name"] for e in entries if e["status"] == "needs_manual"}
@@ -107,6 +108,9 @@ def write(wd, entries, canvas, odir, prov):
                   f"    c2s prepare -w <工作目錄> --replace {name}=<畫好的整張畫布 PNG>", "",
                   "之後 `c2s run <圖片> -w <工作目錄> --resume` 接續綁骨與動畫。", "",
                   "## 自動方法試過的紀錄", ""] + (tried or ["- 沒有任何補圖候選（只有原有引擎的草稿）"])
+        ring_tried = describe_sources(e.get("exposed", {}))
+        if ring_tried:
+            readme += ["", "## 露出圈依序試過的來源", ""] + [f"- {s}" for s in ring_tried]
         (d / "README.md").write_text("\n".join(readme) + "\n", encoding="utf-8")
         out[name] = str(d)
     return out

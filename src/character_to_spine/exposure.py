@@ -12,15 +12,18 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import cleanliness, load_json, save_json
+from . import C2SError, cleanliness, gen_repair, inpaint, load_json, reference, save_json
 from .animation_builder import duration
+from .fusion import SEAM_BAND, fuse, judge
 from .preview import framing, image_to_canvas, slot_frames
+from .providers import REPAIR_PROVIDERS
 from .spine_exporter import build_skeleton
 
 FPS = 30  # 取樣密度（另加全部關鍵影格）
 MARGIN_FRAC = 0.01  # 接縫餘量：角色高度的比例（至少 MARGIN_MIN px），圖層動起來時仍有重疊
 MARGIN_MIN = 4
 UNCOVERED_MAX = 0.005  # 動畫露出、圖層卻沒有內容的像素上限（佔圖層不透明像素的比例）；取樣解析度的邊緣誤差在這以下
+MAX_SIDE = 1024  # 計算畫面的最長邊。預覽的 480 在 2000 px 的角色上會漏掉小於約 7 px 的縫（v1.4.0 程式審查）
 
 
 def _times(skel):
@@ -40,28 +43,21 @@ def _grow(mask, radius):
 def rings(skel, layers, hidden, canvas, origin, scale, margin):
     """layers：{部件: RGBA 圖層}；hidden：{部件: 圖層座標中補上的像素}。
     回傳 ({部件: 露出圈（含餘量，不超出 hidden）}, {部件: 實際露出的像素})。
-    由前往後累積每一格的遮擋。前面圖層被裁掉的像素本來就從沒被看見過，裁不裁都不影響後面圖層的露出，所以用草稿算一次即可。"""
+    每一格由前往後累積遮擋。前面圖層被裁掉的像素本來就從沒被看見過，裁不裁都不影響後面圖層的露出，所以用草稿算一次即可。
+    外層跑影格、內層跑部件：只留一張畫面大小的透光圖與每個部件一張累積圖，記憶體不隨影格數成長，解析度才拉得高（D3）。"""
     w, h = canvas
-    frames = [list(slot_frames(skel, origin, anim, t, scale)) for anim, t in _times(skel)]
-    order = [name for _, name, _ in slot_frames(skel, origin, None, 0.0, scale)]
-    through = np.full((len(frames), h, w), 255, np.uint8)  # 每一格、每個畫面像素：前方圖層還讓多少光透過來
-    ring, raw = {}, {}
-    for idx in reversed(range(len(order))):
-        name = order[idx]
-        img = layers[name]
-        ih, iw = img.shape[:2]
-        alpha = img[..., 3].astype(np.float32) / 255
-        mats = [image_to_canvas(f[idx][2], iw, ih) for f in frames]
-        hid = hidden.get(name)
-        if hid is not None and hid.any():
-            seen = np.zeros((ih, iw), np.float32)
-            for i, m in enumerate(mats):
-                seen = np.maximum(seen, cv2.warpAffine(through[i], m, (iw, ih), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP))
-            raw[name] = (seen > 127) & hid
-            ring[name] = _grow(raw[name], margin) & hid
-        for i, m in enumerate(mats):
-            through[i] = through[i] * (1 - cv2.warpAffine(alpha, m, (w, h), flags=cv2.INTER_LINEAR))
-    return ring, raw
+    alpha = {n: img[..., 3].astype(np.float32) / 255 for n, img in layers.items()}
+    seen = {n: np.zeros(hid.shape, np.float32) for n, hid in hidden.items() if hid is not None and hid.any()}
+    for anim, t in _times(skel):
+        through = np.full((h, w), 255, np.uint8)  # 這一格的每個畫面像素：前方圖層還讓多少光透過來
+        for _, name, frame in reversed(list(slot_frames(skel, origin, anim, t, scale))):
+            ih, iw = alpha[name].shape
+            m = image_to_canvas(frame, iw, ih)
+            if name in seen:
+                seen[name] = np.maximum(seen[name], cv2.warpAffine(through, m, (iw, ih), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP))
+            through = (through * (1 - cv2.warpAffine(alpha[name], m, (w, h), flags=cv2.INTER_LINEAR))).astype(np.uint8)
+    raw = {n: (s > 127) & hidden[n] for n, s in seen.items()}
+    return {n: _grow(r, margin) & hidden[n] for n, r in raw.items()}, raw
 
 
 def scope_fingerprint(wd):
@@ -75,6 +71,126 @@ def scope_fingerprint(wd):
 
 def _sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+class Unavailable(Exception):
+    """來源沒有安裝、沒有素材或沒有許可：跳過並記錄原因（不是補不好）。"""
+
+
+def _from_seethrough(c):
+    """prepare 時 See-through 給過的每個候選（含以整個被遮區判定未通過的），這次只看露出圈。"""
+    st = c["meta"].get("seethrough") or {}
+    if st.get("status") != "ok":
+        raise Unavailable("這張圖沒有 See-through 圖層（未安裝或沒有分解結果）")
+    log = (st.get("parts") or {}).get(c["name"]) or {}
+    paths = dict.fromkeys(c["wd"] / "seethrough_candidates" / f"{c['name']}_{a['strategy']}_seed{a['seed']}.png"
+                          for a in log.get("attempts", []))
+    paths = [p for p in paths if p.exists()]
+    if not paths:
+        raise Unavailable(log.get("result") or "See-through 沒有這個部件的候選")
+    for p in paths:
+        yield p.stem, np.array(Image.open(p).convert("RGBA")), {}
+
+
+PAIRS = {"_l": "_r", "_r": "_l"}
+
+
+def _from_mirror(c):
+    """另一邊看得見的原圖像素左右翻轉，以同角色參考圖的相似變換對位（reference.candidate：對位誤差、輪廓、材質）。"""
+    name = c["name"]
+    if name[-2:] not in PAIRS:
+        raise Unavailable("不是左右成對（_l／_r）的部件")
+    partner = name[:-2] + PAIRS[name[-2:]]
+    path = c["wd"] / "masks" / f"{partner}.visible.png"
+    if not path.exists():
+        raise Unavailable(f"沒有成對的部件 {partner}")
+    src = c["source"]
+    cand, m = reference.candidate(src, c["visible"], np.ascontiguousarray(src[:, ::-1]),
+                                  np.ascontiguousarray(np.array(Image.open(path))[:, ::-1]))
+    yield f"{partner} 鏡射", cand, m
+
+
+def _from_inpaint(c):
+    if inpaint.missing():
+        raise Unavailable(f"本機補圖模型未安裝（{inpaint.home()}）：執行 install.ps1 -Inpaint")
+    box, layer = c["box"], c["layer"]
+    k = 2 * SEAM_BAND + 1
+    band = c["visible"][box] & cv2.dilate(c["ring"][box].astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool)
+    # 模型只看部件自己看得見的像素：其餘先以邊緣延伸鋪滿（草稿的透明背景混著黑色）。洞只開露出圈＋圈旁的可見帶：
+    # 整個被遮區都開洞時，遠離已知像素的地方實測會被補成不相干的紋理（inpaint_trial.md）；可見帶由模型重畫，接縫色差才量得到它接不接得上原圖
+    known = c["visible"][box] & (layer[..., 3] > 200)
+    rgb = REPAIR_PROVIDERS["inpaint"](REPAIR_PROVIDERS["opencv"](layer[..., :3], ~known), c["ring"][box] | band)
+    cand = np.zeros_like(c["source"])
+    cand[box][..., :3] = rgb
+    cand[..., 3] = (c["visible"] | c["hidden"]) * 255
+    yield "MI-GAN", cand, {}
+
+
+def _from_generated(c):
+    """雲端生圖要由 Agent 呼叫（c2s 不能自己呼叫）：可用時回報部件與輸入圖，流程照常完成，匯入後 c2s run --resume。"""
+    prov = gen_repair.load_provenance(gen_repair.overrides_dir(c["wd"], load_json(c["wd"] / "parts.json")))
+    rec = prov["parts"].get(c["name"]) or {}
+    marked = c["wd"] / "gen_inputs" / f"{c['name']}.png"
+    if not prov.get("cloud_consent", {}).get("granted"):
+        raise Unavailable("沒有使用者對雲端生圖的許可（Agent 問過使用者、同意後執行 c2s consent）")
+    if rec.get("unavailable"):
+        raise Unavailable("生成工具無法使用：" + rec["unavailable"][-1]["reason"])
+    if rec and gen_repair.remaining(rec, cloud=True) <= 0:
+        raise Unavailable(f"雲端生圖已用完 {gen_repair.MAX_ATTEMPTS} 次")
+    if not marked.exists():
+        raise Unavailable("沒有生圖輸入圖（gen_inputs/）")
+    yield "agent", None, {"input": marked.relative_to(c["wd"]).as_posix()}
+
+
+# 露出圈的補圖來源（design D4）：邊緣延伸判為不可靠時依序嘗試，第一個通過的採用、後面的不啟動；都沒通過時由品質檢查列人工。
+# 每個候選都用 fusion 的凍結門檻只判露出圈，沒有來源專屬的門檻
+RING_SOURCES = (("seethrough", _from_seethrough), ("mirror", _from_mirror), ("inpaint", _from_inpaint),
+                ("generated", _from_generated))
+SOURCE_LABELS = {"edge": "邊緣延伸", "seethrough": "See-through 圖層（只取圈內）", "mirror": "成對部件鏡射",
+                 "inpaint": "本機補圖模型（MI-GAN）", "generated": "雲端生圖（Agent）", "manual": "人工補畫"}
+
+
+def fill_ring(c):
+    """c：{wd, meta, name, source, box, layer, visible, hidden, ring, exposed}（visible 以下為整張畫布的 bool；layer 是 box 範圍的草稿）。
+    回傳 (通過的融合結果（整張畫布 RGBA）或 None, 每個來源的紀錄)。"""
+    trail = []
+    for source, produce in RING_SOURCES:
+        try:
+            for label, cand, info in produce(c):
+                if "input" in info:  # 要 Agent 接手：後面只剩人工
+                    trail.append({"source": source, "result": "needs_agent", **info})
+                    return None, trail
+                if cand is None:
+                    trail.append({"source": source, "candidate": label, "result": "fail", "reason": info.get("reason"), "align": info})
+                    continue
+                layer, m = fuse(c["source"], c["visible"] | c["ring"], c["ring"], cand)
+                reasons = judge(m, precomposite_check=False)
+                bare = int((c["exposed"] & (layer[..., 3] == 0)).sum())
+                if bare > UNCOVERED_MAX * c["opaque_px"]:  # 與 validate 的 exposure_scope 同一個門檻：露出卻沒有內容
+                    reasons.append(f"動畫會露出的像素有 {bare} 沒有內容")
+                trail.append({"source": source, "candidate": label, "result": "fail" if reasons else "pass", "reasons": reasons,
+                              "metrics": m, **({"align": info} if info else {})})
+                if not reasons:
+                    return layer, trail
+        except Unavailable as e:
+            trail.append({"source": source, "result": "unavailable", "reason": str(e)})
+        except C2SError as e:  # 來源執行失敗（模型壞了）不停住流程
+            trail.append({"source": source, "result": "fail", "reason": str(e)[:300]})
+    trail.append({"source": "manual", "result": "pending", "reason": "以上來源都沒有通過：動畫中露出超過門檻時列人工補畫"})
+    return None, trail
+
+
+def describe_sources(record):
+    """露出圈試過的來源，一行一個（repair_tasks.md、人工素材包 README）。"""
+    out = []
+    for s in record.get("sources", []):
+        why = s.get("reason") or "；".join(s.get("reasons") or [])
+        word = {"pass": "通過", "fail": "未通過", "unavailable": "不可用", "needs_agent": "等 Agent 生圖", "pending": "待補畫"}[s["result"]]
+        m = s.get("metrics") or {}
+        nums = "、".join(f"{k} {m[k]}" for k in ("holdout_error", "contour_exposed", "occluder_copy", "seam_delta", "coverage") if k in m)
+        out.append(f"{SOURCE_LABELS[s['source']]}：{word}" + (f"（{s['candidate']}）" if s.get("candidate") else "")
+                   + (f"，{nums}" if nums else "") + (f"，{why}" if why else "") + (f"，輸入圖 `{s['input']}`" if s.get("input") else ""))
+    return out
 
 
 def _draft(wd, state, name, kind, path):
@@ -107,11 +223,11 @@ def expose(workdir):
     from .analyzer import ALPHA_MIN
     from .fusion import MARKER
     from .gen_repair import STATUS
-    from .image_processor import CONTOUR_HIDDEN_MAX, HOLDOUT_MAX, REPAIR_PROVIDERS, _repair_risk, write_reports
+    from .image_processor import CONTOUR_HIDDEN_MAX, HOLDOUT_MAX, _repair_risk, write_reports
     wd = Path(workdir)
     meta = load_json(wd / "metadata.json")
     skel = build_skeleton(wd)
-    canvas, origin, scale = framing(meta)
+    canvas, origin, scale = framing(meta, MAX_SIDE)
     state_path = wd / "expose" / "state.json"
     state = load_json(state_path) if state_path.exists() else {}
     entries = {e["name"]: e for e in meta["parts"] if "file" in e}
@@ -144,6 +260,7 @@ def expose(workdir):
     ring, raw = rings(skel, layers, hidden, canvas, origin, scale, margin)
     scope = scope_fingerprint(wd)
     (wd / "masks").mkdir(exist_ok=True)
+    generation = []  # 本機來源都沒通過、可以交給 Agent 雲端生圖的部件
     for name, hid in hidden.items():
         e, layer = entries[name], layers[name]
         opaque = layer[..., 3] > 0
@@ -176,8 +293,29 @@ def expose(workdir):
                                             REPAIR_PROVIDERS["opencv"], narrow=True)
             record.update(holdout_error=round(holdout, 4), contour_exposed=round(contour, 4),
                           reliable=holdout <= HOLDOUT_MAX and contour <= CONTOUR_HIDDEN_MAX)
+            record["sources"] = [{"source": "edge", "result": "pass" if record["reliable"] else "fail",
+                                  "metrics": {"holdout_error": record["holdout_error"], "contour_exposed": record["contour_exposed"]}}]
+            if not record["reliable"]:
+                on_canvas = lambda m: _place(m, box(e, layer), source_alpha.shape)
+                fused, trail = fill_ring({"wd": wd, "meta": meta, "name": name, "source": source, "box": box(e, layer), "layer": layer,
+                                          "visible": on_canvas(visible), "hidden": on_canvas(hid), "ring": on_canvas(ring[name]),
+                                          "exposed": on_canvas(raw[name] & ring[name]), "opaque_px": int(opaque.sum())})
+                record["sources"] += trail
+                if fused is not None:
+                    got = fused[box(e, layer)]
+                    bare = raw[name] & ring[name] & (got[..., 3] == 0)
+                    ring[name] &= got[..., 3] > 0  # 候選沒有內容的圈內像素（沒有露出的餘量）留透明
+                    layer[ring[name]] = got[ring[name]]
+                    record.update(reliable=True, source=trail[-1]["source"], px=int(ring[name].sum()),
+                                  ratio=round(float(ring[name].sum() / max(1, opaque.sum())), 4), uncovered_px=int(bare.sum()),
+                                  uncovered_ratio=round(float(bare.sum() / max(1, opaque.sum())), 4))
+                elif trail[-1]["result"] == "needs_agent":
+                    generation.append({"part": name, "input": trail[-1]["input"]})
         if name in wanted:
             record.update(gap)
+        if name in drafted and record["reliable"] and record["px"] and e["status"] == "needs_manual":
+            # 雲端生圖用完次數被列人工，但動畫會露出的那一圈本機來源補過關了：雲端沒補好不該蓋掉本機已通過的結果
+            e.update(status="auto_repaired", reason=f"雲端生圖未通過；露出圈由本機來源（{record.get('source', 'edge')}）補上並通過判定")
         e["exposed"] = record
         layer[hid & ~ring[name]] = 0
         Image.fromarray(layer).save(wd / e["file"])
@@ -189,15 +327,21 @@ def expose(workdir):
         full[box(e, layer)] = ring[name] * 255
         Image.fromarray(full).save(wd / "masks" / f"{name}.exposed.png")
         marked = wd / "gen_inputs" / f"{name}.png"
-        if not record["reliable"] and marked.exists():
+        if marked.exists() and full.any():
             # 生成工具只需要補這一圈：重寫 prepare 產生的輸入圖（原本標的是整個被遮區）
             img = source.copy()
             img[full > 0] = (*MARKER, 255)
             Image.fromarray(img).save(marked)
             local = marked.with_name(f"{name}_local.json")
             if local.exists():
+                # 局部圖只留這個部件自己看得見的像素：畫面上沒有遮擋物，生成工具就不會把臉、手、道具重畫回圈裡
+                alone = np.zeros_like(source)
+                seen = np.zeros(source_alpha.shape, bool)
+                seen[box(e, layer)] = visible
+                alone[seen] = source[seen]
+                alone[full > 0] = (*MARKER, 255)
                 x0, y0, x1, y1 = load_json(local)["box"]
-                Image.fromarray(img[y0:y1, x0:x1]).save(marked.with_name(f"{name}_local.png"))
+                Image.fromarray(alone[y0:y1, x0:x1]).save(marked.with_name(f"{name}_local.png"))
         save_json(state_path, state)  # 寫完一個部件就存：中途失敗時，下次不會把裁過的圖層當成草稿
     # 破洞只算「原圖那裡有東西、而且不是從這個部件後面透出來的」：捲髮之間的背景、頭與花冠之間看得到的後髮都是原圖的樣子
     seen = {}
@@ -212,5 +356,13 @@ def expose(workdir):
     save_json(state_path, state)
     save_json(wd / "metadata.json", meta)
     write_reports(wd)
-    return {"margin_px": margin, "animations": sorted(scope),
-            "parts": {n: {k: e["exposed"][k] for k in ("px", "ratio", "reliable", "uncovered_ratio") if k in e["exposed"]} for n, e in entries.items() if "exposed" in e}}
+    out = {"margin_px": margin, "animations": sorted(scope),
+           "parts": {n: {k: e["exposed"][k] for k in ("px", "ratio", "reliable", "uncovered_ratio", "source") if k in e["exposed"]}
+                     for n, e in entries.items() if "exposed" in e}}
+    return {**out, "needs_generation": generation} if generation else out
+
+
+def _place(crop_mask, where, shape):
+    full = np.zeros(shape, bool)
+    full[where] = crop_mask
+    return full

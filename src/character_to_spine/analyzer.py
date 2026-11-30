@@ -158,8 +158,8 @@ def check_motion_overrides(ov):
             errors.append(f"motion_overrides 的動作 {motion} 不存在（可用：{', '.join(MOTIONS)}）")
             continue
         for key, v in (table.items() if isinstance(table, dict) else [("?", None)]):
-            if key != "energy" and key not in ROLES:
-                errors.append(f"motion_overrides.{motion} 的 {key} 不是 energy 或部件 role（{', '.join(ROLES)}）")
+            if key not in ("energy", "squash") and key not in ROLES:
+                errors.append(f"motion_overrides.{motion} 的 {key} 不是 energy、squash 或部件 role（{', '.join(ROLES)}）")
             elif not _num(v) or not OVERRIDE_RANGE[0] <= v <= OVERRIDE_RANGE[1]:
                 errors.append(f"motion_overrides.{motion}.{key} 必須是 0～2.5 的倍率")
     return errors

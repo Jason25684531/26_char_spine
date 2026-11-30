@@ -126,7 +126,18 @@ def test_detects_unreliable_repair_exposure(built):
     assert "body" in (wd / "repair_tasks.md").read_text(encoding="utf-8")
     assert checks(wd)["manual_repairs"]["status"] == "BLOCKED"
     frames = [a["frame"] for r in q["rounds"] for a in r["anomalies"]]
-    assert frames and all(__import__("pathlib").Path(f).exists() for f in frames)
+    assert frames and all((wd / f).exists() for f in frames)
+
+
+def test_reports_keep_no_absolute_paths(built):
+    """異常影格的路徑以工作目錄為基準：報告搬到別台電腦或放進發佈包時，不帶出開發機的絕對路徑。"""
+    wd = built("synth_a")
+    q = load_json(wd / "quality" / "quality_report.json")
+    frames = [a["frame"] for r in q["rounds"] for a in r["anomalies"]]
+    assert frames and not any(Path(f).is_absolute() for f in frames)
+    for rel in ("quality/quality_report.json", "validation_report.json"):
+        text = json.dumps(load_json(wd / rel), ensure_ascii=False).replace("\\\\", "\\")
+        assert str(wd.resolve()) not in text and wd.resolve().as_posix() not in text, rel
 
 
 # ---------- motion-constraints ----------
@@ -238,7 +249,7 @@ def test_unfixable_is_blocked_with_evidence(workcopy, monkeypatch):
     r = quality.refine(wd)
     q = load_json(wd / "quality" / "quality_report.json")
     assert r["status"] == "BLOCKED" and q["unresolved"]
-    assert all(__import__("pathlib").Path(a["frame"]).exists() for a in q["unresolved"])
+    assert all((wd / a["frame"]).exists() for a in q["unresolved"])
     c = checks(wd)["animation_quality"]
     assert c["status"] == "BLOCKED" and "gap" in c["detail"]
 
@@ -489,4 +500,55 @@ def test_occluded_frame_is_drawn_for_a_limb_without_repair_mask(tmp_path):
     assert "occluded:arm_l" in r["unresolved"]
     frames = [a["frame"] for rd in load_json(wd / "quality" / "quality_report.json")["rounds"] for a in rd["anomalies"]
               if a["kind"] == "occluded"]
-    assert frames and all((wd / f).exists() or Path(f).exists() for f in frames)
+    assert frames and all((wd / f).exists() for f in frames)
+
+
+# ---------- v1.4.1：細縫與逐動作結論（spec skill-v1-4-1-delivery-quality：ring-repair-fallbacks） ----------
+
+def _arm_l_slides(wd, px, curve=None):
+    """synth_b 的左手在 Happy 第 1 秒往外平移 px（父骨頭 body 朝上，區域 y 就是畫面上的左右）。回傳細縫量測。"""
+    anims = load_json(wd / "animations.json")
+    keys = [{"x": 0, "y": 0}, {"time": 1.0, "x": 0, "y": px}, {"time": 2.0, "x": 0, "y": 0}]
+    anims["happy"]["bones"]["arm_l"] = {"translate": [{**k, "curve": curve} if curve else k for k in keys]}
+    save_json(wd / "animations.json", anims)
+    return quality.seams(wd)
+
+
+def test_seam_catches_a_thin_crack_but_not_a_wide_gap(workcopy):
+    """手臂離開身體 5 px：沿交界裂開一條細長白縫，回報部件對、動畫與時間點。
+    一口氣張開 40 px（中間沒有細縫的過程）：是正常張開的大空隙，不算細縫。"""
+    wd = workcopy("synth_b")
+    hit = next(a for a in _arm_l_slides(wd, 5)["found"] if a["subject"] == "arm_l+body")
+    assert hit["anim"] == "happy" and hit["t"] == 1.0 and hit["value"] > quality.SEAM_MAX
+    wide = _arm_l_slides(wd, 40, "stepped")
+    assert wide["worst"]["arm_l+body"]["happy"]["value"] < quality.SEAM_MAX / 5
+
+
+def test_each_animation_has_its_own_verdict(workcopy, monkeypatch):
+    """Happy 的手臂縫隙修不掉（不准縮小動作）時只有 Happy 未通過、指出原因；Idle 的結論與只做 Idle 時相同。
+    整體狀態仍取所有檢查中最差的一項。"""
+    wd = workcopy("synth_b")
+    monkeypatch.setattr(quality, "SHRINK_FLOOR", 1.0)
+    quality.refine(wd, "happy")
+    r = validate(wd)
+    happy, idle = r["animations"]["happy"], r["animations"]["idle"]
+    assert happy["status"] != "PASS" and any(w.startswith("gap:arm_") for w in happy["reasons"])
+    assert idle == {"status": "PASS", "reasons": []}
+    seams = checks(wd)["seams"]
+    assert seams["status"] == "BLOCKED" and "+body" in seams["detail"] and "happy t=" in seams["detail"]
+    assert r["status"] == next(s for s in ("FAIL", "BLOCKED", "NOT_TESTED", "PASS") if s in {c["status"] for c in r["checks"]})
+    quality.refine(wd, "idle")
+    assert validate(wd)["animations"] == {"idle": idle}
+
+
+def test_enclosed_region_warning_does_not_change_the_verdict(workcopy):
+    """封閉區域警告只出現在驗證報告的 warnings，每個檢查項目與整體狀態都不變。"""
+    wd = workcopy("synth_b")
+    before = validate(wd)
+    meta = load_json(wd / "metadata.json")
+    meta["enclosed_behind"] = [{"part": "head", "owner": "hair_back", "px": 120, "regions": 2, "bbox": [180, 100, 30, 12]}]
+    save_json(wd / "metadata.json", meta)
+    after = validate(wd)
+    assert [(c["check"], c["status"]) for c in after["checks"]] == [(c["check"], c["status"]) for c in before["checks"]]
+    assert after["status"] == before["status"] and "warnings" not in before
+    assert "head" in after["warnings"][0] and "hair_back" in after["warnings"][0] and "鏤空" in after["warnings"][0]

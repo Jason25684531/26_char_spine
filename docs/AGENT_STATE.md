@@ -2,6 +2,19 @@
 
 新的 session 先讀這份，再看 `git log`、`docs/SKILL_V1_REPORT.md`、`docs/KNOWN_ISSUES.md`。不要重新規劃整個專案。
 
+## 最後更新：2026-11-30（Skill v1.4.1 候選版本）
+
+**OpenSpec change `skill-v1-4-1-delivery-quality`**（40/41 工項，5.4 未完成）。先讀 `docs/acceptance/v1.4.1/ACCEPTANCE_REPORT.md`。
+
+- 成品工作目錄：`output/v1.4.1/acceptance/<角色>`；輸入在 `output/v1.4.1/src/`（修正後的 parts.json 已寫回 `examples/real/`、`Ref_pic/`）；發佈資料夾 `output/v1.4.1/deliverable/Character-to-Spine-Deliverables-v1.4.1/`。
+- 數值：七張目標圖 18 段動畫逐動作結論全部 PASS，完整回歸 495 passed。盲審：兩位都過 7／18，未全數通過；03_cyber_gambler 修了三輪仍不過。
+- 三個部件用程式產生的覆寫圖（D-101）：人物 拷贝 arm_r、预中奖 body、03 hair_back。重跑 prepare 不會重做它們。
+- Codex 生圖用 `codex exec -s workspace-write -c "sandbox_workspace_write.writable_roots=[...character-to-spine]"`；7 次都沒被採用（K-81）。
+- 重產證據：`scripts/dev/{noise_survey,seam_survey,motion_compare,manual_compare,repair_sources,review_sheets,showcase,version_gallery}.py`；打包 `scripts/release/package_deliverables.py`。
+- 背景作業會被系統以記憶體不足停止：長時間工作用 PowerShell `Start-Process` 分離執行，再以前景的 until 迴圈等完成檔。
+- `.gitignore` 檔尾仍有 `openspec/*`、`docs/*`、`examples/*` 三行（與 D-96 的記載不一致，未處理，等使用者決定）。本次沒有 commit。
+- 未做：5.4 的四次 Agent 實跑、原生 `.spine`、表情與關節（K-77）。
+
 ## 最後更新：2026-11-29（Skill v1.4.0 候選版本）
 
 **OpenSpec change `skill-v1-4-0-exposure-driven-pipeline`**。先讀 `docs/acceptance/v1.4.0/ACCEPTANCE_REPORT.md`、`docs/reference/Character-to-Spine_Iteration_Report.md`、`docs/USAGE.md`、`docs/CONVENTIONS.md`。

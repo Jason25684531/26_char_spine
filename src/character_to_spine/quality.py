@@ -7,6 +7,7 @@
 - intrude：受約束的部件（有 attach 的部件與道具）和「初始姿勢沒有接觸」的部件新產生的重疊 ÷ 較小部件面積（穿插，
   例如吉他甩進臉）。部件前後順序本身是 parts.json 的語意判斷，程式無法自動驗證，請看 layer_preview.png
 - exposure：不可靠的補圖在動畫中被看見的面積 ÷ 部件面積
+- seam（另外量，不參與自動修正）：初始姿勢相接的任兩個部件之間新出現、透出背景的細縫，見 seams()
 
 refine：有異常 → 在最差的影格逐一凍結各骨頭（hip 除外）找出改善最多的那根 → 該骨頭幅度 ×0.5 → 重做動畫。
 最多 MAX_ROUNDS 輪；沒有改善就還原到最佳那輪並停止。之後把被縮小的骨頭逐一放大 √2 倍，總異常量沒有增加就保留（回升）。
@@ -39,6 +40,12 @@ NOT_BY_SHRINKING = {"occluded", "exposure"}  # 露出：補那一圈或列人工
 LOWER_IS_BAD = {"attach"}  # attach 是比值越低越糟，其餘越高越糟
 SHRINK_FLOOR = 0.5  # 自動修正把動作縮小的下限（v1.0 會縮到 ×0.125，動畫幾乎不動）。到下限仍有的異常列為未解決，
 # 改姿勢、樞軸、圖層順序或補圖，不再縮（Spine-SKILL：只縮幅度不會讓動作變好，縮過頭會變僵硬）
+# 細縫（v1.4.1 D2、D3）：半身三張的白縫很長但只有 1～3 px 寬，480 的畫面會取樣掉，「縫隙 ÷ 接觸區」的比例也低於 gap 門檻。
+# 修法是擴大相鄰部件的重疊（parts.json），不是縮小動作，所以不參與自動修正
+SEAM_MAX_SIDE = 1024
+SEAM_ALPHA = 0.95  # 畫面不透明度低於這個值，白底上就看得到淺色線
+SEAM_WIDTH = 5  # 只算寬度小於這個值（px）的縫：正常張開的大空隙不算
+SEAM_MAX = 0.15  # 透出背景的量 ÷ 角色高度（docs/acceptance/v1.4.1/seam_calibration.md、DECISIONS D-98）
 
 
 def violation(kind, value):
@@ -215,18 +222,77 @@ def _prepare_context(ctx, skel):
     ctx["base"] = _raw(ctx, f)
 
 
-def assess(ctx, skel):
-    """逐格量測所有動畫。回傳 (各指標最差值, 異常清單)。"""
-    worst = {}
+def _times(skel):
+    """(動畫, 時間)：每段動畫以 FPS 逐格取樣，一定包含每個關鍵影格。"""
     for anim, data in skel["animations"].items():
         keys = {k.get("time", 0) for tls in data["bones"].values() for ks in tls.values() for k in ks}
-        for t in sorted({round(i / FPS, 4) for i in range(round(duration(data) * FPS) + 1)} | keys):  # 一定包含每個關鍵影格
-            for key, v in _relative(ctx, _raw(ctx, _frame(ctx, skel, anim, t)), ctx["base"]).items():
-                if key not in worst or violation(key[0], v) > violation(key[0], worst[key]["value"]):
-                    worst[key] = {"value": round(v, 4), "anim": anim, "t": t}
-    anomalies = [{"kind": k, "subject": s, **w, "threshold": THRESHOLDS[k], "violation": round(violation(k, w["value"]), 4)}
+        for t in sorted({round(i / FPS, 4) for i in range(round(duration(data) * FPS) + 1)} | keys):
+            yield anim, t
+
+
+def assess(ctx, skel):
+    """逐格量測所有動畫。回傳 (各指標最差值, 異常清單)。
+    異常的 animations 列出每一段超過門檻的動畫與那段最嚴重的一格：逐動作的驗收結論以它為準。"""
+    worst, per_anim = {}, {}
+    for anim, t in _times(skel):
+        for key, v in _relative(ctx, _raw(ctx, _frame(ctx, skel, anim, t)), ctx["base"]).items():
+            for store, k in ((worst, key), (per_anim, key + (anim,))):
+                if k not in store or violation(key[0], v) > violation(key[0], store[k]["value"]):
+                    store[k] = {"value": round(v, 4), "anim": anim, "t": t}
+    anomalies = [{"kind": k, "subject": s, **w, "threshold": THRESHOLDS[k], "violation": round(violation(k, w["value"]), 4),
+                  "animations": {a: {"value": p["value"], "t": p["t"]} for (k2, s2, a), p in sorted(per_anim.items())
+                                 if (k2, s2) == (k, s) and violation(k, p["value"]) > 0}}
                  for (k, s), w in sorted(worst.items()) if violation(k, w["value"]) > 0]
     return worst, anomalies
+
+
+def _seam_context(wd):
+    """細縫量測的畫面（最長邊 SEAM_MAX_SIDE）、初始姿勢與要量的部件對：初始姿勢相接的每一對，不只骨架上的父子（帽簷與頭髮）。"""
+    ctx = _context(wd)
+    ctx["canvas"], ctx["origin"], ctx["scale"] = framing(ctx["meta"], SEAM_MAX_SIDE)
+    skel = build_skeleton(wd)
+    f = _frame(ctx, skel, None, 0.0)
+    names = sorted(f["alphas"])
+    ctx.update(setup=f, height=ctx["meta"]["bbox"][3] * ctx["scale"], bone={s["name"]: s["bone"] for s in skel["slots"]},
+               pairs=[(a, b) for i, a in enumerate(names) for b in names[i + 1:] if (_dilated(f, a) & _dilated(f, b)).any()])
+    return ctx, skel
+
+
+def _seams(ctx, f):
+    """{"a+b": 這一格新出現的細縫}。細縫：畫面透出背景、寬度小於 SEAM_WIDTH、同時緊貼兩個部件，而且在兩個部件
+    各自跟著動的座標裡，初始姿勢那裡原本都有東西擋著。原圖本來就透明的凹口與鏤空，在初始姿勢就沒有東西擋，不算。"""
+    s, (ox, oy) = ctx["scale"], ctx["origin"]
+    to_canvas = np.array([[s, 0, ox], [0, -s, oy], [0, 0, 1]])
+    setup = ctx["setup"]
+    covered = {}
+    for p in {p for pair in ctx["pairs"] for p in pair}:
+        b = ctx["bone"][p]
+        m = (to_canvas @ f["world"][b] @ np.linalg.inv(setup["world"][b]) @ np.linalg.inv(to_canvas))[:2]
+        covered[p] = cv2.warpAffine(setup["alpha"].astype(np.float32), m, ctx["canvas"]) > 0.5
+    clear = f["alpha"] < SEAM_ALPHA
+    k = np.ones((SEAM_WIDTH, SEAM_WIDTH), np.uint8)
+    thin = clear & cv2.morphologyEx((~clear).astype(np.uint8), cv2.MORPH_CLOSE, k).astype(bool)
+    return {f"{a}+{b}": thin & _near(f, a) & _near(f, b) & covered[a] & covered[b] for a, b in ctx["pairs"]}
+
+
+def seams(workdir, out_dir=None):
+    """逐格量每一對部件之間新出現的細縫。值＝透出背景的量（每個像素以 1−不透明度加權）÷ 角色高度，
+    約等於「完全透明、1 px 寬的縫，長度是角色高度的幾倍」。回傳每一對、每段動畫最嚴重的一格（worst），
+    超過 SEAM_MAX 的列在 found；out_dir 有給時另存標出細縫的影格。"""
+    ctx, skel = _seam_context(workdir)
+    worst = {f"{a}+{b}": {} for a, b in ctx["pairs"]}
+    for anim, t in _times(skel):
+        f = _frame(ctx, skel, anim, t)
+        light = 1 - f["alpha"]
+        for pair, m in _seams(ctx, f).items():
+            v = round(float(light[m].sum()) / ctx["height"], 4)
+            if v > worst[pair].get(anim, {"value": -1.0})["value"]:
+                worst[pair][anim] = {"value": v, "t": t}
+    found = [{"kind": "seam", "subject": pair, "anim": anim, **w, "threshold": SEAM_MAX}
+             for pair, by in worst.items() for anim, w in by.items() if w["value"] > SEAM_MAX]
+    for a in found if out_dir else []:
+        a["frame"] = _save_frame(ctx, skel, a, Path(out_dir))
+    return {"max_side": SEAM_MAX_SIDE, "threshold": SEAM_MAX, "found": found, "worst": worst}
 
 
 def attribute(ctx, skel, a):
@@ -293,6 +359,8 @@ def _save_frame(ctx, skel, a, out_dir):
             mark |= (m - cv2.erode(m, np.ones((3, 3), np.uint8))).astype(bool)
     elif kind == "occluded":  # 與量測相同：部件的像素被前後順序較高的部件蓋住
         mark = (f["alphas"][s] > 0.5) & (f["vis"][s] < 0.5)
+    elif kind == "seam":
+        mark = cv2.dilate(_seams(ctx, f)[s].astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
     else:  # exposure：補上的草稿在動畫中露出
         mark = f["masks"][s] * f["vis"][s] > 0.3
     rgb[mark] = rgb[mark] * 0.3 + np.array([255, 0, 0]) * 0.7
@@ -302,7 +370,10 @@ def _save_frame(ctx, skel, a, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{a['anim']}_t{a['t']:.1f}_{kind}_{s.replace('+', '-')}.png"
     img.save(path)
-    return str(path)
+    try:  # 報告裡以工作目錄為基準：報告會搬進發佈包，不能帶出開發機的絕對路徑
+        return path.resolve().relative_to(Path(ctx["wd"]).resolve()).as_posix()
+    except ValueError:  # 寫到工作目錄外（seam_survey 的 --frames）
+        return str(path)
 
 
 def _score(anomalies):
@@ -423,7 +494,8 @@ def refine(workdir, motion="happy", spine_version=None, spine_exe=None):
              if e.get("exposure") and e["status"] == "auto_repaired"}  # 不可靠、門檻內但有露出：建議目視
     report = {"fps": FPS, "thresholds": THRESHOLDS, "max_rounds": MAX_ROUNDS, "chosen_round": best["round"],
               "tuning": best["tuning"], "worst": best["worst"], "rounds": rounds, "regrow": regrow, "unresolved": unresolved,
-              "downgraded_to_needs_manual": sorted(exposed), "unreliable_exposed_within_threshold": watch}
+              "downgraded_to_needs_manual": sorted(exposed), "unreliable_exposed_within_threshold": watch,
+              "seams": seams(wd, qdir / "seams")}
     save_json(qdir / "quality_report.json", report)
     return {"status": "BLOCKED" if unresolved else "PASS", "rounds": len(rounds), "chosen_round": best["round"],
             "tuning": best["tuning"], "unresolved": [f"{a['kind']}:{a['subject']}" for a in unresolved],

@@ -122,6 +122,8 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
     except NeedsInput as e:
         return {"status": "needs_input", "workdir": str(wd), "stopped_after": list(steps), "message": str(e), "steps": steps}
     out = {"status": steps["validate"]["status"], "workdir": str(wd), "steps": steps}
+    if steps["expose"].get("needs_generation"):  # 本機來源都沒補好、可以由 Agent 雲端生圖的部件與輸入圖；匯入後 --resume
+        out["needs_generation"] = steps["expose"]["needs_generation"]
     if resume:
         out["skipped"] = skipped
     return out

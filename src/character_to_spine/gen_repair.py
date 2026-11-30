@@ -76,9 +76,10 @@ def _window(rec):
     return max(last_pass, max((r["after_attempt"] for r in rec.get("reopened", [])), default=0))
 
 
-def remaining(rec):
-    used = sum(1 for a in rec["attempts"][_window(rec):] if a["verdict"] in ("reject", "interrupted", "pending") or
-               (a["verdict"] == "pass" and not _valid_pass(a)))
+def remaining(rec, cloud=False):
+    """還能試幾次。cloud=True 只算雲端生圖：本機 See-through 候選沒過關，不該吃掉雲端的次數。"""
+    used = sum(1 for a in rec["attempts"][_window(rec):] if not (cloud and a.get("strategy") in LOCAL) and
+               (a["verdict"] in ("reject", "interrupted", "pending") or (a["verdict"] == "pass" and not _valid_pass(a))))
     return MAX_ATTEMPTS - used
 
 
@@ -92,7 +93,8 @@ def _record(prov, name):
 
 
 def _save(odir, prov, rec):
-    rec["exhausted"] = remaining(rec) <= 0 and rec["accepted"] is None
+    # 「用完」指雲端生圖的次數：只有本機 See-through 候選沒過關時不算（否則還沒試過雲端就被列人工）
+    rec["exhausted"] = remaining(rec, cloud=True) <= 0 and rec["accepted"] is None
     save_json(Path(odir) / "provenance.json", prov)
 
 
@@ -111,7 +113,7 @@ def begin(workdir, name, prompt, strategy=None):
     rec = _record(prov, name)
     if rec["attempts"] and rec["attempts"][-1]["verdict"] == "pending":
         rec["attempts"][-1]["verdict"] = "interrupted"  # 生成途中被中斷：仍算一次，避免無限重試
-    if remaining(rec) <= 0:
+    if remaining(rec, cloud=True) <= 0:
         _save(odir, prov, rec)
         raise C2SError(f"{name} 的生成式補圖已達 {MAX_ATTEMPTS} 次上限，請改用人工修補（c2s prepare --replace），"
                        "或在使用者明確要求時以 c2s prepare --reopen 附理由重開")
@@ -124,7 +126,7 @@ def begin(workdir, name, prompt, strategy=None):
     image = wd / "gen_inputs" / (f"{name}_local.png" if strategy != "mask" else f"{name}.png")
     if not image.exists():
         raise NeedsInput(f"找不到 {image}，請先執行 c2s prepare（這個部件沒有被遮住的區域時不需要補圖）")
-    return {"status": "ok", "part": name, "remaining": remaining(rec), "strategy": strategy, "how": STRATEGIES[strategy],
+    return {"status": "ok", "part": name, "remaining": remaining(rec, cloud=True), "strategy": strategy, "how": STRATEGIES[strategy],
             "input": str(image)}
 
 
@@ -286,7 +288,7 @@ def import_generated(generated, reference, strategy, rgba, parts, masks, odir, p
     if not again:
         if att and att[-1]["verdict"] == "pending":
             index = len(att) - 1
-        elif remaining(rec) <= 0:
+        elif remaining(rec, cloud=(strategy or "mask") not in LOCAL) <= 0:
             raise C2SError(f"{name} 的生成式補圖已連續 {MAX_ATTEMPTS} 次未通過，已達上限，請改用人工修補（c2s prepare --replace）")
         else:
             att.append({"date": date.today().isoformat(), "c2s_version": __version__})
@@ -353,6 +355,7 @@ def import_generated(generated, reference, strategy, rgba, parts, masks, odir, p
         return
     a["next_strategy"] = next_strategy(rec)
     _save(odir, prov, rec)
-    if remaining(rec) > 0:
-        raise NeedsInput(f"{name} 的生成圖未通過：{'；'.join(reasons)}。只修正這個問題後重新生成，還可重試 {remaining(rec)} 次。"
+    left = remaining(rec, cloud=source == "generated")
+    if left > 0:
+        raise NeedsInput(f"{name} 的生成圖未通過：{'；'.join(reasons)}。只修正這個問題後重新生成，還可重試 {left} 次。"
                          f"下一次改用策略 {a['next_strategy']}：{STRATEGIES[a['next_strategy']]}（融合結果：{odir / a['fused_candidate']}）")

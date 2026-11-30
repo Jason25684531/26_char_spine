@@ -5,6 +5,7 @@ from PIL import Image
 
 from character_to_spine import exposure, load_json, pipeline, quality, save_json
 from character_to_spine.animation_builder import build_animations
+from character_to_spine.preview import PREVIEW_MAX_SIDE, framing
 from character_to_spine.validator import validate
 
 
@@ -61,6 +62,47 @@ def test_a_filled_middle_layer_keeps_the_back_layer_hidden():
                              canvas=(300, 300), origin=(150, 150), scale=1.0, margin=0)
     assert ring["front"][:, :28].all() and not ring["front"][:, 34:].any()
     assert not ring["back"].any()
+
+
+def _seam_found(origin_x, side):
+    """畫面最長邊 2000 px（角色高 1250、上下各留 30%）：後面一整塊被左右兩塊前景蓋住，右邊那塊往右移 3 px，中間裂開一條 3 px 的縫。
+    回傳縫所在的列有幾成被算進露出範圍；縫以外（圖層邊緣的取樣誤差除外）不得有露出。"""
+    bone = lambda n, x: {"name": n, "parent": "root", "x": x, "y": 625}
+    skel = {
+        "bones": [{"name": "root"}, bone("back", 0), bone("left", -50), bone("right", 50)],
+        "slots": [{"name": n, "bone": n, "attachment": n} for n in ("back", "left", "right")],
+        "skins": [{"name": "default", "attachments": {n: {n: {}} for n in ("back", "left", "right")}}],
+        "animations": {"open": {"bones": {"right": {"translate": [{"x": 0, "y": 0}, {"time": 0.1, "x": 3, "y": 0}]}}}},
+    }
+    layers = {"back": np.full((1250, 200, 4), 255, np.uint8), "left": np.full((1250, 100, 4), 255, np.uint8),
+              "right": np.full((1250, 100, 4), 255, np.uint8)}
+    canvas, origin, scale = framing({"bbox": [0, 0, 200, 1250], "origin": [origin_x, 1250]}, side)
+    raw = exposure.rings(skel, layers, {"back": np.ones((1250, 200), bool)}, canvas, origin, scale, margin=0)[1]["back"]
+    assert not raw[5:-5, 5:95].any() and not raw[5:-5, 110:-5].any()
+    return raw[100:1150, 98:106].any(axis=1).mean()
+
+
+def test_a_3px_seam_on_a_2000px_canvas_is_in_the_ring():
+    """露出計算用最長邊 MAX_SIDE 的畫面：3 px 的縫不論落在取樣點的哪個位置都算得到。
+    改動前用預覽的 480（取樣間隔約 4 px），同樣的縫在部分位置整條漏掉。"""
+    shifts = [100 + k / 2 for k in range(9)]  # 角色在畫面上平移 0～4 px，取樣點與縫的相對位置跟著變
+    assert all(_seam_found(x, exposure.MAX_SIDE) > 0.95 for x in shifts)
+    assert any(_seam_found(x, PREVIEW_MAX_SIDE) == 0 for x in shifts)
+
+
+def test_ring_memory_does_not_grow_with_frame_count():
+    """動畫拉長四倍（影格數四倍），計算時的記憶體高峰不變：畫面大小的暫存圖只留一張。"""
+    import tracemalloc
+
+    def peak(seconds):
+        skel, layers, hidden = _two_layers(dx=20)
+        skel["animations"]["move"]["bones"]["front"]["translate"][1]["time"] = seconds
+        tracemalloc.start()
+        exposure.rings(skel, layers, hidden, canvas=(300, 300), origin=(150, 150), scale=1.0, margin=0)
+        used = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        return used
+    assert peak(4.0) < 1.2 * peak(1.0)
 
 
 def part(wd, name):

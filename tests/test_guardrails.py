@@ -41,20 +41,28 @@ FROZEN = {
     "exposure.FPS": 30,
     "exposure.MARGIN_FRAC": 0.01,
     "exposure.MARGIN_MIN": 4,
+    # v1.4.1：露出計算的解析度與部件交界細縫（docs/acceptance/v1.4.1/seam_calibration.md、DECISIONS D-98）
+    "exposure.MAX_SIDE": 1024,
+    "quality.SEAM_MAX": 0.15,
+    "quality.SEAM_MAX_SIDE": 1024,
+    "quality.SEAM_ALPHA": 0.95,
+    "quality.SEAM_WIDTH": 5,
 }
 
 # 每個模板、每個 role 的 rotate（度）／translate（角色高度比例）關鍵影格最大絕對值，motion = 1
 AMPLITUDE = {
+    # v1.4.1 頭部擠壓伸展（expressive-motion）：scale 量的是倍率本身（1 為原比例），保護的是最大的放大倍率
     "IDLE": {("hip", "translate"): 0.02, ("head", "rotate"): 1.5, ("arm", "rotate"): 4, ("hair", "rotate"): 3,
-             ("prop", "rotate"): 1, ("accessory", "rotate"): 1.5},
+             ("prop", "rotate"): 1, ("accessory", "rotate"): 1.5, ("head", "scale"): 1.01},
     "HAPPY": {("hip", "translate"): 0.115, ("body", "rotate"): 4, ("head", "rotate"): 10, ("arm", "rotate"): 135,
               ("leg", "rotate"): 12, ("arm_strum", "rotate"): 135, ("hair", "rotate"): 8, ("prop", "rotate"): 8,
-              ("accessory", "rotate"): 5},
+              ("accessory", "rotate"): 5, ("head", "scale"): 1.03},
     # v1.4.0 新增（對照 bandicam 與 亡灵角色 的 sway 段，docs/motion/reference_analysis.md）
     "WALK": {("hip", "translate"): 0.025, ("leg", "rotate"): 12, ("hair", "rotate"): 8, ("head", "rotate"): 2},
     "SHAKE": {("body", "rotate"): 5, ("head", "rotate"): 9.5, ("hair", "rotate"): 7},
     "HAPPY_BUST": {("hip", "translate"): 0.0575, ("head", "rotate"): 10, ("arm", "rotate"): 135,
-                   ("arm_strum", "rotate"): 135, ("hair", "rotate"): 8, ("prop", "rotate"): 8, ("accessory", "rotate"): 5},
+                   ("arm_strum", "rotate"): 135, ("hair", "rotate"): 8, ("prop", "rotate"): 8, ("accessory", "rotate"): 5,
+                   ("head", "scale"): 1.03},
 }
 
 

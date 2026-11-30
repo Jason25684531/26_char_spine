@@ -4,6 +4,7 @@ Character-to-Spine 一鍵安裝（Windows PowerShell 5.1 以上，不需要系�
   powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1              安裝或更新
   powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Uninstall   移除
   加上 -SeeThrough：另外安裝本機 See-through 圖層分解（NVIDIA GPU 8 GB 以上，約 14 GB：環境 8 GB、模型 5.4 GB 於第一次執行時下載）
+  加上 -Inpaint：另外安裝本機補圖模型 MI-GAN（只用 CPU，模型約 28 MB、onnxruntime 環境約 150 MB）
 
 只寫入三個位置：<SkillRoot>\character-to-spine（Codex）、<ClaudeSkillRoot>\character-to-spine（該資料夾已存在時，Claude Code）、
 <RuntimeRoot>（共用執行環境）。不下載或安裝 Spine、Codex，不更改執行原則或任何安全設定。
@@ -15,9 +16,44 @@ param(
     [switch]$Uninstall,
     [switch]$SkipRuntime,
     [switch]$SeeThrough,
-    [string]$SeeThroughRoot = $(if ($env:C2S_SEETHROUGH) { $env:C2S_SEETHROUGH } else { Join-Path $env:LOCALAPPDATA 'character-to-spine\seethrough' })
+    [string]$SeeThroughRoot = $(if ($env:C2S_SEETHROUGH) { $env:C2S_SEETHROUGH } else { Join-Path $env:LOCALAPPDATA 'character-to-spine\seethrough' }),
+    [switch]$Inpaint,
+    [string]$InpaintRoot = $(if ($env:C2S_INPAINT) { $env:C2S_INPAINT } else { Join-Path $env:LOCALAPPDATA 'character-to-spine\inpaint' })
 )
 $SeeThroughCommit = 'fc4440db7c076518e313f378e28b1504e9886a95'  # 實測通過的官方 commit（docs/acceptance/v1.3.0/hardware.json）
+# MI-GAN（Picsart AI Research，程式與權重皆 MIT）官方 README 指向的 ONNX pipeline。固定 revision，下載後核對 SHA-256
+# （與 character_to_spine/inpaint.py 的 MODEL_SHA256 相同；授權見 docs/acceptance/v1.4.1/LICENSES.md）
+$InpaintModelUrl = 'https://huggingface.co/andraniksargsyan/migan/resolve/406830d0fa60666da0071c342ad2fbc8f30c5c64/migan_pipeline_v2.onnx'
+$InpaintModelSha = '6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b'
+$InpaintPackages = @('onnxruntime==1.32.0', 'numpy==2.4.6', 'pillow==13.0.0')
+
+function Install-Inpaint {
+    $venv = Join-Path $InpaintRoot 'venv'
+    $vpy = Join-Path $venv 'Scripts\python.exe'
+    $model = Join-Path $InpaintRoot 'migan_pipeline_v2.onnx'
+    $stamp = Join-Path $venv 'c2s-inpaint.txt'
+    $want = "$InpaintModelSha $($InpaintPackages -join ' ')"
+    New-Item -ItemType Directory -Force -Path $InpaintRoot | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Src 'scripts\inpaint_run.py') -Destination (Join-Path $InpaintRoot 'run.py') -Force
+    if (-not (Test-Path -LiteralPath $model) -or (Get-FileHash -Algorithm SHA256 -LiteralPath $model).Hash.ToLower() -ne $InpaintModelSha) {
+        $part = "$model.part"
+        Write-Host '下載 MI-GAN 模型（約 28 MB）'
+        try { Invoke-WebRequest -UseBasicParsing -Uri $InpaintModelUrl -OutFile $part } catch { Write-Host "下載失敗：$($_.Exception.Message)"; return 1 }
+        $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $part).Hash.ToLower()
+        if ($got -ne $InpaintModelSha) { Remove-Item -LiteralPath $part; Write-Host "模型檔的 SHA-256 不符（$got），已刪除：請確認網路後重新執行"; return 1 }
+        Move-Item -LiteralPath $part -Destination $model -Force
+    }
+    if ((Test-Path -LiteralPath $vpy) -and (Test-Path -LiteralPath $stamp) -and (Get-Content -Raw -LiteralPath $stamp).Trim() -eq $want) {
+        Write-Host "本機補圖模型已是最新：$InpaintRoot"
+        return 0
+    }
+    if (-not (Test-Path -LiteralPath $vpy)) { & $py -m venv $venv | Out-Host }
+    & $vpy -m pip install --disable-pip-version-check -q @InpaintPackages | Out-Host
+    if ($LASTEXITCODE) { Write-Host '本機補圖模型的套件安裝失敗：請確認網路後重新執行（模型檔已下載的會沿用）'; return 1 }
+    [IO.File]::WriteAllText($stamp, $want)
+    Write-Host "本機補圖模型已安裝：$InpaintRoot（MI-GAN，CPU；角色圖片只在本機處理）"
+    return 0
+}
 
 function Install-SeeThrough {
     $repo = Join-Path $SeeThroughRoot 'repo'
@@ -74,6 +110,12 @@ if ($Uninstall) {
             if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force; Write-Host "已移除 $p" }
         }
     }
+    if ($Inpaint) {  # 只刪本機補圖模型自己的檔案
+        foreach ($d in 'venv', 'run.py', 'migan_pipeline_v2.onnx') {
+            $p = Join-Path $InpaintRoot $d
+            if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force; Write-Host "已移除 $p" }
+        }
+    }
     Write-Host '移除完成。專案資料夾、圖片與輸出沒有變動。'
     exit 0
 }
@@ -107,6 +149,11 @@ foreach ($t in $targets) {
 
 if ($SeeThrough) {
     $code = Install-SeeThrough
+    if ($code) { exit $code }
+}
+
+if ($Inpaint) {
+    $code = Install-Inpaint
     if ($code) { exit $code }
 }
 

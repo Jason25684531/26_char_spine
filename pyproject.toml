@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "character-to-spine"
-version = "1.4.0"
+version = "1.4.1"
 description = "2D 角色圖片 → 分層 PNG → Spine 骨架與動畫"
 requires-python = ">=3.11"
 dependencies = ["numpy", "Pillow", "opencv-python"]
 
 [project.optional-dependencies]
-dev = ["pytest", "python-pptx"]  # python-pptx：交付簡報（scripts/release/make_slides.py）與其測試
+dev = ["pytest"]
 
 [project.scripts]
 c2s = "character_to_spine.cli:main"

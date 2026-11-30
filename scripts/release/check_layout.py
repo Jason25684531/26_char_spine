@@ -61,8 +61,51 @@ def stray_output(root):
     return out
 
 
+SKILL_ALLOWED = {"SKILL.md", "references", "scripts", "install.ps1", "seethrough-requirements.txt"}
+SKILL_MAX_LINES = 200
+SKILL_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+# 使用者自然會說的話：描述沒寫到，Agent 就不會觸發本 Skill
+SKILL_TRIGGERS = ("拆圖", "補圖", "綁骨架", "Spine 動畫", "Idle", "Happy")
+WHEN_MARKERS = ("時使用", "use when")
+FIRST_PERSON = re.compile(r"我|\b(?:I|I'm|I'll|me|my|we|our|us)\b")
+
+
+def skill_problems(root):
+    """skills/<名稱>/ 的結構、標頭（名稱、描述）與主文件長度。"""
+    out = []
+    base = root / "skills"
+    if not base.is_dir():
+        return out
+    for d in sorted(p for p in base.iterdir() if p.is_dir()):
+        where = f"skills/{d.name}"
+        # 以 . 開頭的是執行期產物（.venv、寫入測試），不進版控
+        out += [f"{where} 有規範外的項目 {p.name}（只允許 {'、'.join(sorted(SKILL_ALLOWED))}）"
+                for p in sorted(d.iterdir()) if p.name not in SKILL_ALLOWED and not p.name.startswith(".")]
+        md = d / "SKILL.md"
+        if not md.is_file():
+            out.append(f"{where} 缺少 SKILL.md")
+            continue
+        text = md.read_text(encoding="utf-8").replace("\r\n", "\n")
+        if (n := len(text.splitlines())) > SKILL_MAX_LINES:
+            out.append(f"{where}/SKILL.md 有 {n} 行，超過 {SKILL_MAX_LINES} 行")
+        head = re.match(r"---\n(.*?)\n---", text, re.S)
+        field = lambda k: (m.group(1).strip() if head and (m := re.search(rf"^{k}:\s*(.+)$", head.group(1), re.M)) else "")
+        name, desc = field("name"), field("description")
+        if not SKILL_NAME.match(name) or name != d.name:
+            out.append(f"{where} 的 name「{name}」要全小寫、以連字號串接，並與資料夾同名")
+        sentences = [s for s in re.split(r"。|\.(?:\s|$)", desc) if s.strip()]
+        when = [s for s in sentences if any(m in s.lower() for m in WHEN_MARKERS)]
+        if not when or len(when) == len(sentences):
+            out.append(f"{where} 的 description 要同時寫出做什麼與何時用（{'／'.join(WHEN_MARKERS)}）")
+        if missing := [t for t in SKILL_TRIGGERS if t not in desc]:
+            out.append(f"{where} 的 description 缺少觸發詞：{'、'.join(missing)}")
+        if FIRST_PERSON.search(desc):
+            out.append(f"{where} 的 description 要用第三人稱，不能出現「{FIRST_PERSON.search(desc).group(0)}」")
+    return out
+
+
 CHECKS = (("沒有任何引用的腳本", unreferenced_scripts), ("文件提到的路徑不存在", missing_paths),
-          ("output/ 裡不符合命名規範的資料夾", stray_output))
+          ("output/ 裡不符合命名規範的資料夾", stray_output), ("Skill 不符合規範", skill_problems))
 
 
 def check(root):

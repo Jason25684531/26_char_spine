@@ -15,6 +15,38 @@ def meta_parts(wd):
     return {e["name"]: e for e in load_json(wd / "metadata.json")["parts"]}
 
 
+def test_enclosed_region_owned_by_a_part_behind_is_only_warned(tmp_path):
+    """spec（skill-v1-4-1-delivery-quality）ring-repair-fallbacks：臉上的眼睛被歸給後髮、身體上的鏤空孔露出腿，
+    都列在 metadata 與 repair_tasks.md，但歸屬不變（幾何上分不出鏤空與歸屬錯誤）。"""
+    from synthetic import make
+    img, _ = make("synth_a", tmp_path / "src")
+    masks = img.parent / "synth_a_masks"
+    hair = Image.new("L", Image.open(img).size, 0)
+    ImageDraw.Draw(hair).ellipse([80, 45, 220, 185], fill=255)
+    hair.save(masks / "hair_back.png")
+    head = Image.open(masks / "head.png")
+    ImageDraw.Draw(head).ellipse([124, 109, 136, 121], fill=0)  # 左眼歸給後髮
+    head.save(masks / "head.png")
+    body = Image.open(masks / "body.png")
+    for x in (120, 132, 164, 172):  # 身體下緣蓋在腿上的地方挖鏤空孔
+        ImageDraw.Draw(body).rectangle([x, 288, x + 5, 293], fill=0)
+    body.save(masks / "body.png")
+    doc = json.loads(img.with_suffix(".parts.json").read_text(encoding="utf-8"))
+    doc["parts"].append({"name": "hair_back", "z": 0, "mask": "synth_a_masks/hair_back.png", "parent": "head", "role": "hair"})
+    img.with_suffix(".parts.json").write_text(json.dumps(doc), encoding="utf-8")
+    wd = tmp_path / "w"
+    analyze(img, wd)
+    prepare(wd)
+    found = {(r["part"], r["owner"]) for r in load_json(wd / "metadata.json")["enclosed_behind"]}
+    assert found == {("head", "hair_back"), ("body", "leg_l"), ("body", "leg_r")}
+    tasks = (wd / "repair_tasks.md").read_text(encoding="utf-8")
+    assert "`head` 內" in tasks and "歸給 `hair_back`" in tasks and "`body` 內" in tasks
+    eye, lace = np.s_[112:119, 127:134], np.s_[289:293, 121:125]
+    assert (np.array(Image.open(wd / "masks" / "head.visible.png"))[eye] == 0).all()
+    assert (np.array(Image.open(wd / "masks" / "hair_back.visible.png"))[eye] > 0).all()
+    assert (np.array(Image.open(wd / "masks" / "leg_l.visible.png"))[lace] > 0).all()
+
+
 @pytest.mark.parametrize("name", ["synth_a", "synth_b"])
 def test_layer_positions_match_truth(built, synth, name):
     _, truth = synth(name)

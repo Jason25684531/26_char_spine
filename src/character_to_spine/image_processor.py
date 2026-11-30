@@ -603,7 +603,8 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
             shutil.copyfile(dest, dest.with_suffix(".png.bak"))  # 人工修補圖不可回復，覆蓋前先備份
         if not dest.exists() or dest.resolve() != new.resolve():
             shutil.copyfile(new, dest)
-        if prov["parts"].pop(name, None) is not None:  # 人工修補圖取代了生成圖，之後以人工為準
+        if (gone := prov["parts"].pop(name, None)) is not None:  # 人工修補圖取代了生成圖，之後以人工為準
+            prov.setdefault("replaced_history", {}).setdefault(name, []).append(gone)  # 試過什麼仍要查得到
             save_json(odir / "provenance.json", prov)
     entries = [e for e, _, _ in results]
     final = ownership.from_masks(rgba, parts, masks)  # 寫出的是最後切圖用的範圍（影子與零碎邊緣歸屬之後）
@@ -621,6 +622,8 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
             final["amodal"][n] = np.maximum(final["visible"][n], full)
             final["repair"][n] = np.where(final["visible"][n] > 0, 0, full).astype(np.uint8)
     own_doc = ownership.write(wd, final, "seethrough" if own else "polygon")
+    enclosed = [r for r in ownership.enclosed_behind(final["owner"], final["names"])
+                if r["part"] in solid_parts and r["owner"] in solid_parts]
     if st_log is not None and own:
         st_log["ownership"] = {"unknown_px": own_doc["unknown_px"], "unresolved": own["unresolved"]}
 
@@ -646,7 +649,7 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
         "unassigned_ratio": round(float(loose.sum() / fg.sum()), 4),
         "recompose_mae": round(masked_mae(recomposed, source), 5),
         "unassigned_regions": _unassigned_regions(loose, {k: m for k, m in masks.items() if k != FX}),
-        "mask_refine": mask_refine, "underlay_gaps": underlay, "engine": engine, "cleanup": cleanup,
+        "mask_refine": mask_refine, "underlay_gaps": underlay, "enclosed_behind": enclosed, "engine": engine, "cleanup": cleanup,
         **({"reference": {"workdirs": [str(r) for r in references], "parts": ref_log}} if ref_log is not None else {}),
         **({"seethrough": st_log} if st_log is not None else {}),
         "parts": entries,
@@ -739,6 +742,15 @@ def _write_repair_tasks(wd, missing_required, manual, entries, meta):
         lines += ["## 畫面上看不到的必要部件（可選擇補畫）", "",
                   "parts.json 宣告這些部件在原圖完全看不到，目前沒有骨頭也沒有動畫。要讓它動，畫好後在 parts.json 加上該部件、"
                   "從 absent 移除，再執行 `c2s run`。", ""] + [f"- [ ] `{n}`" for n in meta["absent"]] + [""]
+    from .exposure import describe_sources
+    by_name = {e["name"]: e for e in entries}
+    agent = [e for e in entries if any(s["result"] == "needs_agent" for s in e.get("exposed", {}).get("sources", []))]
+    if agent:
+        lines += ["## 可以先交給 Agent 雲端生圖補露出圈", "",
+                  "本機來源（See-through、鏡射、本機補圖模型）都沒補好，使用者已許可雲端生圖、次數也還沒用完。輸入圖只有露出圈塗成洋紅色；"
+                  "流程見 Skill 的 `references/generative-repair.md`：`c2s prepare --begin <部件>` → 生成 → "
+                  "`c2s prepare --generated <部件>=<原始輸出>` → `c2s review` → `c2s run <圖片> --resume`。", ""]
+        lines += [f"- [ ] `{e['name']}`：`gen_inputs/{e['name']}.png`" for e in agent] + [""]
     if manual:
         lines += ["## 需要人工修補的圖層", ""]
         for m in manual:
@@ -747,6 +759,7 @@ def _write_repair_tasks(wd, missing_required, manual, entries, meta):
                       f"  - 修好後執行：`c2s prepare --replace {m['name']}=<修好的.png>`"
                       f"（PNG 尺寸要等於整張畫布 {meta['canvas'][0]}x{meta['canvas'][1]}，或與草稿圖層相同）",
                       f"  - 素材包：`manual/{m['name']}/`（原圖裁切、可見像素、要畫的範圍、完整輪廓參考、最佳候選、README）"]
+            lines += [f"  - 露出圈試過：{s}" for s in describe_sources(by_name[m["name"]].get("exposed", {}))]
         lines.append("")
     ai = [e for e in entries if e["status"] in gen_repair.STATUS.values()]
     if ai:
@@ -762,6 +775,10 @@ def _write_repair_tasks(wd, missing_required, manual, entries, meta):
             ring = e.get("exposed")
             if e.get("repair_reliable", True):
                 note = "可靠"
+            elif ring and ring.get("source"):
+                from .exposure import SOURCE_LABELS
+                note = (f"邊緣延伸補不好，動畫會露出的一圈改由{SOURCE_LABELS[ring['source']]}補上並通過判定（佔圖層 {ring['ratio']:.0%}）；"
+                        f"只對 {'、'.join(sorted(ring['animations']))} 有效，換動作要重算")
             elif ring and ring["reliable"]:
                 # 整塊補不可信，但只留下動畫會露出的那一圈，而那一圈補得可靠
                 note = (f"只保留動畫會露出的一圈（佔圖層 {ring['ratio']:.0%}），這一圈補得可靠；"
@@ -772,6 +789,12 @@ def _write_repair_tasks(wd, missing_required, manual, entries, meta):
                         + (f"，動畫中露出 {e['exposure']:.1%}（門檻內），建議目視" if e.get("exposure") else "，動畫中沒有露出"))
             lines.append(f"- `{e['name']}`：{note}")
         lines.append("")
+    if meta.get("enclosed_behind"):
+        lines += ["## 部件裡被後方部件佔據的區域（請確認，工具不會自動修改）", "",
+                  "這些區塊被前面的部件整圈包住，卻歸給排在後面的部件。是鏤空（蕾絲孔、髮絲間的縫）就不用處理；"
+                  "是歸屬錯誤（例如臉上的眼嘴被歸給後髮）就修改 parts.json 的範圍後重跑 `c2s run --resume`。", ""]
+        lines += [f"- [ ] `{r['part']}` 內有 {r['px']} 像素（{r['regions']} 塊，x={r['bbox'][0]} y={r['bbox'][1]} 寬={r['bbox'][2]} "
+                  f"高={r['bbox'][3]}）歸給 `{r['owner']}`" for r in meta["enclosed_behind"]] + [""]
     if meta["unassigned_ratio"] > 0.01:
         lines += ["## 未分配像素", "", f"- 有 {meta['unassigned_ratio']:.1%} 的前景像素不屬於任何部件。"
                   "緊貼部件的小區塊多半是漏畫（擴大該部件的 polygon）；遠離角色的多半是特效，可以忽略。", ""]

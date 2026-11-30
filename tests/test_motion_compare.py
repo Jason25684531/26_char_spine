@@ -81,6 +81,18 @@ def test_a_skipped_frame_is_reported():
     assert _find(_rows("walk", bones), "流暢") == mc.FAIL
 
 
+def test_a_skipped_frame_reports_when_and_which_bone():
+    """跳格要指出動畫裡的時間與骨頭，才找得到是哪一格、哪根骨頭；子骨頭跟著父骨頭跳的那一格也列出。"""
+    bones = _walk()
+    keys = bones["hip"]["translate"]
+    keys[20] = {**keys[20], "x": keys[20]["x"] + 0.06 * HEIGHT}  # 第 20 個關鍵影格（0.93 秒）突然跳開
+    m = mc.measure(_skeleton(bones), "walk", ROLES, HEIGHT)
+    assert {(round(t, 2), b) for t, b in m["skip_at"]} >= {(0.93, "hip"), (0.93, "head")}
+    assert len(m["skip_at"]) == m["skips"]
+    text = next(got for label, got, _, _ in mc.judge("walk", m, mc.load_json(mc.RANGES)) if "流暢" in label)
+    assert "0.93" in text and "hip" in text
+
+
 def test_a_loop_that_does_not_close_is_reported():
     bones = _walk()
     bones["hip"]["translate"][-1] = {**bones["hip"]["translate"][-1], "y": -0.05 * HEIGHT}

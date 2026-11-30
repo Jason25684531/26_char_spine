@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.4.1（2026-11-30，候選版本）— 品質補強、補圖備援、活潑感、Skill 正規化、發佈包
+
+### 新增
+- **部件交界細縫**（`quality.seams`、驗收項目 `seams`，D-98）：在最長邊 1024 的畫面逐格量初始姿勢相接的任兩個部件之間新出現、透出背景的細縫，回報部件對、動畫與時間點，標出細縫的影格在 `quality/seams/`。門檻 0.15，依 v1.4.0 審查者指出白縫的影格校準（`docs/acceptance/v1.4.1/seam_calibration.md`）。工具：`scripts/dev/seam_survey.py`。
+- **逐動作的驗收結論**：`validation_report.json` 新增 `animations`（每段動畫的 status 與 reasons：未解決的異常、露出的待人工部件、細縫、補圖後被改過、腳下沉）。某段沒過不影響其他段；整體 `status` 仍取所有檢查中最差的一項。
+- **部件內被後方部件佔據的封閉區域警告**：`metadata.json` 的 `enclosed_behind`、`repair_tasks.md` 的待確認清單、`validation_report.json` 的 `warnings`。只提示、不改歸屬，也不影響 PASS／FAIL。
+
+### 變更
+- 露出計算的畫面由預覽的最長邊 480 提高到 1024（`exposure.MAX_SIDE`），改成外層跑影格、內層由前往後累積，記憶體不隨影格數成長；相同解析度下結果與 1.4.0 逐像素相同。
+- 重跑 prepare 不再刪掉上一次 expose 算出的露出圈（`masks/<部件>.exposed.png`）：連續兩次匯入同一張生成圖時，第二次原本會改用整個被遮區判定。
+- `skill-v1-4-0-exposure-driven-pipeline` 中沒有實作的三項要求改寫成 v1.4.0 的實際行為，未做的部分由本版承接。
+
+- **補圖來源鏈與本機補圖模型**（D-99）：邊緣延伸 → See-through 圈內 → 成對鏡射 → MI-GAN（MIT，`install.ps1 -Inpaint`）→ Codex 生圖 → 人工。每個部件試過的來源記在 `metadata.json` 的 `exposed.sources`。
+- **頭部擠壓伸展**：Happy 2.5～3.5%、Idle 1%，`motion_overrides.squash` 可調，0 關閉。
+- **Skill 正規化**：`SKILL.md` 100 行以內，細節移到 `references/`；`scripts/summary.py` 讀出成品摘要；`references/qa-checklist.md` 供獨立 Subagent 驗收。
+- 工具：`scripts/dev/repair_sources.py`、`own_color_fill.py`、`showcase.py`、`seam_survey.py`、`version_gallery.py`；`package_deliverables.py` 改為產生 `Character-to-Spine-Deliverables-v<版本>/`。
+- 文件：迭代報告與交付報告（Markdown＋PDF，`docs/reference/`）、`README.md` 重寫、`docs/acceptance/v1.4.1/`。
+
+### 修正
+- 雲端生圖用完次數不再蓋掉本機已補過關的露出圈；雲端次數不再被本機 See-through 的嘗試吃掉（`exhausted` 也改以雲端次數判定）；交給生成工具的局部輸入圖只留部件本身（D-100）。
+- `--replace` 取代生成圖時，先前的嘗試紀錄移到 `provenance.json` 的 `replaced_history`，不再刪除。
+- 本機補圖模型逾時或無法啟動時視為該來源失敗，補圖鏈接著試下一個（原本會讓整個 expose 中斷）。
+- 發佈包 `STATUS.md` 的逐動作說明欄原本永遠是空的。
+
+### 素材
+- 七張目標圖的 `parts.json` 修正（`docs/acceptance/v1.4.1/parts_changes.md`）；三個部件使用程式產生的覆寫圖（D-101）。
+
+### 驗收
+- 數值：七張目標圖 18 段動畫逐動作結論全部 PASS；完整回歸 495 passed。
+- 盲審：兩位審查者都判通過的是 7／18（v1.4.0 為 4／18），**未全數通過**；03_cyber_gambler 三輪修正後仍不通過。
+- Codex 內建 image_gen 真實呼叫 7 次，0 次採用（K-81）。
+- 見 `docs/acceptance/v1.4.1/ACCEPTANCE_REPORT.md`。
+
+### 未做
+- Codex 與 Claude Code 各以一句話從頭跑完一張圖的實測；原生 `.spine` 驗證；表情、關節、網格變形。
+
 ## 1.4.0（2026-11-29）— 只補動畫會露出的那一圈、圖層去雜訊、Walk／Shake（候選版本）
 
 ### 新增
