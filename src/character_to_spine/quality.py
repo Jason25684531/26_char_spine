@@ -88,9 +88,26 @@ def _frame(ctx, skel, anim, t, cache=None):
         through = through * (1 - every[n])
     # 地面影子不是角色身體：破洞、縫隙、穿插只看身體部件；影子草稿的露出仍用 vis／masks 量
     alphas = {n: a for n, a in every.items() if n not in ctx["ground"]}
-    body = 1 - np.prod([1 - a for a in alphas.values()], axis=0)
+    body = _body(alphas)
     return {"alpha": body, "alphas": alphas, "all_alphas": every, "vis": vis, "masks": {n: m for n, _, m in slots},
             "world": world_matrices(skel, anim, t), "dil": {}}
+
+
+def _alpha_frame(ctx, skel, anim, t):
+    """_frame 中細縫會用到的部分（畫面不透明度、各部件 alpha、骨頭矩陣）：不變形補圖遮罩、不算各部件看得見的比例。
+    圖層仍變形四個通道（只變形 alpha 一個通道實測會差 1 ULP），結果與 _frame 逐位元相同（test_quality 驗證）。"""
+    slots = warp_slots(skel, ctx["images"], ctx["canvas"], ctx["origin"], anim, t, ctx["scale"], ctx.setdefault("alpha_cache", {}))
+    every = {n: wp[..., 3] / 255 for n, wp, _ in slots}
+    alphas = {n: a for n, a in every.items() if n not in ctx["ground"]}
+    return {"alpha": _body(alphas), "alphas": alphas, "world": world_matrices(skel, anim, t), "dil": {}}
+
+
+def _body(alphas):
+    """1 − Π(1 − a)：逐張相乘，與 np.prod 沿第 0 軸的計算順序相同（逐位元相同），但不先疊成一個 N 張畫面大的陣列。"""
+    acc = None
+    for a in alphas.values():
+        acc = 1 - a if acc is None else acc * (1 - a)
+    return 1 - (np.prod([], axis=0) if acc is None else acc)
 
 
 def _dilated(f, name):
@@ -251,7 +268,7 @@ def _seam_context(wd):
     ctx = _context(wd)
     ctx["canvas"], ctx["origin"], ctx["scale"] = framing(ctx["meta"], SEAM_MAX_SIDE)
     skel = build_skeleton(wd)
-    f = _frame(ctx, skel, None, 0.0)
+    f = _alpha_frame(ctx, skel, None, 0.0)
     names = sorted(f["alphas"])
     ctx.update(setup=f, height=ctx["meta"]["bbox"][3] * ctx["scale"], bone={s["name"]: s["bone"] for s in skel["slots"]},
                pairs=[(a, b) for i, a in enumerate(names) for b in names[i + 1:] if (_dilated(f, a) & _dilated(f, b)).any()])
@@ -264,11 +281,13 @@ def _seams(ctx, f):
     s, (ox, oy) = ctx["scale"], ctx["origin"]
     to_canvas = np.array([[s, 0, ox], [0, -s, oy], [0, 0, 1]])
     setup = ctx["setup"]
+    if "alpha32" not in setup:  # 每一格、每個部件都用同一張：轉一次就好
+        setup["alpha32"] = setup["alpha"].astype(np.float32)
     covered = {}
     for p in {p for pair in ctx["pairs"] for p in pair}:
         b = ctx["bone"][p]
         m = (to_canvas @ f["world"][b] @ np.linalg.inv(setup["world"][b]) @ np.linalg.inv(to_canvas))[:2]
-        covered[p] = cv2.warpAffine(setup["alpha"].astype(np.float32), m, ctx["canvas"]) > 0.5
+        covered[p] = cv2.warpAffine(setup["alpha32"], m, ctx["canvas"]) > 0.5
     clear = f["alpha"] < SEAM_ALPHA
     k = np.ones((SEAM_WIDTH, SEAM_WIDTH), np.uint8)
     thin = clear & cv2.morphologyEx((~clear).astype(np.uint8), cv2.MORPH_CLOSE, k).astype(bool)
@@ -296,7 +315,7 @@ def seams(workdir, out_dir=None, motions=None, parts=None):
         ctx["pairs"] = [p for p in ctx["pairs"] if set(p) & set(parts)]
     worst = {f"{a}+{b}": {} for a, b in ctx["pairs"]}
     for anim, t in _times(skel):
-        f = _frame(ctx, skel, anim, t)
+        f = _alpha_frame(ctx, skel, anim, t)
         light = 1 - f["alpha"]
         for pair, m in _seams(ctx, f).items():
             v = round(float(light[m].sum()) / ctx["height"], 4)

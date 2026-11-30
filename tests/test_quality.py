@@ -552,3 +552,22 @@ def test_enclosed_region_warning_does_not_change_the_verdict(workcopy):
     assert [(c["check"], c["status"]) for c in after["checks"]] == [(c["check"], c["status"]) for c in before["checks"]]
     assert after["status"] == before["status"] and "warnings" not in before
     assert "head" in after["warnings"][0] and "hair_back" in after["warnings"][0] and "鏤空" in after["warnings"][0]
+
+
+def test_seam_frames_only_warp_alpha_and_match_the_full_frame_bit_for_bit(built):
+    """細縫只變形 alpha 一個通道（效能），畫面不透明度、各部件 alpha 與完整 _frame 逐位元相同。"""
+    import numpy as np
+    wd = built("synth_b")
+    ctx, skel = quality._seam_context(wd)
+    for anim, t in [(None, 0.0), *list(quality._times(skel))[::7]]:
+        full, light = quality._frame(ctx, skel, anim, t), quality._alpha_frame(ctx, skel, anim, t)
+        assert np.array_equal(full["alpha"], light["alpha"]), (anim, t)
+        assert all(np.array_equal(full["alphas"][n], light["alphas"][n]) for n in full["alphas"])
+
+
+def test_body_alpha_matches_numpy_prod_bit_for_bit():
+    import numpy as np
+    rng = np.random.default_rng(1)
+    alphas = {str(i): rng.random((64, 48)).astype(np.float32) for i in range(9)}
+    assert np.array_equal(quality._body(alphas), 1 - np.prod([1 - a for a in alphas.values()], axis=0))
+    assert quality._body({}) == 1 - np.prod([], axis=0)
