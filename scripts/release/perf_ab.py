@@ -9,7 +9,6 @@
 """
 import argparse
 import json
-import statistics
 import sys
 from argparse import Namespace
 from datetime import datetime

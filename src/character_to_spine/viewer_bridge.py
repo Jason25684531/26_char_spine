@@ -23,7 +23,6 @@ from .spine38_runtime import detect, sample
 
 INSTALL_HINT = ("缺少{what}。執行 install.ps1 -Viewer 安裝 Java 與 Skeleton Viewer 3.8.99"
                 "（或設定環境變數 C2S_JAVA、C2S_SKELETON_VIEWER 指向既有的檔案）")
-PUBLISHED = ("character.json", "character.atlas")
 HISTORY_KEEP = 20  # spine/history/ 只留最近的份數（含 .restored、.before-restore）
 # Viewer 的偏好檔（libgdx Preferences，位置跟著 user.home）：載入後依 animationName 自動播放
 PREFS = """<?xml version="1.0" encoding="UTF-8"?>

@@ -8,7 +8,8 @@ from PIL import Image
 
 from character_to_spine import C2SError, NeedsInput, load_json
 from character_to_spine.fusion import fuse, judge
-from character_to_spine.image_processor import grant_consent, overrides_dir, prepare
+from character_to_spine.gen_repair import grant_consent
+from character_to_spine.image_processor import overrides_dir, prepare
 
 
 def textured(h, w, seed=0):

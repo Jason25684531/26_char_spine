@@ -10,7 +10,8 @@ from PIL import Image, ImageDraw
 
 from character_to_spine import C2SError, NeedsInput, exposure, gen_repair, inpaint, load_json, pipeline, save_json
 from character_to_spine.fusion import fuse, judge
-from character_to_spine.image_processor import grant_consent, prepare
+from character_to_spine.gen_repair import grant_consent
+from character_to_spine.image_processor import prepare
 from synthetic import circle, make_custom, rect
 
 FAKE = r'''import argparse, json, os

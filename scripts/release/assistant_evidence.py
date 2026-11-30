@@ -146,7 +146,7 @@ def main(argv=None):
             finally:
                 timing.append((name, round(time.time() - t0, 2)))
         return run
-    inc = service.incremental  # apply_params 的階段由 incremental 呼叫（v1.5.1）
+    inc = service.incremental  # apply_params 的階段由 incremental 呼叫
     for owner, fn_name, label in ((inc, "build_animations", "animate"), (inc.exposure, "expose", "expose"),
                                   (inc.spine_exporter, "export", "export"), (service, "export", "export"), (service, "_sync", "sync"),
                                   (service, "prepare", "prepare")):
@@ -232,9 +232,8 @@ def main(argv=None):
         t0 = time.time()
 
         def go():
-            s.setSliderDown(True)
             s.setValue(value)
-            s.setSliderDown(False)  # 發出 sliderReleased → debounce → set_param → apply_params
+            win.btnApply.click()  # set_params 一次 → apply_params
         res = run_job(go)
         ov = json.loads((wd / "parts.json").read_text(encoding="utf-8")).get("motion_overrides", {})
         st = service.viewer_status(str(wd))

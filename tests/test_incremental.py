@@ -1,6 +1,5 @@
 """spec（skill-v1-5-1-full-optimization）：incremental-update"""
 import hashlib
-import json
 import shutil
 
 import numpy as np
