@@ -208,3 +208,18 @@ def test_zoom_keeps_tall_character_inside_window():
     z = vb.zoom_for({"x": -250, "y": -10, "width": 500, "height": 720})
     assert 710 * z <= 300 * 0.9 and 250 * z <= 400 * 0.9  # 原點在 800×600 視窗正中央
     assert vb.zoom_for({"x": -50, "y": 0, "width": 100, "height": 120}) == 1.0
+
+
+def test_second_restore_goes_further_back(wd):
+    vb.sync(wd)
+    target = wd / "spine" / "character.json"
+    versions = [target.read_bytes()]
+    for extra in ("a", "b"):
+        (wd / "animations.json").write_text(json.dumps({"idle": {}, extra: {}}), encoding="utf-8")
+        assert vb.sync(wd)["status"] == "PASS"
+        versions.append(target.read_bytes())
+    assert len(set(versions)) == 3
+    vb.sync(wd, restore=True)
+    assert target.read_bytes() == versions[1]
+    vb.sync(wd, restore=True)
+    assert target.read_bytes() == versions[0]  # 不是跳回還原前的那一版

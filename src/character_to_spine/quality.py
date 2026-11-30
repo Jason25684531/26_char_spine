@@ -317,7 +317,7 @@ def _scaled(skel, anim, bone, factor):
     for tl, keys in out["animations"][anim]["bones"].get(bone, {}).items():
         base = 1 if tl == "scale" else 0
         for k in keys:
-            for ch in ("value", "x", "y"):
+            for ch in ("value", "angle", "x", "y"):  # 3.8 的 rotate 鍵名是 angle；正規化曲線不受幅度影響
                 if ch in k:
                     k[ch] = base + (k[ch] - base) * factor
             if isinstance(k.get("curve"), list):

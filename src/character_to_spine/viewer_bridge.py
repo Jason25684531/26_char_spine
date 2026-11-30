@@ -238,7 +238,7 @@ def _sync(wd, state):
 
 def _restore(wd, state):
     spine = wd / "spine"
-    saved = sorted(d for d in (spine / "history").glob("*") if d.is_dir() and not d.name.endswith(".restored")
+    saved = sorted(d for d in (spine / "history").glob("*") if d.is_dir() and not d.name.endswith((".restored", ".before-restore"))
                    and (d / "character.json").exists())
     if not saved:
         return {"status": "BLOCKED", "detail": "沒有可還原的上一個發佈版本"}
