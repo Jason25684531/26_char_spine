@@ -1,4 +1,4 @@
-"""一條指令建出 Assistant 的交付物：PyInstaller onedir → 內容掃描 → Portable ZIP → Inno Setup → SHA-256。
+"""一條指令建出 Assistant 的交付物：PyInstaller onedir → 授權全文（licenses/）→ 內容掃描 → Portable ZIP → Inno Setup → SHA-256。
 
 python scripts/release/build_assistant.py [--out output/v<版本>]
   → <out>/Character-to-Spine-Assistant-v<版本>-Portable.zip
@@ -36,8 +36,10 @@ def version():
 
 
 def machine_paths():
-    """這台建置機的專案與家目錄路徑；出現在 binaries 裡才算洩漏（第三方 DLL 本來就帶著別人 CI 的路徑）。"""
-    paths = {str(ROOT), str(Path.home())}
+    """這台建置機的專案與家目錄路徑、夾在路徑分隔符之間的使用者名稱；出現在 binaries 裡才算洩漏
+    （第三方 DLL 本來就帶著別人 CI 的路徑）。"""
+    user = os.environ.get("USERNAME") or Path.home().name
+    paths = {str(ROOT), str(Path.home()), f"\\{user}\\"}
     return [p for s in paths for p in (s, s.replace("\\", "/"), s.replace("\\", "\\\\"))]
 
 
@@ -116,6 +118,72 @@ def build_setup(onedir, out, ver, iscc=None):
     return "PASS", setup
 
 
+def _bundled_top_names(onedir):
+    """onedir 裡的頂層模組名稱：_internal 下的資料夾與擴充模組，加上 exe 內 PYZ 的純 Python 模組。"""
+    names = {p.name.split(".")[0] for p in (Path(onedir) / "_internal").iterdir()} if (Path(onedir) / "_internal").is_dir() else set()
+    exe = Path(onedir) / f"{NAME}.exe"
+    if exe.exists():
+        from PyInstaller.archive.readers import PKG_ITEM_PYZ, CArchiveReader
+        pkg = CArchiveReader(str(exe))
+        for name, entry in pkg.toc.items():
+            if entry[-1] == PKG_ITEM_PYZ:
+                names |= {mod.split(".")[0] for mod in pkg.open_embedded_archive(name).toc}
+    return names
+
+
+def _license_files(dist):
+    """這個套件 .dist-info 裡的授權檔：metadata 的 License-File、licenses/ 底下全部，以及 LICENSE／COPYING／NOTICE 開頭的檔案。"""
+    declared = set(dist.metadata.get_all("License-File") or [])
+    return [f for f in dist.files or [] if f.parts[0].endswith(".dist-info") and len(f.parts) > 1
+            and (f.parts[1] == "licenses" or "/".join(f.parts[1:]) in declared
+                 or f.name.upper().startswith(("LICEN", "COPYING", "NOTICE")))]
+
+
+def collect_licenses(onedir):
+    """把要隨程式散布的授權全文放進 <onedir>/licenses/：LGPLv3 與它引用的 GPLv3（packaging/licenses/，Qt／PySide6 用）、
+    Python 的 LICENSE.txt（含 Python 內附的 OpenSSL、libffi 等）、PyInstaller 的 bootloader 授權，以及 onedir 實際收錄的
+    每個第三方套件在本機安裝中的授權檔。回傳 {"components": [...], "missing": [...]}，同時寫成 licenses/INDEX.txt。"""
+    from importlib.metadata import distribution, packages_distributions
+    dest = Path(onedir) / "licenses"
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(ROOT / "packaging" / "licenses", dest)
+    shutil.copy2(ROOT / "LICENSES.md", dest / "LICENSES.md")
+    missing = []
+    py_license = Path(sys.base_prefix) / "LICENSE.txt"
+    if py_license.is_file():
+        shutil.copy2(py_license, dest / "Python-LICENSE.txt")
+    else:
+        missing.append(f"Python {sys.version.split()[0]}：{py_license} 不存在")
+    top = packages_distributions()
+    dists = {d for n in _bundled_top_names(onedir) for d in top.get(n, [])} | {"pyinstaller"}  # bootloader 在 exe 裡
+    dists -= {"character-to-spine", "character_to_spine"}
+    rows = []
+    for name in sorted(dists, key=str.lower):
+        dist = distribution(name)
+        meta = dist.metadata
+        folder = f"{meta['Name']}-{dist.version}"
+        files = _license_files(dist)
+        for f in files:
+            target = dest / folder / Path(*f.parts[1:])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dist.locate_file(f), target)
+        lic = meta.get("License-Expression") or (meta.get("License") or "（metadata 沒寫）").splitlines()[0]
+        rows.append({"name": meta["Name"], "version": dist.version, "license": lic,
+                     "files": [f"{folder}/{Path(*f.parts[1:]).as_posix()}" for f in files]})
+        if not files:
+            missing.append(f"{meta['Name']} {dist.version}：安裝內容裡沒有授權檔")
+    if any(r["name"].lower().startswith("pyside6") for r in rows):
+        missing.append("Qt 第三方元件聲明（Qt 內附的 freetype、harfbuzz、libpng、zlib、PCRE2 等）：PySide6 的 wheel 沒有附這份檔案，"
+                       "請見 https://doc.qt.io/qt-6/licenses-used-in-qt.html")
+    lines = ["Character-to-Spine Assistant 隨附的第三方元件授權（建置時由 scripts/release/build_assistant.py 從建置環境收集）", "",
+             "LGPL-3.0.txt、GPL-3.0.txt：Qt 6／PySide6／Shiboken6 以 LGPLv3 授權使用（LGPLv3 引用 GPLv3 的條款）。",
+             "Python-LICENSE.txt：Python 與它內附的第三方元件。", ""]
+    lines += [f"{r['name']} {r['version']}（{r['license']}）：" + ("、".join(r["files"]) or "沒有授權檔") for r in rows]
+    lines += ["", "缺少的授權檔：", *(f"- {m}" for m in missing or ["（無）"])]
+    (dest / "INDEX.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"components": rows, "missing": missing}
+
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -140,6 +208,7 @@ def main(argv=None):
                     "--distpath", str(work / "dist"), "--workpath", str(work / "work")], check=True)
     onedir = work / "dist" / NAME
     t_pyi = time.time() - t0
+    licenses = collect_licenses(onedir)  # 放在掃描之前：授權檔一樣要通過內容掃描
     if problems := scan_onedir(onedir):
         print("內容掃描 FAIL：\n" + "\n".join(problems))
         return 2
@@ -149,6 +218,7 @@ def main(argv=None):
     status, setup = build_setup(onedir, out, ver)
     report = {"version": ver, "seconds": {"pyinstaller": round(t_pyi), "total": round(time.time() - t0)},
               "onedir_bytes": dir_size(onedir), "scan": "PASS",
+              "licenses": {"components": len(licenses["components"]), "missing": licenses["missing"]},
               "portable": {"file": zip_path.name, "bytes": zip_path.stat().st_size, "sha256": sha256(zip_path)},
               "setup": ({"status": status, "file": setup.name, "bytes": setup.stat().st_size, "sha256": sha256(setup)}
                         if status == "PASS" else {"status": status, "reason": setup})}
