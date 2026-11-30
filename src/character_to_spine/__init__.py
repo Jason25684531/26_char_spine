@@ -91,6 +91,11 @@ def exclusive(path, what, op=""):
         os.ftruncate(fd, 0)
         _os_lock(fd, unlock=True)
         os.close(fd)
+        if sys.platform == "win32":  # 別的程序還開著它時 Windows 拒絕刪除，所以刪得掉就代表沒人在等；其他平台刪了會有競態，留著
+            try:
+                path.unlink()
+            except OSError:
+                pass
 
 
 def project_lock(workdir, op):
