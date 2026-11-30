@@ -108,6 +108,11 @@ def _parser():
     s = cmd("update", "只套用動畫參數：讀正式 parts.json 的 motion_overrides，沒受影響的階段沿用（只改速度約 1 秒）；不含品質修正與驗收")
     s.add_argument("--viewer", action="store_true", help="完成後同步到官方 Skeleton Viewer（沒開就開啟）")
     s.add_argument("--no-cache", action="store_true", help="動畫、露出圈、輸出全部重做")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--keep-workdir", dest="prefer", action="store_const", const="workdir",
+                   help="工作目錄有正式檔沒寫的參數（例如在 Assistant 調的）時：保留它們並寫進正式檔")
+    g.add_argument("--from-source", dest="prefer", action="store_const", const="source",
+                   help="工作目錄有正式檔沒寫的參數時：照正式檔，丟掉它們")
 
     s = cmd("run", "一次跑完整個流程", "required")
     s.add_argument("--motion", default="happy", type=_motions, help="idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
@@ -172,7 +177,7 @@ def _dispatch(a, wd):
     if a.command == "expose":
         return expose(wd, cache=not a.no_cache)
     if a.command == "update":
-        out = incremental.update_from_source(wd, a.no_cache)
+        out = incremental.update_from_source(wd, a.no_cache, a.prefer)
         return {**out, "viewer": pipeline._open_viewer(wd)} if a.viewer else out
     if a.command == "export":
         out = export(wd, spine_exe=a.spine_exe)

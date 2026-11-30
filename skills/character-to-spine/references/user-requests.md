@@ -32,6 +32,7 @@
 
 1. 把這次要改的**所有**值一次寫進 `motion_overrides`，例如「Happy 快一點、幅度大 20%、頭髮多擺一點」：`"happy": {"speed": 1.25, "energy": 1.2, "hair": 1.5}`。原本已有倍率時乘上去（1.3 再大 20% 寫 1.56）。一次寫完再執行，不要每改一個值就跑一次。
 2. `c2s update -w output/hero --viewer`：只讀 `motion_overrides`，只重做受影響的階段（只改速度約 1 秒；幅度調到沒算過的值要重算露出範圍，約半分鐘以上），Viewer 只同步一次。它不做品質修正與驗收報告：調到滿意後、交付前再跑一次 `c2s run hero.png --resume --viewer`（角色原有的動作要寫在 `--motion`）。同時改了部件或圖層順序時直接用 `c2s run`。
+   結束碼 2、`needs_input`：工作目錄有正式檔沒寫的參數（通常是美術在 Assistant 調的），訊息列出兩邊的值。照原話告訴使用者並問要哪一個：保留就 `c2s update -w output/hero --viewer --keep-workdir`（正式檔沒寫的沿用工作目錄的值，並寫進正式檔）；照正式檔就 `c2s update -w output/hero --viewer --from-source`（那些值會丟掉）。不要自己選。
 3. 回報調整前後的倍率與動畫長度。加大後出現露出或穿插時照實說，不要自己把倍率改回去。速度只改時間，Happy 太短時品質檢查會判未通過，照實回報。
 
 ## (c) 只修正一個部件

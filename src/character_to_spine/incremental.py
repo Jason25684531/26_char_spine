@@ -162,20 +162,40 @@ def write_overrides(wd, ov):
         os.utime(wd / "parts.json", (t + 1, t + 1))
 
 
-def update_from_source(workdir, no_cache=False):
+def _words(ov):
+    return "、".join(f"{m}.{k}＝{v}" for m, t in sorted(ov.items()) for k, v in sorted(t.items())) or "（沒有）"
+
+
+def update_from_source(workdir, no_cache=False, prefer=None):
     """c2s update：把正式 parts.json（圖片旁那份）的 motion_overrides 帶進工作目錄，只重做受影響的階段。
-    只看 motion_overrides：正式檔的其他修改（部件、圖層順序）要 c2s run --resume 才會生效。"""
+    只看 motion_overrides：正式檔的其他修改（部件、圖層順序）要 c2s run --resume 才會生效。
+    工作目錄有正式檔沒寫的值（Assistant 只寫工作目錄）時不默默丟掉：prefer 沒給就停下來讓使用者選，
+    "workdir"＝正式檔沒寫的保留工作目錄的值並寫回正式檔，"source"＝照正式檔。兩邊都寫的以正式檔為準。"""
     from .analyzer import check_motion_overrides
     wd = Path(workdir)
     if not (wd / "animations.json").exists() or not (wd / "spine" / "character.json").exists():
         raise NeedsInput("這個工作目錄還沒有完整跑過，請先執行 c2s run <圖片> --resume")
     doc = load_json(wd / "parts.json")
     src = Path(doc.get("source") or wd / "parts.json")
-    ov = (load_json(src) if src.exists() else doc).get("motion_overrides", {})
+    src_doc = load_json(src) if src.exists() else doc
+    ov, mine = src_doc.get("motion_overrides", {}), doc.get("motion_overrides", {})
+    only_mine = {m: {k: v for k, v in t.items() if k not in ov.get(m, {})} for m, t in mine.items()}
+    only_mine = {m: t for m, t in only_mine.items() if t}
+    if only_mine and prefer is None:
+        raise NeedsInput(f"工作目錄的動畫參數有 {_words(only_mine)} 是正式檔 {src} 沒寫的（通常是在 Assistant 調的），"
+                         f"直接更新會被丟掉。正式檔：{_words(ov)}；工作目錄：{_words(mine)}。"
+                         "請選一個再執行：c2s update --keep-workdir（保留工作目錄的這些值，並寫進正式檔），"
+                         "或 c2s update --from-source（照正式檔，丟掉這些值）")
+    keep = only_mine and prefer == "workdir"
+    if keep:
+        ov = {m: {**only_mine.get(m, {}), **ov.get(m, {})} for m in {**mine, **ov}}
     errors = check_motion_overrides(ov)
     if errors:
         raise C2SError("；".join(errors))
-    if ov != doc.get("motion_overrides", {}):
+    if keep:
+        save_json(src, {**src_doc, "motion_overrides": ov})
+        write_overrides(wd, ov)  # 一定要寫：工作目錄的 parts.json 要比剛寫的正式檔新
+    elif ov != mine:
         write_overrides(wd, ov)
     return {**update(wd, no_cache=no_cache), "motion_overrides": ov,
             "note": "只套用了 motion_overrides，沒有重做品質修正與驗收報告；交付前執行 c2s run <圖片> --resume"}

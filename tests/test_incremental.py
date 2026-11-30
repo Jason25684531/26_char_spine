@@ -249,3 +249,38 @@ def test_cli_update_takes_overrides_from_the_source_file_and_redoes_only_what_ch
     save_json(src, {**doc, "motion_overrides": {"happy": {"speed": 9}}})  # 超出範圍：不寫入、不重算
     assert cli.main(["update", "-w", str(w)]) == 1
     assert load_json(w / "parts.json")["motion_overrides"] == {"happy": {"speed": 1.25}} and _digest(w) == after
+
+
+def test_cli_update_never_silently_drops_a_parameter_set_in_the_assistant(workcopy, tmp_path, capsys):
+    """審查情境：美術在 Assistant 把 Happy 幅度調成 1.8（只寫工作目錄的 parts.json），Agent 在正式檔寫 walk 速度 0.8
+    後執行 c2s update：舊版把 Happy 默默改回 1.0 並發佈。現在停下來列出兩邊，讓使用者明確選。"""
+    import json as _json
+    from character_to_spine import cli
+    from character_to_spine_assistant import service
+    w = workcopy("synth_b")
+    doc = load_json(w / "parts.json")
+    src = tmp_path / "official.parts.json"
+    save_json(src, doc)
+    save_json(w / "parts.json", {**doc, "source": str(src)})
+    assert service.set_param(w, "happy", "energy", 1.8)["status"] == "ok"
+    save_json(src, {**doc, "motion_overrides": {"walk": {"speed": 0.8}}})
+    official, wd_doc, before = src.read_bytes(), (w / "parts.json").read_bytes(), _digest(w)
+    capsys.readouterr()
+    assert cli.main(["update", "-w", str(w)]) == 2
+    out = _json.loads(capsys.readouterr().out)
+    assert out["status"] == "needs_input", out
+    for words in ("happy.energy＝1.8", "walk.speed＝0.8", "--keep-workdir", "--from-source"):
+        assert words in out["message"], out["message"]
+    assert src.read_bytes() == official and (w / "parts.json").read_bytes() == wd_doc and _digest(w) == before
+
+    assert cli.main(["update", "-w", str(w), "--keep-workdir"]) == 0
+    both = {"happy": {"energy": 1.8}, "walk": {"speed": 0.8}}
+    assert load_json(w / "parts.json")["motion_overrides"] == both
+    assert load_json(src)["motion_overrides"] == both  # 正式檔補上保留的值：下一次 update／run 不會再丟
+    assert (w / "parts.json").stat().st_mtime > src.stat().st_mtime  # prepare 不會要求重跑 analyze
+    assert cli.main(["update", "-w", str(w)]) == 0  # 兩邊一致後不再詢問
+
+    service.set_param(w, "idle", "energy", 0.5)
+    capsys.readouterr()
+    assert cli.main(["update", "-w", str(w), "--from-source"]) == 0
+    assert load_json(w / "parts.json")["motion_overrides"] == both and load_json(src)["motion_overrides"] == both
