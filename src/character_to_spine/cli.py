@@ -11,7 +11,7 @@ from .analyzer import analyze
 from .doctor import doctor
 from .animation_builder import MOTIONS, build_animations, parse_motions
 from . import gen_repair
-from .image_processor import ENGINES, grant_consent, prepare
+from .image_processor import ENGINES, prepare
 from .preview import write_previews
 from .deliver import deliver
 from .exposure import expose
@@ -159,7 +159,7 @@ def _dispatch(a, wd):
     if a.command == "consent":
         if a.image and not (wd / "parts.json").exists():
             analyze(a.image, wd)
-        return grant_consent(wd)
+        return gen_repair.grant_consent(wd)
     if a.command == "rig":
         return build_rig(wd, a.preset)
     if a.command == "animate":

@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from . import C2SError, NeedsInput, cleanliness, exclusive, load_json, ownership, save_json
 from .analyzer import ALPHA_MIN
 from . import gen_repair
-from .gen_repair import grant_consent, load_provenance, overrides_dir  # noqa: F401  （沿用舊的匯入位置）
+from .gen_repair import load_provenance, overrides_dir
 from .providers import REPAIR_PROVIDERS
 from .refine_mask import find_underlay_gaps, refine_masks
 from .rig_builder import FX, PRESETS, default_role, required_parts

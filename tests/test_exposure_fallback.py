@@ -5,7 +5,8 @@ from PIL import Image
 
 from character_to_spine import C2SError, gen_repair, load_json, pipeline
 from character_to_spine.fusion import MARKER
-from character_to_spine.image_processor import grant_consent, overrides_dir
+from character_to_spine.gen_repair import grant_consent
+from character_to_spine.image_processor import overrides_dir
 from synthetic import circle, make_custom, rect
 
 
