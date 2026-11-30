@@ -211,7 +211,7 @@ def test_a_local_model_that_copies_the_occluder_is_rejected_and_errors_do_not_st
     exposure.expose(wd)
     assert ("inpaint", "fail") in trail(wd, "hair_back") and part(wd, "hair_back")["exposed"]["reliable"] is False
     monkeypatch.setenv("FAKE_INPAINT", "fail")
-    exposure.expose(wd)
+    exposure.expose(wd, cache=False)  # 假模型的行為由環境變數決定，補圖快取看不到；真的模型換了，模型檔不同就不會命中
     st = next(s for s in part(wd, "hair_back")["exposed"]["sources"] if s["source"] == "inpaint")
     assert st["result"] == "fail" and "model broken" in st["reason"]
 
