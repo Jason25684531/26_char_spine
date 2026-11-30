@@ -1,7 +1,9 @@
 """Assistant 介面：service／agent 以假物件替換，只驗證 UI 看得到的行為（不跑核心運算）。"""
 import os
+import re
 import threading
 import time
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -19,6 +21,13 @@ REAL_RECENT = service.recent
 @pytest.fixture(scope="module")
 def qapp():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def own_config(monkeypatch, tmp_path):
+    """設定檔、解析快取與預設輸出位置都在這個測試的暫存資料夾，不碰使用者真正的設定。"""
+    monkeypatch.setenv("C2S_ASSISTANT_CONFIG", str(tmp_path / "cfg" / "assistant.json"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
 
 
 def wait(cond, timeout=5.0):
@@ -49,8 +58,9 @@ def calls(monkeypatch, qapp):
         "params": {"idle": dict(DEFAULTS), "happy": dict(DEFAULTS)},
         "viewer": {"running": True, "pid": 4321, "last_sync": "2026-11-30T10:00:00", "reload": "hot"}})
 
-    def set_param(wd, motion, name, value):
-        log["set_param"].append((wd, motion, name, value))
+    def set_params(wd, changes):
+        log["set_param"] += [(wd, m, k, v) for m, t in changes.items() for k, v in t.items()]
+        log.setdefault("writes", []).append(changes)
         return {"status": "ok", "message": "ok", "params": {"idle": dict(DEFAULTS), "happy": dict(DEFAULTS)}}
 
     def apply_params(wd, progress=None, cancelled=None):
@@ -60,7 +70,8 @@ def calls(monkeypatch, qapp):
             gate.wait(5)
         return {"status": "ok", "message": "已套用參數"}
 
-    monkeypatch.setattr(service, "set_param", set_param)
+    monkeypatch.setattr(service, "set_param", lambda *a, **k: pytest.fail("批次套用只寫一次：用 set_params"))
+    monkeypatch.setattr(service, "set_params", set_params)
     monkeypatch.setattr(service, "apply_params", apply_params)
     monkeypatch.setattr(agent, "detect", lambda: {"claude": {"available": False, "detail": "找不到 claude"},
                                                   "codex": {"available": False, "detail": "找不到 codex"}})
@@ -93,7 +104,7 @@ def test_open_project_shows_stages_motions_and_viewer(win):
     assert win.anim_buttons["idle"].isChecked()
     assert [win.comboAnim.itemData(i) for i in range(win.comboAnim.count())] == ["idle", "happy"]
     assert win.listParts.count() == 2
-    assert "執行中" in win.labelViewer.text() and "4321" in win.labelViewer.toolTip() and "熱更新" in win.labelReload.text()
+    assert "執行中" in win.labelViewer.text() and "4321" in win.labelViewer.toolTip() and "自動更新" in win.labelReload.text()
     assert win.findChild(QtWidgets.QSlider, "sliderEnergy").value() == 100
 
 
@@ -106,31 +117,105 @@ def test_stage_without_prerequisite_cannot_run(win, calls, monkeypatch):
     assert "需要先完成 rig" in win.statusBar().currentMessage()
 
 
-def test_slider_release_sends_last_value_once(win, calls):
-    slider = win.findChild(QtWidgets.QSlider, "sliderEnergy")
-    slider.setSliderDown(True)
-    slider.setValue(110)
-    wait(lambda: False, timeout=0.15)  # 按住超過 debounce：還沒放開就不送
-    assert calls["set_param"] == [] and win.job is None
-    slider.setValue(130)
-    slider.setSliderDown(False)
-    drag(slider, 140, 150)  # debounce 內再拖一次：只送最後值
-    assert calls["set_param"] == []  # 放開後還在 debounce 中
-    assert wait(lambda: calls["apply_params"] == 1 and win.job is None)
-    time.sleep(0.1)
-    QtWidgets.QApplication.processEvents()
-    assert calls["set_param"] == [(WD, "happy", "energy", 1.5)]
-    assert calls["apply_params"] == 1
+def settle(seconds=0.2):
+    wait(lambda: False, timeout=seconds)
 
 
-def test_failed_apply_moves_sliders_back_to_restored_params(win, calls, monkeypatch):
+def state(win, key):
+    return win.findChild(QtWidgets.QLabel, f"labelState{app._cap(key)}").text()
+
+
+def test_sliders_only_change_pending_until_apply_runs_one_job(win, calls):
+    for key, v in (("energy", 130), ("speed", 80), ("hair", 150), ("body", 60)):
+        drag(win.sliders[key], v - 10, v)
+    settle(0.3)
+    assert win.job is None and calls["set_param"] == [] and calls["apply_params"] == 0  # 沒寫檔、沒開工作
+    assert all(state(win, k) == "尚未套用" for k in win.sliders) and "4 項" in win.labelPending.text()
+    assert win.btnApply.text() == "套用參數並同步 Viewer" and win.btnApply.isEnabled()
+    win.btnApply.click()
+    assert wait(lambda: win.job is None and calls["apply_params"] == 1)
+    assert calls["writes"] == [{"happy": {"energy": 1.3, "speed": 0.8, "hair": 1.5, "body": 0.6}}]  # 一次寫入
+    assert all(state(win, k) == "已套用" for k in win.sliders) and not win.pending
+    assert not win.btnApply.isEnabled()
+
+
+def test_discard_returns_to_applied_and_defaults_resets(win, calls):
+    win.params["happy"]["energy"] = 1.2
+    win._load_params()
+    drag(win.sliders["energy"], 200)
+    drag(win.sliders["hair"], 50)
+    win.btnDiscard.click()
+    assert win.sliders["energy"].value() == 120 and win.sliders["hair"].value() == 100 and not win.pending
+    assert state(win, "energy") == ""
+    win.btnDefaults.click()
+    assert win.sliders["energy"].value() == 100 and win.pending == {("happy", "energy"): 1.0}
+    win.btnApply.click()
+    assert wait(lambda: win.job is None and calls["apply_params"] == 1)
+    assert calls["writes"] == [{"happy": {"energy": None}}]  # 回到預設＝移除覆寫
+    assert calls["set_param"] and win.job is None
+
+
+def test_failed_apply_keeps_pending_for_retry(win, calls, monkeypatch):
     back = {"idle": dict(DEFAULTS), "happy": {**DEFAULTS, "energy": 1.2}}
-    monkeypatch.setattr(service, "apply_params", lambda wd, progress=None, cancelled=None: {
-        "status": "FAIL", "message": "export 壞了；已還原到操作前", "params": back})
-    drag(win.findChild(QtWidgets.QSlider, "sliderEnergy"), 200)
-    assert wait(lambda: win.job is None and calls["set_param"] and not win.debounce.isActive())
-    assert wait(lambda: win.findChild(QtWidgets.QSlider, "sliderEnergy").value() == 120)
-    assert "已還原到操作前" in win.labelError.text()
+    results = [{"status": "FAIL", "message": "export 壞了；已還原到操作前", "params": back},
+               {"status": "ok", "message": "已套用參數"}]
+    monkeypatch.setattr(service, "apply_params", lambda wd, progress=None, cancelled=None: results.pop(0))
+    drag(win.sliders["energy"], 200)
+    win.btnApply.click()
+    assert wait(lambda: win.job is None and calls["set_param"])
+    assert win.sliders["energy"].value() == 200 and state(win, "energy") == "失敗"  # 暫存值保留
+    assert win.params["happy"]["energy"] == 1.2  # 已套用的值回到 Viewer 顯示的那一版
+    assert "已還原到操作前" in win.labelError.text() and not win.btnRetry.isHidden()
+    win.btnRetry.click()
+    assert wait(lambda: win.job is None and not results)
+    assert state(win, "energy") == "已套用" and not win.pending and win.btnRetry.isHidden()
+
+
+def test_auto_sync_waits_for_pause_never_while_dragging_and_merges(win, calls):
+    win.checkAuto.setChecked(True)
+    win.debounce.setInterval(100)
+    s = win.sliders["energy"]
+    s.setSliderDown(True)
+    s.setValue(120)
+    settle(0.3)  # 拖曳中超過等待時間：不啟動
+    assert win.job is None and calls["apply_params"] == 0
+    s.setValue(140)
+    s.setSliderDown(False)
+    drag(win.sliders["hair"], 160)
+    assert wait(lambda: calls["apply_params"] == 1 and win.job is None)
+    settle(0.3)
+    assert calls["apply_params"] == 1 and calls["writes"] == [{"happy": {"energy": 1.4, "hair": 1.6}}]
+
+
+def test_auto_sync_during_job_runs_one_followup_with_latest(win, calls):
+    calls["apply_gate"] = gate = threading.Event()
+    win.checkAuto.setChecked(True)
+    win.debounce.setInterval(50)
+    drag(win.sliders["hair"], 120)
+    assert wait(lambda: win.job is not None)
+    for v in (140, 160, 180):
+        drag(win.sliders["hair"], v)
+        settle(0.1)
+    assert win.sliders["hair"].isEnabled() and state(win, "hair") == "尚未套用"  # 同步中仍可調
+    assert calls["apply_params"] == 1  # 不同時跑兩個
+    gate.set()
+    assert wait(lambda: calls["apply_params"] == 2 and win.job is None)
+    settle(0.3)
+    assert calls["apply_params"] == 2
+    assert [w["happy"]["hair"] for w in calls["writes"]] == [1.2, 1.8]
+
+
+def test_manual_mode_edits_during_job_stay_pending(win, calls):
+    calls["apply_gate"] = gate = threading.Event()
+    drag(win.sliders["body"], 120)
+    win.btnApply.click()
+    assert wait(lambda: win.job is not None)
+    drag(win.sliders["body"], 150)
+    assert not win.btnApply.isEnabled() and state(win, "body") == "尚未套用"
+    gate.set()
+    assert wait(lambda: win.job is None)
+    settle(0.2)
+    assert calls["apply_params"] == 1 and win.pending == {("happy", "body"): 1.5} and state(win, "body") == "尚未套用"
 
 
 def test_speed_note_warns_below_quality_minimum(win, monkeypatch):
@@ -140,23 +225,6 @@ def test_speed_note_warns_below_quality_minimum(win, monkeypatch):
     assert not note.isHidden() and "1.2 秒" in note.text()
     win.findChild(QtWidgets.QSlider, "sliderSpeed").setValue(100)
     assert note.isHidden()
-
-
-def test_adjust_during_job_keeps_only_last_and_reruns_after(win, calls):
-    calls["apply_gate"] = gate = threading.Event()
-    slider = win.findChild(QtWidgets.QSlider, "sliderHair")
-    drag(slider, 120)
-    assert wait(lambda: win.job is not None)
-    assert win.btnCancel.isEnabled()
-    drag(slider, 160)
-    drag(slider, 180)
-    QtWidgets.QApplication.processEvents()
-    time.sleep(0.1)
-    QtWidgets.QApplication.processEvents()
-    assert calls["apply_params"] == 1  # 進行中不啟動第二個
-    gate.set()
-    assert wait(lambda: calls["apply_params"] == 2 and win.job is None)
-    assert calls["set_param"] == [(WD, "happy", "hair", 1.2), (WD, "happy", "hair", 1.8)]
 
 
 def test_generate_while_running_does_not_start_second(win, calls, monkeypatch):
@@ -171,7 +239,7 @@ def test_generate_while_running_does_not_start_second(win, calls, monkeypatch):
     win.btnGenerate.click()
     assert wait(lambda: calls["generate"] == 1)
     assert not win.btnGenerate.isEnabled()
-    assert not win.btnCancel.isEnabled()  # 一鍵生成開始後無法中途取消，按鈕據實停用
+    assert win.btnCancel.isEnabled()  # 一鍵生成在階段之間可以取消
     win.btnGenerate.click()
     win.generate()
     gate.set()
@@ -189,12 +257,14 @@ def test_failed_job_shows_reason_and_restores_buttons(win, monkeypatch):
     assert "磁碟已滿" in win.labelError.text() and "清出空間後再試" in win.labelError.text()
 
 
-def test_reset_removes_override(win, calls):
-    win.findChild(QtWidgets.QSlider, "sliderSpeed").setValue(150)
+def test_reset_puts_default_in_pending(win, calls):
+    win.params["happy"]["speed"] = 1.5
+    win._load_params()
     win.findChild(QtWidgets.QPushButton, "btnResetSpeed").click()
+    assert win.findChild(QtWidgets.QSlider, "sliderSpeed").value() == 100 and calls["apply_params"] == 0
+    win.btnApply.click()
     assert wait(lambda: calls["apply_params"] == 1 and win.job is None)
     assert calls["set_param"][-1] == (WD, "happy", "speed", None)
-    assert win.findChild(QtWidgets.QSlider, "sliderSpeed").value() == 100
 
 
 def test_new_image_without_agent_explains_next_step(win, monkeypatch):
@@ -289,20 +359,17 @@ def _parts_call(monkeypatch, tmp_path, stderr=DENIED):
     return agent.make_parts(img, tmp_path / "wd", which="claude", run=run), log
 
 
-def test_agent_claude_may_edit_only_the_target(tmp_path):
-    """真機：--allowedTools Write(路徑) 不被檔案權限檢查採用，Claude Code 結束碼 0 卻沒寫檔；要用 Edit(路徑)。"""
-    target = tmp_path / "a.parts.json"
-    cmd = agent.command("claude", "claude", tmp_path, target)
-    assert cmd[cmd.index("--allowedTools") + 1:cmd.index("--disallowedTools")] == ["Read", f"Edit({target.as_posix()})"]
-    assert cmd[cmd.index("--disallowedTools") + 1:cmd.index("--permission-mode")] == ["Bash", "NotebookEdit"]
-    ro = agent.command("claude", "claude", tmp_path)
-    assert ro[ro.index("--allowedTools") + 1:ro.index("--disallowedTools")] == ["Read"]
+def test_agent_claude_may_only_read(tmp_path):
+    """Agent 不拿寫入權限：parts.json 從標準輸出讀回，由本機程式驗證後寫檔。"""
+    cmd = agent.command("claude", "claude", tmp_path, tmp_path / "a.png")
+    assert cmd[cmd.index("--allowedTools") + 1:cmd.index("--disallowedTools")] == ["Read"]
+    assert {"Bash", "Edit", "Write", "NotebookEdit"} <= set(cmd[cmd.index("--disallowedTools") + 1:cmd.index("--permission-mode")])
 
 
-def test_agent_make_parts_missing_file_shows_stderr(monkeypatch, tmp_path):
+def test_agent_make_parts_without_output_fails_with_stderr_in_detail(monkeypatch, tmp_path):
     r, _ = _parts_call(monkeypatch, tmp_path)
-    assert r["status"] == "FAIL" and "沒有寫出 hero.parts.json" in r["message"]
-    assert "Use Edit(...) instead" in r["message"]
+    assert r["status"] == "FAIL" and "沒有輸出可用的部件設定" in r["message"]
+    assert "Use Edit(...) instead" in r["detail"] and "Use Edit" not in r["message"]  # 技術細節只進進階紀錄
 
 
 def test_agent_subprocess_never_inherits_stdin(monkeypatch, tmp_path):
@@ -345,3 +412,226 @@ def test_reset_button_says_reset_and_status_hides_pid(win):
     btn = win.findChild(app.QtWidgets.QPushButton, "btnResetEnergy")
     assert btn is not None and btn.text() == "重設"
     assert "4321" not in win.labelViewer.text() and "4321" in win.labelViewer.toolTip()
+
+
+# ---------- 進度區 ----------
+
+def _gated_job(win, steps, gate):
+    def work(p, c):
+        for args, kw in steps:
+            p(*args, **kw)
+        gate.wait(5)
+        return {"status": "ok", "message": "完成"}
+    assert win._start("animate", work)
+
+
+def test_progress_shows_plain_stage_elapsed_and_reused(win):
+    gate = threading.Event()
+    _gated_job(win, [(("expose", 0.5, "重算露出範圍"), {})], gate)
+    assert wait(lambda: win.labelStatus.text() == "正在修復細節" and win.progress.value() == 50)
+    assert wait(lambda: win.labelElapsed.text() == "已等 1 秒", 3)  # 秒數持續更新
+    assert not win.btnCancel.isHidden() and win.btnCancel.isEnabled()
+    gate.set()
+    assert wait(lambda: win.job is None)
+    gate = threading.Event()
+    _gated_job(win, [(("export", 0.8, "輸出"), {"reused": True}), (("viewer", None, "同步"), {})], gate)
+    assert wait(lambda: win.labelStatus.text() == "正在同步預覽" and win.progress.maximum() == 0)  # 不確定進度
+    gate.set()
+    assert wait(lambda: win.job is None)
+    assert "沿用" in win.textLog.toPlainText()
+
+
+def test_reused_stage_is_marked(win):
+    gate = threading.Event()
+    _gated_job(win, [(("expose", 0.6, "露出範圍"), {"reused": True})], gate)
+    assert wait(lambda: win.labelStatus.text() == "正在修復細節（沿用既有結果）")
+    gate.set()
+    assert wait(lambda: win.job is None)
+
+
+# ---------- 主畫面不出現工程資訊 ----------
+
+FORBIDDEN = re.compile(r"c2s |Traceback|[A-Z]\w*(Error|Exception)\b|[A-Za-z]:[\\/]")
+
+
+def _screen_texts(win):
+    out = []
+    for w in win.findChildren(QtWidgets.QWidget):
+        if w is win.textLog:
+            continue
+        for attr in ("text", "placeholderText"):
+            fn = getattr(w, attr, None)
+            if callable(fn) and isinstance(fn(), str):
+                out.append(fn())
+    return out + [win.statusBar().currentMessage()]
+
+
+def test_main_window_never_shows_commands_paths_or_exception_names(win, monkeypatch):
+    monkeypatch.setattr(service, "check", lambda wd: {
+        "status": "FAIL", "message": "有未通過的項目", "next": "seams：品質報告沒有細縫量測，請執行 c2s refine",
+        "checks": [{"name": "seams", "status": "NOT_TESTED", "detail": "請執行 c2s refine"},
+                   {"name": "animations", "status": "FAIL", "detail": "happy 長度 1.2 秒，不足 2.0 秒"}]})
+    win.btnCheck.click()
+    assert wait(lambda: win.job is None)
+    assert "Happy 太短" in win.labelError.text() and "「動畫速度」" in win.labelError.text()
+    texts = _screen_texts(win)
+    assert not [t for t in texts if FORBIDDEN.search(t)], [t for t in texts if FORBIDDEN.search(t)]
+    win._start("viewer", lambda p, c: {"status": "FAIL", "message": "未預期的錯誤：FileNotFoundError: C:\\Users\\me\\x.jar",
+                                       "next": "把 detail 的內容回報給開發者", "detail": "Traceback (most recent call last):\n..."})
+    assert wait(lambda: win.job is None)
+    win._start("viewer", lambda p, c: 1 / 0)
+    assert wait(lambda: win.job is None)
+    texts = _screen_texts(win)
+    assert not [t for t in texts if FORBIDDEN.search(t)], [t for t in texts if FORBIDDEN.search(t)]
+    assert "未預期" in win.labelError.text() and "Traceback" in win.textLog.toPlainText()  # 細節在進階紀錄
+    assert win.textLog.isHidden() and "進階紀錄" in win.btnLog.text()  # 預設收合
+
+
+def test_check_suggestions_point_at_buttons_that_exist(win):
+    names = {b.text() for b in win.findChildren(QtWidgets.QAbstractButton)} | {s["label"] for s in service.PARAMS.values()}
+    names |= {"環境設定"}  # 頂端工具列
+    wanted = {m for _w, _p, action in service.CHECK_TEXT.values() for m in re.findall(r"「([^」]+)」", action)}
+    assert wanted and not [w for w in wanted if not any(n.startswith(w) for n in names)], wanted - names
+
+
+# ---------- AI 設定與送圖同意 ----------
+
+def test_provider_dialog_saves_choice_and_shows_status(calls, qapp):
+    found = {"claude": {"installed": True, "available": True, "detail": "Claude Code（1.0）：可以使用"},
+             "codex": {"installed": False, "available": False, "detail": "Codex 未安裝：到 Codex 官網安裝並登入後，按「重新檢查」"}}
+    dlg = app.ProviderDialog(None, found)
+    assert "未安裝" in dlg.findChild(QtWidgets.QLabel, "labelProvider_codex").text()
+    assert "可以使用" in dlg.findChild(QtWidgets.QLabel, "labelProvider_claude").text()
+    dlg.comboProvider.setCurrentIndex(dlg.comboProvider.findData("codex"))
+    dlg.spinTimeout.setValue(120)
+    dlg.spinRetries.setValue(2)
+    dlg.editModel.setText("gpt-5")
+    dlg.accept()
+    assert service.provider_settings() == {"provider": "codex", "timeout": 120, "retries": 2, "model": "gpt-5"}
+    dlg = app.ProviderDialog(None, found)
+    dlg.editModel.setText("bad & model")
+    dlg.accept()
+    assert dlg.result() != QtWidgets.QDialog.Accepted and "模型名稱" in dlg.labelSaveError.text()
+
+
+def _needs_parts(monkeypatch, calls):
+    monkeypatch.setattr(service, "generate", lambda *a, **k: calls.__setitem__("generate", calls["generate"] + 1) or (
+        {"status": "needs_input", "message": "沒有 parts.json"} if calls["generate"] == 1 else {"status": "PASS", "message": "生成完成"}))
+
+
+def test_chosen_provider_unavailable_never_uses_the_other(win, calls, monkeypatch):
+    service.save_provider_settings("codex", 600, 1, "")
+    win.ai = service.provider_settings()
+    win._set_agent({"claude": {"available": True}, "codex": {"available": False}})
+    win.image = "C:/art/hero.png"
+    _needs_parts(monkeypatch, calls)
+    monkeypatch.setattr(agent, "make_parts", lambda *a, **k: pytest.fail("不該呼叫任何 Agent"))
+    win.btnGenerate.click()
+    assert wait(lambda: win.job is None and calls["generate"] == 1 and not win.labelError.isHidden())
+    assert "Codex" in win.labelError.text() and "AI 設定" in win.labelError.text()
+
+
+def test_consent_declined_calls_no_agent(win, calls, monkeypatch):
+    win._set_agent({"claude": {"available": True}, "codex": {"available": True}})
+    win.image = "C:/art/hero.png"
+    _needs_parts(monkeypatch, calls)
+    asked = []
+    monkeypatch.setattr(win, "_ask", lambda title, text, yes, no: asked.append(text) or False)
+    monkeypatch.setattr(agent, "make_parts", lambda *a, **k: pytest.fail("不同意就不能呼叫 Agent"))
+    win.btnGenerate.click()
+    assert wait(lambda: win.job is None and asked)
+    assert "Claude Code" in asked[0] and "Codex" in asked[0] and "雲端" in asked[0]
+    assert "parts.json" in win.labelError.text() and not service.consented(["claude"])
+
+
+def test_consent_asked_once_then_agent_gets_settings(win, calls, monkeypatch):
+    service.save_provider_settings("claude", 300, 2, "sonnet")
+    win.ai = service.provider_settings()
+    win._set_agent({"claude": {"available": True}, "codex": {"available": False}})
+    win.image = "C:/art/hero.png"
+    asked, made = [], []
+    monkeypatch.setattr(win, "_ask", lambda *a: asked.append(a) or True)
+    monkeypatch.setattr(agent, "make_parts", lambda image, wd, **k: made.append(k) or
+                        {"status": "ok", "message": "已分析", "agent": "claude", "agent_calls": 1, "cache": "miss"})
+    for _ in range(2):
+        calls["generate"] = 0
+        _needs_parts(monkeypatch, calls)
+        win.btnGenerate.click()
+        assert wait(lambda: win.job is None and calls["generate"] == 2)
+    assert len(asked) == 1 and service.consented(["claude"])
+    assert made[0] == {"which": "claude", "timeout": 300, "retries": 2, "model": "sonnet", "refresh": False}
+    assert "呼叫 AI 1 次" in win.textLog.toPlainText()
+
+
+def test_reanalyze_bypasses_cache(win, calls, monkeypatch):
+    win._set_agent({"claude": {"available": True}})
+    win.image = "C:/art/hero.png"
+    service.give_consent(["claude", "codex"])
+    made = []
+    monkeypatch.setattr(win, "_ask", lambda *a: True)
+    monkeypatch.setattr(agent, "make_parts", lambda image, wd, **k: made.append(k) or
+                        {"status": "ok", "message": "ok", "agent": "claude", "agent_calls": 1, "cache": "miss"})
+    monkeypatch.setattr(service, "generate", lambda *a, **k: {"status": "PASS", "message": "生成完成"})
+    assert win.btnReanalyze.isEnabled()
+    win.btnReanalyze.click()
+    assert wait(lambda: win.job is None and made)
+    assert made[0]["refresh"] is True
+
+
+# ---------- 局部補圖的影響範圍、匯出、沒有 Agent ----------
+
+def test_replace_part_offers_to_update_neighbours(win, calls, monkeypatch):
+    seen = []
+    monkeypatch.setattr(service, "replace_part", lambda wd, part, png, progress=None, cancelled=None, expand=False:
+                        seen.append((part, png, expand)) or {"status": "ok", "message": "已替換", "affected": [] if expand else ["hair"]})
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("C:/fix/head.png", "")))
+    asked = []
+    monkeypatch.setattr(win, "_ask", lambda title, text, yes, no: asked.append((text, yes)) or True)
+    win.listParts.setCurrentRow(1)
+    win.btnPart.click()
+    assert wait(lambda: win.job is None and len(seen) == 2)
+    assert "頭髮" in asked[0][0] and asked[0][1] == "一併更新相鄰部件"
+    assert seen == [("head", "C:/fix/head.png", False), ("head", "C:/fix/head.png", True)]
+
+
+def test_replace_part_without_affected_key_does_not_ask(win, monkeypatch):
+    monkeypatch.setattr(service, "replace_part", lambda wd, part, png, **k: {"status": "ok", "message": "已替換"})
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("C:/fix/head.png", "")))
+    monkeypatch.setattr(win, "_ask", lambda *a: pytest.fail("沒有受影響的部件不需要詢問"))
+    win.listParts.setCurrentRow(1)
+    win.btnPart.click()
+    assert wait(lambda: win.job is None)
+
+
+def test_export_shows_folder_and_offers_to_open_it(win, monkeypatch, tmp_path):
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(tmp_path)))
+    monkeypatch.setattr(service, "export_assets", lambda wd, dest: {"status": "ok", "message": "已匯出", "path": str(tmp_path / "project"),
+                                                                     "files": ["character.json"]})
+    asked, opened = [], []
+    monkeypatch.setattr(win, "_ask", lambda title, text, yes, no: asked.append((text, yes)) or True)
+    monkeypatch.setattr(app.QtGui.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+    win.btnExport.click()
+    assert wait(lambda: win.job is None and asked)
+    assert str(tmp_path / "project") in asked[0][0] and asked[0][1] == "開啟資料夾"
+    assert opened and Path(opened[0]) == tmp_path / "project"
+
+
+def test_every_non_ai_feature_works_without_any_agent(win, calls, monkeypatch, tmp_path):
+    for name in ("make_parts", "adjust_motion"):
+        monkeypatch.setattr(agent, name, lambda *a, **k: pytest.fail("不需要 AI 的功能呼叫了 Agent"))
+    ran = []
+    for name in ("viewer_open", "check", "restore"):
+        monkeypatch.setattr(service, name, lambda wd, n=name: ran.append(n) or {"status": "ok", "message": "ok", "checks": []})
+    monkeypatch.setattr(service, "export_assets", lambda wd, dest: ran.append("export") or {"status": "ok", "message": "ok", "path": str(tmp_path)})
+    monkeypatch.setattr(service, "generate", lambda *a, **k: ran.append("generate") or {"status": "PASS", "message": "生成完成"})
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(tmp_path)))
+    monkeypatch.setattr(win, "_ask", lambda *a: True)
+    assert not win.btnReanalyze.isEnabled() and not win.btnPrompt.isEnabled()  # 只有 AI 功能停用
+    for b in (win.btnViewer, win.btnCheck, win.btnRestore, win.btnExport, win.btnGenerate):
+        assert b.isEnabled(), b.objectName()
+        b.click()
+        assert wait(lambda: win.job is None)
+    drag(win.sliders["energy"], 150)
+    win.btnApply.click()
+    assert wait(lambda: win.job is None and calls["apply_params"] == 1)
+    assert ran == ["viewer_open", "check", "restore", "export", "generate"]

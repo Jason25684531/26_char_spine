@@ -3,9 +3,18 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from character_to_spine import exclusive, load_json
 from character_to_spine.animation_builder import duration
 from character_to_spine_assistant import agent, service
+
+
+@pytest.fixture(autouse=True)
+def own_config(monkeypatch, tmp_path):
+    """設定檔、解析快取與預設輸出位置都在這個測試的暫存資料夾，不碰使用者真正的設定。"""
+    monkeypatch.setenv("C2S_ASSISTANT_CONFIG", str(tmp_path / "cfg" / "assistant.json"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
 
 
 def _sha_dir(d):
@@ -121,7 +130,7 @@ def test_layer_preview_hides_parts(workcopy):
 def _fake_run(outputs, calls):
     def run(cmd, **k):
         calls.append(cmd)
-        if cmd[-1] == "--version":
+        if cmd[-1] in ("--version", "status"):  # 版本與登入檢查
             return subprocess.CompletedProcess(cmd, 0, "9.9.9 (fake)\n", "")
         out = outputs.pop(0)
         if isinstance(out, Exception):
@@ -141,21 +150,17 @@ def test_agent_detect_and_make_parts(monkeypatch, synth, tmp_path):
     img = tmp_path / image.name
     img.write_bytes(image.read_bytes())
 
-    def writes_parts(cmd):
-        (tmp_path / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
-        return subprocess.CompletedProcess(cmd, 0, "done", "")
     calls.clear()
-    r = agent.make_parts(img, tmp_path / "wd", which="claude", run=_fake_run([writes_parts], calls))
+    r = agent.make_parts(img, tmp_path / "wd", which="claude", run=_fake_run([src.read_text(encoding="utf-8")], calls))
     assert r["status"] == "ok", r
+    assert (tmp_path / src.name).is_file()  # 由本機程式寫出
     cmd = calls[-1]
     assert cmd[1] == "-p" and "--allowedTools" in cmd and "bypassPermissions" not in cmd
-    assert any(c.startswith("Edit(") and c.endswith(".parts.json)") for c in cmd)
+    assert not any(c.startswith("Edit(") for c in cmd)
 
-    def writes_bad(cmd):
-        (tmp_path / src.name).write_text(json.dumps({"parts": []}), encoding="utf-8")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-    r = agent.make_parts(img, tmp_path / "wd", which="codex", run=_fake_run([writes_bad], []))
-    assert r["status"] == "FAIL" and "驗證失敗" in r["message"]
+    (tmp_path / src.name).unlink()
+    r = agent.make_parts(img, tmp_path / "wd", which="codex", retries=0, run=_fake_run([json.dumps({"parts": []})], []))
+    assert r["status"] == "FAIL" and "沒有通過檢查" in r["message"] and not (tmp_path / src.name).exists()
     r = agent.make_parts(img, tmp_path / "wd", which="codex",
                          run=_fake_run([subprocess.TimeoutExpired("codex", 1)], []), timeout=1)
     assert r["status"] == "FAIL" and "超過" in r["message"]
@@ -236,7 +241,8 @@ def test_download_falls_back_to_system_curl_on_cert_error(monkeypatch, tmp_path)
         raise urllib.error.URLError(ssl.SSLCertVerificationError("certificate has expired"))
     monkeypatch.setattr(service.urllib.request, "urlopen", bad)
     seen = []
-    monkeypatch.setattr(service.subprocess, "run", lambda cmd, **k: seen.append(cmd) or Path(cmd[cmd.index("-o") + 1]).write_bytes(b"jar"))
+    monkeypatch.setattr(service.subprocess, "run", lambda cmd, **k: seen.append(cmd) or Path(cmd[cmd.index("-o") + 1]).write_bytes(b"jar")
+                        and subprocess.CompletedProcess(cmd, 0))
     sha = hashlib.sha256(b"jar").hexdigest()
     assert service._fetch_verified("https://x/v.jar", sha, tmp_path / "v.jar", None, "viewer") is None
     assert (tmp_path / "v.jar").read_bytes() == b"jar" and seen[0][0] == "curl.exe"
@@ -511,7 +517,7 @@ def test_make_parts_fails_when_agent_leaves_old_parts_json_untouched(monkeypatch
     src = image.with_name(image.stem + ".parts.json")
     (tmp_path / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")  # 舊的、有效的 parts.json
     r = agent.make_parts(img, tmp_path / "wd", which="claude", run=_fake_run(["done"], []))
-    assert r["status"] == "FAIL" and "沒有寫出" in r["message"], r
+    assert r["status"] == "FAIL" and "沒有輸出可用的部件設定" in r["message"], r
 
 
 def test_save_json_unique_temp_and_retries_locked_target(monkeypatch, tmp_path):

@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -14,22 +15,30 @@ from PySide6.QtCore import Qt, Signal
 
 from . import agent, service
 
-DEBOUNCE_MS = 400
+AUTO_SYNC_MS = 1500  # 自動同步：停手這麼久才套用
 OK = {"ok", "PASS", "unchanged"}
 ANIM_LABELS = {"idle": "Idle", "happy": "Happy", "walk": "Walk", "shake": "Shake"}
 AGENT_NAMES = {"claude": "Claude Code", "codex": "Codex"}
+CLOUD = {"claude": "Anthropic", "codex": "OpenAI"}
 STAGE_ACTIONS = [("analyze", "自動拆圖"), ("prepare", "自動補圖"), ("rig", "建立骨架"),
                  ("animate", "建立基礎動畫"), ("validate", "品質檢查")]
 ESSENTIAL = {"Python", "套件", "Java", "Skeleton Viewer", "輸出位置"}  # 缺了就無法生成或預覽；其餘（GPU、Spine 編輯器）可選
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
-# 只有逐階段檢查 cancelled 的工作可以取消；一鍵生成（pipeline.run 一次呼叫）開始後不能中途停
-CANCELLABLE = {"animate", "part", "prompt", "agent-generate"}
-CANCEL_TIP = "調整參數、局部補圖：目前階段跑完就停，Viewer 保留上一版。一鍵生成開始後無法中途取消。"
+# service 在每個階段開始前檢查 cancelled：取消後目前階段跑完就停，專案回到操作前
+CANCELLABLE = {"animate", "part", "prompt", "agent-generate", "generate", "reanalyze"}
+CANCEL_TIP = "目前的步驟做完就停下，專案回到操作前，Viewer 保留上一版。"
 KIND_TEXT = {"viewer": "開啟 Skeleton Viewer", "check": "品質檢查", "restore": "版本還原", "export": "匯出角色資產",
-             "part": "局部補圖", "animate": "重算動畫並同步", "generate": "一鍵生成", "agent-generate": "Agent 分析並生成",
-             "prompt": "需求轉參數", "install": "下載並安裝"}
-STAGE_TEXT = {"analyze": "分析圖片", "prepare": "拆圖與補圖", "rig": "建立骨架", "animate": "建立動畫", "expose": "計算露出範圍",
-              "export": "輸出 Spine 3.8", "validate": "驗證"}
+             "part": "局部補圖", "animate": "套用參數並同步", "generate": "一鍵生成", "agent-generate": "AI 分析並生成",
+             "reanalyze": "重新解析", "prompt": "需求轉參數", "install": "下載並安裝"}
+# 進度區給美術看的階段名稱（service 的 progress stage → 白話）；工作種類的名稱用於還沒有階段回報時
+STAGE_PLAIN = {"analyze": "正在分析角色", "agent": "正在分析角色", "prepare": "正在處理部件", "rig": "正在更新動畫",
+               "animate": "正在更新動畫", "expose": "正在修復細節", "refine": "正在修復細節", "export": "正在同步預覽",
+               "viewer": "正在同步預覽", "validate": "正在檢查畫面", "check": "正在檢查畫面", "done": "即將完成"}
+KIND_PLAIN = {"viewer": "正在開啟預覽", "check": "正在檢查畫面", "restore": "正在還原版本", "export": "正在匯出",
+              "part": "正在處理部件", "animate": "正在更新動畫", "generate": "正在分析角色", "agent-generate": "正在分析角色",
+              "reanalyze": "正在分析角色", "prompt": "正在理解需求"}
+PARAM_STATE = {"pending": ("尚未套用", "#ffb74d"), "processing": ("處理中", "#c9d1de"), "applied": ("已套用", "#8fd18f"),
+               "failed": ("失敗", "#ff8a80")}
 STATUS_TEXT = {"ok": "成功", "PASS": "成功", "unchanged": "成功（沒有變更）", "FAIL": "失敗", "BLOCKED": "無法執行",
                "needs_input": "需要補資料", "cancelled": "已取消", "warning": "完成，但有提醒"}
 
@@ -144,7 +153,7 @@ class PreviewLabel(QtWidgets.QLabel):
 class Job(QtCore.QThread):
     """背景工作：fn(progress, cancelled) -> dict。取消＝設旗標，service 在下一階段開始前檢查。"""
 
-    progressed = Signal(str, float, str)
+    progressed = Signal(str, float, str, bool)
     done = Signal(dict)
 
     def __init__(self, kind, fn, parent=None):
@@ -159,8 +168,10 @@ class Job(QtCore.QThread):
     def cancelled(self):
         return self._cancel
 
-    def _progress(self, stage, fraction=None, message=""):
-        self.progressed.emit(str(stage), -1.0 if fraction is None else float(fraction), str(message or ""))
+    def _progress(self, stage, fraction=None, message="", *extra, reused=False, **_):
+        """reused＝這個階段沿用既有結果（關鍵字或附帶的 dict；沒給當作 False）。"""
+        reused = bool(reused) or any(isinstance(e, dict) and e.get("reused") for e in extra)
+        self.progressed.emit(str(stage), -1.0 if fraction is None else float(fraction), str(message or ""), reused)
 
     def run(self):
         text = KIND_TEXT.get(self.kind)
@@ -168,8 +179,9 @@ class Job(QtCore.QThread):
             self._progress(self.kind, None, f"{text}：開始")
         try:
             result = self.fn(self._progress, self.cancelled) or {}
-        except Exception as exc:  # noqa: BLE001 — service 不丟例外；這裡只防 UI 自己組的流程出錯時介面卡死
-            result = {"status": "FAIL", "message": f"{type(exc).__name__}: {exc}", "next": "查看執行紀錄後再試一次"}
+        except Exception:  # noqa: BLE001 — service 不丟例外；這裡只防 UI 自己組的流程出錯時介面卡死
+            result = {"status": "FAIL", "message": service.UNEXPECTED, "next": service.UNEXPECTED_NEXT,
+                      "detail": traceback.format_exc()}
         if text:
             self._progress("done", 1.0, f"{text}：結束")
         self.done.emit(dict(result))
@@ -189,17 +201,14 @@ def _recent_workdirs():
     return out
 
 
-def _pick_agent(found):
-    """detect() 的結果 → (key, info) 或 (None, None)；Claude Code 優先。"""
-    for key in agent.AGENTS:
-        info = (found or {}).get(key, {})
-        if info.get("available"):
-            return key, info
-    return None, None
+def _usable(found, provider="auto"):
+    """這個 Provider 設定下可以用的 Agent（依嘗試順序）：指定的只看它自己，自動選擇依序列出所有可用的。"""
+    names = agent.AGENTS if provider == "auto" else [provider]
+    return [k for k in names if (found or {}).get(k, {}).get("available")]
 
 
-NO_AGENT_HELP = ("找不到可用的 Claude Code 或 Codex。請先安裝並登入 Claude Code（或 Codex），再回到這裡按「重新檢查」。"
-                 "已有 parts.json 的專案不需要 Agent，所有功能照常可用。")
+NO_AGENT_HELP = ("找不到可用的 Claude Code 或 Codex。請先安裝並登入 Claude Code（或 Codex），再到「AI 設定」按「重新檢查」。"
+                 "已有部件設定的專案不需要 AI，所有功能照常可用。")
 
 
 class EnvDialog(QtWidgets.QDialog):
@@ -256,7 +265,7 @@ class EnvDialog(QtWidgets.QDialog):
         for item in _environment():
             ok = item.get("status") == "PASS"
             missing_tools |= (not ok and item.get("name") in ("Java", "Skeleton Viewer"))
-            text = item.get("detail") or ""
+            text = service.plain(item.get("detail") or "")
             if not ok and item.get("fix"):
                 text += f"\n處理方式：{item['fix']}"
             row = QtWidgets.QTreeWidgetItem([item.get("name", ""), "通過" if ok else item.get("status", "缺少"), text])
@@ -268,13 +277,9 @@ class EnvDialog(QtWidgets.QDialog):
         self.btnInstall.setText("下載並安裝 Viewer／Java" if missing_tools else "重新下載 Viewer／Java")
         if redetect:
             self._found = agent.detect()
-        key, info = _pick_agent(self._found)
-        if key:
-            lines = [f"可用：{AGENT_NAMES[key]}（{info.get('version') or info.get('path')}）。新圖片的部件分析會交給它在本機執行，執行前會先徵求同意。"]
-        else:
-            lines = [NO_AGENT_HELP]
-        lines += [f"・{AGENT_NAMES[k]}：{v.get('detail', '')}" for k, v in (self._found or {}).items()]
-        self.labelAgent.setText("\n".join(lines))
+        lines = [] if _usable(self._found) else [NO_AGENT_HELP]
+        lines += [f"・{v.get('detail', '')}" for v in (self._found or {}).values()]
+        self.labelAgent.setText("\n".join(lines + ["要選用哪個 AI、等待上限與重試次數，請到「AI 設定」。"]))
 
     def found(self):
         return self._found
@@ -299,7 +304,7 @@ class EnvDialog(QtWidgets.QDialog):
         self._job.done.connect(self._installed)
         self._job.start()
 
-    def _on_progress(self, stage, fraction, message):
+    def _on_progress(self, stage, fraction, message, _reused=False):
         self.labelInstall.setText(message or stage)
         if fraction >= 0:
             self.progress.setValue(int(fraction * 100))
@@ -320,6 +325,75 @@ class EnvDialog(QtWidgets.QDialog):
         super().done(code)
 
 
+class ProviderDialog(QtWidgets.QDialog):
+    """AI 設定：選 Provider、等待上限、重試次數、模型；顯示各 Agent 是否安裝、能否使用（各 CLI 自己的非互動檢查）。
+    只存選擇，不讀也不存任何憑證。"""
+
+    def __init__(self, parent=None, found=None):
+        super().__init__(parent, objectName="providerDialog")
+        self.setWindowTitle("AI 設定")
+        self.setMinimumWidth(560)
+        self._found = found
+        s = service.provider_settings()
+        lay = QtWidgets.QVBoxLayout(self)
+        form = QtWidgets.QFormLayout()
+        self.comboProvider = QtWidgets.QComboBox(objectName="comboProvider")
+        for key, text in service.PROVIDERS.items():
+            self.comboProvider.addItem(text, key)
+        self.comboProvider.setCurrentIndex(self.comboProvider.findData(s["provider"]))
+        (t_lo, t_hi), (r_lo, r_hi) = service.AI_LIMITS["timeout"], service.AI_LIMITS["retries"]
+        self.spinTimeout = QtWidgets.QSpinBox(objectName="spinTimeout", minimum=t_lo, maximum=t_hi, value=s["timeout"], suffix=" 秒")
+        self.spinRetries = QtWidgets.QSpinBox(objectName="spinRetries", minimum=r_lo, maximum=r_hi, value=s["retries"], suffix=" 次")
+        self.editModel = QtWidgets.QLineEdit(s["model"], objectName="editModel")
+        self.editModel.setPlaceholderText("留空＝使用該 AI 的預設模型")
+        form.addRow("使用哪個 AI", self.comboProvider)
+        form.addRow("等待上限", self.spinTimeout)
+        form.addRow("失敗時重試", self.spinRetries)
+        form.addRow("模型名稱（選填）", self.editModel)
+        lay.addLayout(form)
+        lay.addWidget(_label("選 Claude Code 或 Codex 時只用那一個，失敗也不會改用另一個；「自動選擇」才會依序嘗試。"
+                             "圖片第一次交給 AI 前會先詢問你。", "hint", wrap=True))
+        lay.addWidget(_label("各 AI 的狀態", "section"))
+        self.status = {}
+        for key in agent.AGENTS:
+            self.status[key] = _label("", f"labelProvider_{key}", wrap=True)
+            lay.addWidget(self.status[key])
+        row = QtWidgets.QHBoxLayout()
+        self.btnRecheck = QtWidgets.QPushButton("重新檢查", objectName="btnRecheckProvider")
+        self.btnRecheck.clicked.connect(lambda: self.refresh(redetect=True))
+        row.addWidget(self.btnRecheck)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.labelSaveError = _label("", "labelError", wrap=True)
+        lay.addWidget(self.labelSaveError)
+        box = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel)
+        box.button(QtWidgets.QDialogButtonBox.Save).setText("儲存")
+        box.button(QtWidgets.QDialogButtonBox.Cancel).setText("取消")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+        self.refresh(redetect=found is None)
+
+    def refresh(self, redetect=False):
+        if redetect:
+            self._found = agent.detect()
+        for key, lab in self.status.items():
+            info = (self._found or {}).get(key, {})
+            lab.setText(("✔ " if info.get("available") else "✖ ") + (info.get("detail") or f"{AGENT_NAMES[key]}：尚未檢查"))
+            lab.setStyleSheet(f"color:{'#8fd18f' if info.get('available') else '#ffb74d'};")
+
+    def found(self):
+        return self._found
+
+    def accept(self):
+        r = service.save_provider_settings(self.comboProvider.currentData(), self.spinTimeout.value(),
+                                           self.spinRetries.value(), self.editModel.text())
+        if not _ok(r):
+            self.labelSaveError.setText(f"{r.get('message', '')}：{r.get('next', '')}")
+            return
+        super().accept()
+
+
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__(objectName="mainWindow")
@@ -330,13 +404,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self.image = None
         self.job = None
         self.agent_info = None  # detect() 的結果；None＝還在偵測
-        self.pending = {}  # (motion, name) -> value；工作進行中再調整只保留最後一次
-        self.out_root = service.out_root()  # 新專案的輸出位置；None＝./output
-        self.stage_poll = QtCore.QTimer(self, interval=1000)  # 一鍵生成沒有階段回呼：每秒看哪些階段的產物已更新
+        self.ai = service.provider_settings()
+        self.params = {}  # 已套用的值 {motion: {name: value}}（Viewer 目前顯示的那一版）
+        self.pending = {}  # (motion, name) -> value：滑桿改了但還沒套用的值，只在記憶體
+        self.param_state = {}  # (motion, name) -> pending／processing／applied／failed
+        self.followup = False  # 自動同步：工作進行中又到時間，結束後只再跑一次（用最新的值）
+        self._retry = None  # 上一個失敗工作的 (kind, fn, after)，給「重試」
+        self._t0 = time.time()
+        self.out_root = service.out_root()  # 新專案的輸出位置
+        self.stage_poll = QtCore.QTimer(self, interval=1000)  # 一鍵生成沒有階段回呼時：每秒看哪些階段的產物已更新
         self.stage_poll.timeout.connect(self._poll_stages)
+        self.tick = QtCore.QTimer(self, interval=1000)  # 進度區的已等秒數
+        self.tick.timeout.connect(self._tick)
         self.hidden_parts = set()
-        self.debounce = QtCore.QTimer(self, singleShot=True, interval=DEBOUNCE_MS)
-        self.debounce.timeout.connect(self._flush_params)
+        self.debounce = QtCore.QTimer(self, singleShot=True, interval=AUTO_SYNC_MS)  # 自動同步的停手計時
+        self.debounce.timeout.connect(self._auto_fire)
         self._build()
         self._refresh_recent()
         self._set_project(None)
@@ -374,8 +456,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnFolder = QtWidgets.QToolButton(text="開啟資料夾", objectName="btnFolder")
         self.btnFolder.setToolTip("在檔案總管開啟目前專案的資料夾")
         self.btnEnv = QtWidgets.QPushButton("環境設定", objectName="btnEnv")
+        self.btnProvider = QtWidgets.QPushButton("AI 設定", objectName="btnProvider")
+        self.btnProvider.setToolTip("選擇用 Claude Code 或 Codex 分析新圖片，以及等待上限與重試次數")
         self._show_out_root()
-        for w in (self.btnImport, self.btnOpen, self.comboRecent, self.btnOutput, self.btnFolder, self.btnEnv):
+        for w in (self.btnImport, self.btnOpen, self.comboRecent, self.btnOutput, self.btnFolder, self.btnEnv, self.btnProvider):
             lay.addWidget(w)
         lay.addSpacing(8)
         lay.addWidget(_label("目前專案：", "muted"))
@@ -387,6 +471,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnOutput.clicked.connect(self._pick_out_root)
         self.btnFolder.clicked.connect(self._open_output)
         self.btnEnv.clicked.connect(self.open_env)
+        self.btnProvider.clicked.connect(self.open_provider)
         return panel
 
     def _build_left(self):
@@ -489,10 +574,11 @@ class MainWindow(QtWidgets.QMainWindow):
         grid = QtWidgets.QGridLayout()
         grid.setColumnStretch(1, 1)
         grid.setHorizontalSpacing(10)
-        self.sliders, self.value_labels = {}, {}
+        self.sliders, self.value_labels, self.state_labels = {}, {}, {}
         self.labelSpeedNote = _label("", "labelSpeedNote", wrap=True)
         self.labelSpeedNote.setStyleSheet("color:#ffb74d;")
         self.labelSpeedNote.hide()
+        state_width = self.fontMetrics().horizontalAdvance("尚未套用") + 8
         for r, key in enumerate(("energy", "speed", "hair", "body")):  # 與參考圖相同的順序
             spec = service.PARAMS[key]
             s = QtWidgets.QSlider(Qt.Horizontal, objectName=f"slider{_cap(key)}")
@@ -501,23 +587,47 @@ class MainWindow(QtWidgets.QMainWindow):
             value = _label("", f"labelValue{_cap(key)}")
             value.setMinimumWidth(value.fontMetrics().horizontalAdvance("250%") + 8)
             value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            st = _label("", f"labelState{_cap(key)}")
+            st.setMinimumWidth(state_width)
             reset = QtWidgets.QPushButton("重設", objectName=f"btnReset{_cap(key)}")
-            reset.setToolTip(f"移除這段動畫的{spec['label']}覆寫，回到預設 {round(spec['default'] * 100)}%")
-            s.valueChanged.connect(lambda v, lab=value: lab.setText(f"{v}%"))
-            if key == "speed":
-                s.valueChanged.connect(lambda _v: self._update_speed_note())
-            s.sliderReleased.connect(lambda k=key: self._queue_param(k, self.sliders[k].value() / 100))
-            s.actionTriggered.connect(lambda action, k=key: self._on_slider_action(k, action))
-            reset.clicked.connect(lambda _=False, k=key: self._queue_param(k, None))
+            reset.setToolTip(f"這段動畫的{spec['label']}回到預設 {round(spec['default'] * 100)}%（按「套用」後生效）")
+            s.valueChanged.connect(lambda v, k=key: self._on_slider(k, v))
+            s.sliderPressed.connect(self.debounce.stop)  # 拖曳中不同步
+            s.sliderReleased.connect(self._schedule_auto)
+            reset.clicked.connect(lambda _=False, k=key: self.sliders[k].setValue(round(service.PARAMS[k]["default"] * 100)))
             grid.addWidget(_label(spec["label"]), r, 0)
             grid.addWidget(s, r, 1)
             grid.addWidget(value, r, 2)
-            grid.addWidget(reset, r, 3)
+            grid.addWidget(st, r, 3)
+            grid.addWidget(reset, r, 4)
             self.sliders[key] = s
             self.value_labels[key] = value
+            self.state_labels[key] = st
         lay.addLayout(grid)
         lay.addWidget(self.labelSpeedNote)
-        lay.addWidget(_label("滑桿放開後自動重算並同步到 Viewer；範圍：幅度／頭髮／身體 0～250%，速度 50～200%。", "hint", wrap=True))
+        apply_row = QtWidgets.QHBoxLayout()
+        self.btnApply = QtWidgets.QPushButton("套用參數並同步 Viewer", objectName="btnApply")
+        self.btnApply.setToolTip("把所有尚未套用的修改一次重算並更新 Viewer")
+        self.btnDiscard = QtWidgets.QPushButton("放棄修改", objectName="btnDiscard")
+        self.btnDiscard.setToolTip("滑桿回到目前 Viewer 顯示的數值")
+        self.btnDefaults = QtWidgets.QPushButton("恢復預設", objectName="btnDefaults")
+        self.btnDefaults.setToolTip("這段動畫的四個滑桿回到 100%（按「套用」後生效）")
+        self.checkAuto = QtWidgets.QCheckBox("自動同步", objectName="checkAuto")
+        self.checkAuto.setToolTip("停手 1.5 秒後自動套用；拖曳中不會開始")
+        self.btnApply.clicked.connect(self.apply_pending)
+        self.btnDiscard.clicked.connect(self.discard_pending)
+        self.btnDefaults.clicked.connect(self.reset_defaults)
+        self.checkAuto.toggled.connect(lambda on: self._schedule_auto() if on else self.debounce.stop())
+        apply_row.addWidget(self.btnApply, 2)
+        apply_row.addWidget(self.btnDiscard, 1)
+        apply_row.addWidget(self.btnDefaults, 1)
+        apply_row.addWidget(self.checkAuto)
+        lay.addLayout(apply_row)
+        self.labelPending = _label("", "labelPending", wrap=True)
+        self.labelPending.setStyleSheet("color:#ffb74d;")
+        lay.addWidget(self.labelPending)
+        lay.addWidget(_label("調整滑桿只會先記下；按「套用參數並同步 Viewer」才一次重算並更新 Viewer，通常要等數十秒，等待時可以繼續調整下一批。"
+                             "範圍：幅度／頭髮／身體 0～250%，速度 50～200%。", "hint", wrap=True))
         prompt = QtWidgets.QHBoxLayout()
         self.editPrompt = QtWidgets.QLineEdit(objectName="editPrompt")
         self.editPrompt.setPlaceholderText("需求輸入，例如：讓角色更活潑，頭髮自然擺動")
@@ -536,8 +646,8 @@ class MainWindow(QtWidgets.QMainWindow):
         panel, lay = _panel()
         grid = QtWidgets.QGridLayout()
         self.btnViewer = QtWidgets.QPushButton("開啟 Viewer", objectName="btnViewer")
-        self.btnSync = QtWidgets.QPushButton("即時同步", objectName="btnSync")
-        self.btnSync.setToolTip("依目前參數重算動畫並同步到 Skeleton Viewer")
+        self.btnReanalyze = QtWidgets.QPushButton("重新解析", objectName="btnReanalyze")
+        self.btnReanalyze.setToolTip("重新請 AI 分析這張圖的部件並重新生成（不使用上次的分析結果）")
         self.btnPart = QtWidgets.QPushButton("局部補圖", objectName="btnPart")
         self.btnPart.setToolTip("先在左側部件清單選一個部件，再選一張修好的 PNG 取代它")
         self.btnCheck = QtWidgets.QPushButton("品質檢查", objectName="btnCheck")
@@ -545,21 +655,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnRestore.setToolTip("Viewer 與參數回到上一個發佈版本")
         self.btnExport = QtWidgets.QPushButton("匯出角色資產", objectName="btnExport")
         self.btnExport.setToolTip("Spine 3.8.99 JSON、Atlas、貼圖頁、分層 PNG 與驗證報告")
-        self.action_buttons = (self.btnViewer, self.btnSync, self.btnPart, self.btnCheck, self.btnRestore, self.btnExport)
-        for i, b in enumerate(self.action_buttons):
+        self.action_buttons = (self.btnViewer, self.btnPart, self.btnCheck, self.btnRestore, self.btnExport)
+        for i, b in enumerate((self.btnViewer, self.btnPart, self.btnCheck, self.btnRestore, self.btnExport, self.btnReanalyze)):
             grid.addWidget(b, i // 3, i % 3)
         lay.addLayout(grid)
-        row = QtWidgets.QHBoxLayout()
         self.btnGenerate = QtWidgets.QPushButton("一鍵生成角色", objectName="btnGenerate")
-        self.btnCancel = QtWidgets.QPushButton("取消", objectName="btnCancel")
-        self.btnCancel.setToolTip(CANCEL_TIP)
-        row.addWidget(self.btnGenerate, 1)
-        row.addWidget(self.btnCancel)
-        lay.addLayout(row)
+        lay.addWidget(self.btnGenerate)
         self.btnGenerate.clicked.connect(self.generate)
-        self.btnCancel.clicked.connect(self.cancel_job)
         self.btnViewer.clicked.connect(lambda: self._start("viewer", lambda p, c: service.viewer_open(self.workdir)))
-        self.btnSync.clicked.connect(self.apply_now)
+        self.btnReanalyze.clicked.connect(self.reanalyze)
         self.btnCheck.clicked.connect(lambda: self._start("check", lambda p, c: service.check(self.workdir), after=self._after_check))
         self.btnRestore.clicked.connect(lambda: self._start("restore", lambda p, c: service.restore(self.workdir),
                                                             after=lambda r: self._reload()))
@@ -574,8 +678,11 @@ class MainWindow(QtWidgets.QMainWindow):
         row = QtWidgets.QHBoxLayout()
         row.addWidget(_label("目前階段：", "muted"))
         self.labelStatus = _label("就緒", "labelStatus")
-        self.labelStatus.setMinimumWidth(120)
+        self.labelStatus.setMinimumWidth(220)
         row.addWidget(self.labelStatus, 2)
+        self.labelElapsed = _label("", "labelElapsed")
+        self.labelElapsed.setMinimumWidth(self.labelElapsed.fontMetrics().horizontalAdvance("上次用時 999 秒") + 8)
+        row.addWidget(self.labelElapsed)
         self.progress = QtWidgets.QProgressBar(objectName="progressJob")
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
@@ -585,16 +692,25 @@ class MainWindow(QtWidgets.QMainWindow):
         self.labelResult = _label("", "labelResult")
         self.labelResult.setMinimumWidth(110)
         row.addWidget(self.labelResult)
+        self.btnCancel = QtWidgets.QPushButton("取消", objectName="btnCancel")
+        self.btnCancel.setToolTip(CANCEL_TIP)
+        self.btnCancel.clicked.connect(self.cancel_job)
+        self.btnRetry = QtWidgets.QPushButton("重試", objectName="btnRetry")
+        self.btnRetry.setToolTip("以相同內容再執行一次")
+        self.btnRetry.clicked.connect(self.retry)
+        self.btnRetry.hide()
+        row.addWidget(self.btnCancel)
+        row.addWidget(self.btnRetry)
         lay.addLayout(row)
         row2 = QtWidgets.QHBoxLayout()
         self.labelViewer = _label("Viewer：未開啟", "labelViewer")
         self.labelSync = _label("最後同步：—", "labelSync")
-        self.labelReload = _label("重新載入方式：—", "labelReload")
+        self.labelReload = _label("", "labelReload")
         for w in (self.labelViewer, self.labelSync, self.labelReload):
             row2.addWidget(w)
             row2.addSpacing(18)
         row2.addStretch(1)
-        self.btnLog = QtWidgets.QToolButton(text="執行紀錄 ▸", objectName="btnLog", checkable=True)
+        self.btnLog = QtWidgets.QToolButton(text="進階紀錄 ▸", objectName="btnLog", checkable=True)
         self.btnLog.toggled.connect(self._toggle_log)
         row2.addWidget(self.btnLog)
         lay.addLayout(row2)
@@ -615,11 +731,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self._detector.done.connect(lambda r: self._set_agent(r["found"]))
         self._detector.start()
 
+    def _agents(self):
+        """目前 AI 設定下可以用的 Agent（依嘗試順序）。"""
+        return _usable(self.agent_info, self.ai["provider"])
+
     def _set_agent(self, found):
         self.agent_info = found or {}
-        key, info = _pick_agent(self.agent_info)
-        self.labelPromptHint.setText(f"由本機的 {AGENT_NAMES[key]} 把描述換成動畫參數，完成後自動同步。" if key else
-                                     "需求輸入暫不可用：本機沒有可用的 Claude Code／Codex（到「環境設定」看安裝與登入說明）。滑桿調整不受影響。")
+        usable = self._agents()
+        self.labelPromptHint.setText(
+            f"由本機的 {AGENT_NAMES[usable[0]]} 把描述換成動畫參數並同步（文字會送到它的雲端服務）。" if usable else
+            "需求輸入暫不可用：目前沒有可用的 AI（到「AI 設定」看安裝與登入狀態）。滑桿調整不受影響。")
         self._update_enabled()
 
     # ---------- 專案 ----------
@@ -665,6 +786,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _set_project(self, info):
         info = info or {}
+        if info.get("workdir") != self.workdir:  # 換專案：上一個專案沒套用的修改不帶過來
+            self.pending.clear()
+            self.param_state.clear()
+            self._retry = None
+            self.btnRetry.hide()
         self.workdir = info.get("workdir")
         self.image = info.get("image")
         has = self.workdir is not None
@@ -677,6 +803,7 @@ class MainWindow(QtWidgets.QMainWindow):
             item = QtWidgets.QListWidgetItem(name)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Unchecked if name in self.hidden_parts else Qt.Checked)
+            item.setToolTip(service.part_label(name))
             self.listParts.addItem(item)
             if name == current:
                 self.listParts.setCurrentItem(item)
@@ -685,6 +812,9 @@ class MainWindow(QtWidgets.QMainWindow):
         for key, b in self.anim_buttons.items():
             b.setChecked(key == "idle" or key in motions)
         self.params = info.get("params", {})
+        for (m, k), v in list(self.pending.items()):  # 已經是這個值（例如需求轉參數剛套用）：不再算尚未套用
+            if abs(self.params.get(m, {}).get(k, service.PARAMS[k]["default"]) - v) < 1e-6:
+                self.pending.pop((m, k))
         target = self.comboAnim.currentData()
         self.comboAnim.blockSignals(True)
         self.comboAnim.clear()
@@ -727,20 +857,25 @@ class MainWindow(QtWidgets.QMainWindow):
     def _show_viewer(self, info):
         running = info.get("running")
         self.labelViewer.setText("Viewer：執行中" if running else "Viewer：未開啟")
-        self.labelViewer.setToolTip(f"PID {info.get('pid')}" if running else "")  # pid 只放提示與執行紀錄
-        self.labelSync.setText(f"最後同步：{info.get('last_sync') or '—'}")
-        self.labelReload.setText("重新載入方式：" + {"hot": "熱更新", "none": "無"}.get(info.get("reload"), "—"))
+        self.labelViewer.setToolTip(f"PID {info.get('pid')}" if running else "")  # pid 只放提示與進階紀錄
+        last = info.get("last_sync") or ""
+        self.labelSync.setText(f"最後同步：{last[11:16] if len(last) >= 16 else '—'}")  # ISO 時間只顯示時:分
+        self.labelSync.setToolTip(last)
+        self.labelReload.setText("Viewer 會自動更新" if running else "")
 
     def _load_params(self):
+        """滑桿顯示＝已套用的值，再蓋上尚未套用的值。"""
         motion = self.comboAnim.currentData()
         values = self.params.get(motion, {})
         for key, s in self.sliders.items():
+            v = self.pending.get((motion, key), values.get(key, service.PARAMS[key]["default"]))
             s.blockSignals(True)
-            s.setValue(round(values.get(key, service.PARAMS[key]["default"]) * 100))
+            s.setValue(round(v * 100))
             s.blockSignals(False)
             self.value_labels[key].setText(f"{s.value()}%")
             s.setEnabled(motion is not None)
         self._update_speed_note()
+        self._show_param_states()
 
     def _update_speed_note(self):
         """速度會讓動畫短於品質檢查下限時提示（下限由 service 從 validator 取得）。"""
@@ -749,11 +884,108 @@ class MainWindow(QtWidgets.QMainWindow):
         self.labelSpeedNote.setText(note)
         self.labelSpeedNote.setVisible(bool(note))
 
-    def _after_apply(self, result):
-        """重算失敗時 service 已把參數還原成 Viewer 顯示的那一版：滑桿跟著回去。"""
+    # ---------- 參數：滑桿只改暫存值；套用時一次寫入、一次同步 ----------
+    def _on_slider(self, key, v):
+        self.value_labels[key].setText(f"{v}%")
+        if key == "speed":
+            self._update_speed_note()
+        motion = self.comboAnim.currentData()
+        if self.workdir is None or motion is None:
+            return
+        if abs(v / 100 - self.params.get(motion, {}).get(key, service.PARAMS[key]["default"])) < 1e-6:
+            self.pending.pop((motion, key), None)
+            self.param_state.pop((motion, key), None)
+        else:
+            self.pending[(motion, key)] = v / 100
+            self.param_state[(motion, key)] = "pending"
+        self._show_param_states()
+        self._schedule_auto()
+
+    def _show_param_states(self):
+        motion = self.comboAnim.currentData()
+        for key, lab in self.state_labels.items():
+            text, color = PARAM_STATE.get(self.param_state.get((motion, key)), ("", "#9a9a9a"))
+            lab.setText(text)
+            lab.setStyleSheet(f"color:{color};")
+        n = len(self.pending)
+        self.labelPending.setText(f"{n} 項修改尚未套用" + ("（停手 1.5 秒後自動套用）" if self.checkAuto.isChecked() else "")
+                                  if n else "")
+        self._update_param_buttons()
+
+    def _update_param_buttons(self):
+        has = self.workdir is not None and self.comboAnim.currentData() is not None
+        self.btnApply.setEnabled(has and bool(self.pending) and self.job is None)
+        self.btnDiscard.setEnabled(bool(self.pending))
+        self.btnDefaults.setEnabled(has)
+
+    def _dragging(self):
+        return any(s.isSliderDown() for s in self.sliders.values())
+
+    def _schedule_auto(self):
+        if self.checkAuto.isChecked() and self.pending and not self._dragging():
+            self.debounce.start()
+
+    def _auto_fire(self):
+        if not self.pending or self._dragging():
+            return  # 放開時會重新計時
+        if self.job is not None:
+            self.followup = True  # 只記一個：結束後用最新的值再跑一次
+            return
+        self.apply_pending()
+
+    def discard_pending(self):
+        self.debounce.stop()
+        self.followup = False
+        for key in self.pending:
+            if self.param_state.get(key) in ("pending", "failed"):
+                self.param_state.pop(key)
+        self.pending.clear()
+        self._load_params()
+
+    def reset_defaults(self):
+        for key, s in self.sliders.items():
+            s.setValue(round(service.PARAMS[key]["default"] * 100))
+
+    def apply_pending(self):
+        if not self.pending or self.workdir is None or self.job is not None:
+            return
+        self.debounce.stop()
+        batch = dict(self.pending)
+        changes = {}
+        for (motion, key), v in batch.items():  # 預設值＝移除覆寫
+            changes.setdefault(motion, {})[key] = None if abs(v - service.PARAMS[key]["default"]) < 1e-6 else v
+        for key in batch:
+            self.param_state[key] = "processing"
+        wd = self.workdir
+
+        def work(p, c):
+            r = service.set_params(wd, changes)
+            return service.apply_params(wd, progress=p, cancelled=c) if _ok(r) else r
+        self._start("animate", work, after=lambda r: self._after_apply(r, batch))
+        self._show_param_states()
+
+    def _after_apply(self, result, batch):
+        """成功：這批變成已套用（同步中又改過的維持尚未套用）。失敗：暫存值保留可重試，已套用的值依 service 還原後的參數。"""
+        ok = _ok(result)
         if "params" in result:
             self.params = result["params"]
-            self._load_params()
+        elif ok:
+            for (motion, key), v in batch.items():
+                self.params.setdefault(motion, {})[key] = v
+        for key, v in batch.items():
+            same = key in self.pending and abs(self.pending[key] - v) < 1e-6
+            if ok and same:
+                self.pending.pop(key)
+            self.param_state[key] = ("applied" if ok else "failed") if same or key not in self.pending else "pending"
+        self._load_params()
+
+    def apply_now(self):
+        """「建立基礎動畫」：有尚未套用的修改就一起套用，沒有就以目前參數重算一次。"""
+        if self.pending:
+            self.apply_pending()
+        else:
+            wd = self.workdir
+            self._start("animate", lambda p, c: service.apply_params(wd, progress=p, cancelled=c), after=lambda r: self._reload())
 
     # ---------- 工作 ----------
     def _update_enabled(self):
@@ -766,15 +998,17 @@ class MainWindow(QtWidgets.QMainWindow):
         for b in self.action_buttons:
             b.setEnabled(has and not busy)
         self.btnGenerate.setEnabled(has and not busy)
-        can_cancel = busy and self.job.kind in CANCELLABLE
-        self.btnCancel.setEnabled(can_cancel)
-        self.btnCancel.setToolTip(CANCEL_TIP if not busy or can_cancel else
-                                  "這個工作開始後無法中途停止（一鍵生成的核心流程是一次呼叫），請等它完成；Viewer 在同步前仍顯示上一版")
+        self.btnCancel.setEnabled(busy and self.job.kind in CANCELLABLE)
+        self.btnRetry.setEnabled(not busy)
         for b in (self.btnImport, self.btnOpen, self.comboRecent):
             b.setEnabled(not busy)
-        available = _pick_agent(self.agent_info)[0] is not None
+        available = bool(self._agents())
         self.editPrompt.setEnabled(available and has)
         self.btnPrompt.setEnabled(available and has and not busy)
+        self.btnReanalyze.setEnabled(available and has and not busy)
+        self.btnReanalyze.setToolTip("重新請 AI 分析這張圖的部件並重新生成（不使用上次的分析結果）" if available else
+                                     "目前沒有可用的 AI：到「AI 設定」檢查")
+        self._update_param_buttons()
 
     def _start(self, kind, fn, after=None):
         """同一時間只跑一個工作；進行中再觸發一律不啟動。after(result) 在結束後於 UI 執行緒呼叫。"""
@@ -786,24 +1020,34 @@ class MainWindow(QtWidgets.QMainWindow):
         self.job.progressed.connect(self._on_progress)
         self.job.done.connect(lambda result, a=after: self._on_done(result, a))
         self.labelError.hide()
+        self.btnRetry.hide()
         self.labelResult.setText("進行中…")
         self.labelResult.setStyleSheet("color:#c9d1de;")
-        self.labelStatus.setText(KIND_TEXT.get(kind, kind))
+        self.labelStatus.setText(KIND_PLAIN.get(kind, "處理中"))
         self.progress.setRange(0, 0)
-        if kind in ("generate", "agent-generate"):
-            self._poll_t0 = time.time()
+        self._t0 = time.time()
+        self.labelElapsed.setText("已等 0 秒")
+        self.tick.start()
+        if kind in ("generate", "agent-generate", "reanalyze"):
             self.stage_poll.start()
         self._log(f"開始：{kind}")
         self._update_enabled()
         self.job.start()
         return True
 
-    def _on_progress(self, stage, fraction, message):
-        self.labelStatus.setText(message or stage)
+    def _tick(self):
+        self.labelElapsed.setText(f"已等 {int(time.time() - self._t0)} 秒")
+
+    def _on_progress(self, stage, fraction, message, reused=False):
+        kind = self.job.kind if self.job else ""
+        text = KIND_PLAIN.get(stage, "處理中") if stage == kind else STAGE_PLAIN.get(stage, KIND_PLAIN.get(kind, "處理中"))
+        self.labelStatus.setText(text + ("（沿用既有結果）" if reused else ""))
         if fraction >= 0:
             self.progress.setRange(0, 100)
             self.progress.setValue(int(fraction * 100))
-        self._log(f"{stage}：{message}" if message else stage)
+        else:
+            self.progress.setRange(0, 0)  # 不確定進度：忙碌動畫
+        self._log((f"{stage}：{message}" if message else stage) + ("（沿用既有結果）" if reused else ""))
 
     def _poll_stages(self):
         """產物修改時間晚於工作開始的階段＝這次已完成；第一個未完成的就是目前階段。"""
@@ -811,24 +1055,32 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         wd = Path(self.workdir)
         done = [s for s in service.STAGES
-                if (wd / service.OUTPUTS[s]).exists() and (wd / service.OUTPUTS[s]).stat().st_mtime >= self._poll_t0 - 1]
+                if (wd / service.OUTPUTS[s]).exists() and (wd / service.OUTPUTS[s]).stat().st_mtime >= self._t0 - 1]
         current = next((s for s in service.STAGES if s not in done), None)
-        self.labelStatus.setText(f"一鍵生成：{STAGE_TEXT[current]}（已完成 {len(done)}/{len(service.STAGES)} 階段）"
-                                 if current else "一鍵生成：同步到 Viewer")
+        self.labelStatus.setText(f"{STAGE_PLAIN[current]}（第 {len(done) + 1}/{len(service.STAGES)} 步）" if current
+                                 else STAGE_PLAIN["viewer"])
         self.progress.setRange(0, 100)
         self.progress.setValue(int(len(done) / len(service.STAGES) * 95))
 
     def _on_done(self, result, after):
         self.stage_poll.stop()
-        self.job.wait()
+        self.tick.stop()
+        job = self.job
+        job.wait()
         self.job = None
         self.progress.setRange(0, 100)
-        self.progress.setValue(100 if _ok(result) else 0)
+        self.progress.setValue(0)  # 閒置時不留滿格，結果看右邊的文字
         self.labelStatus.setText("就緒")
+        self.labelElapsed.setText(f"上次用時 {int(time.time() - self._t0)} 秒")
         self._show_result(result)
+        retry = result.get("status") in ("FAIL", "BLOCKED", "cancelled")
+        self._retry = (job.kind, job.fn, after) if retry else None
+        self.btnRetry.setVisible(retry)
         for name, step in (result.get("steps") or {}).items():
             if isinstance(step, dict):
                 self._log(f"  {name}：{step.get('status', '')} {step.get('detail') or step.get('message') or ''}".rstrip())
+        if result.get("agent_calls") is not None:
+            self._log(f"  呼叫 AI {result['agent_calls']} 次" + ("（沿用上次的分析結果）" if result.get("cache") == "hit" else ""))
         if result.get("detail") and not _ok(result):
             self._log(str(result["detail"]))
         if self.workdir:
@@ -837,29 +1089,44 @@ class MainWindow(QtWidgets.QMainWindow):
         if after:
             after(result)
         self._update_enabled()
-        if self.pending and not self.debounce.isActive() and self.job is None:
-            self._flush_params()
+        if self.followup and self.job is None:
+            self.followup = False
+            if self.checkAuto.isChecked() and not self.debounce.isActive():
+                self._auto_fire()
 
     def _show_result(self, result):
+        """主畫面只放白話：原始訊息與技術細節進「進階紀錄」。"""
         status = result.get("status", "FAIL")
         ok = status in OK
         self.labelResult.setText(STATUS_TEXT.get(status, status))
         self.labelResult.setStyleSheet(f"color:{'#8fd18f' if ok else '#ffb74d' if status == 'cancelled' else '#ff8a80'}; font-weight:600;")
-        message = result.get("message", "")
-        self._log(f"{STATUS_TEXT.get(status, status)}：{message}")
+        raw = result.get("message", "")
+        self._log(f"{STATUS_TEXT.get(status, status)}：{raw}" + (f"（下一步：{result['next']}）" if result.get("next") else ""))
+        if "Traceback" in str(result.get("detail", "")):
+            message, nxt = service.UNEXPECTED, service.UNEXPECTED_NEXT
+        else:
+            message, nxt = service.plain(raw), service.plain(result.get("next", ""))
         if ok:
             self.labelError.hide()
             self.statusBar().showMessage(message, 10000)
         else:
-            nxt = result.get("next")
             self.labelError.setText(f"原因：{message}" + (f"\n下一步：{nxt}" if nxt else ""))
             self.labelError.show()
 
     def cancel_job(self):
         if self.job is not None and self.job.kind in CANCELLABLE:
             self.job.cancel()
-            self._log("已要求取消：目前階段跑完就停，Viewer 保留上一版")
-            self.labelStatus.setText("取消中（目前階段跑完就停）")
+            self._log("已要求取消：目前的步驟做完就停，專案回到操作前")
+            self.labelStatus.setText("取消中（目前的步驟做完就停）")
+
+    def retry(self):
+        if self._retry is None:
+            return
+        kind, fn, after = self._retry
+        if kind == "animate" and self.pending:  # 暫存值保留著：照原本的流程再套用一次
+            self.apply_pending()
+        else:
+            self._start(kind, fn, after)
 
     def run_stage(self, key):
         ok, why = service.can_run(self.workdir, key) if self.workdir else (False, "請先開啟專案")
@@ -887,57 +1154,79 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self._reload()
 
-    def _ask_agent(self):
-        key, _info = _pick_agent(self.agent_info)
-        if key is None:
-            self._show_result({"status": "needs_input",
-                               "message": "這張新圖片還沒有部件設定（parts.json），而本機沒有可用的 Claude Code 或 Codex 可以分析它。",
-                               "next": "安裝並登入 Claude Code 或 Codex（見「環境設定」），或把既有的 <圖片>.parts.json 放在圖片旁，再按一鍵生成。"})
+    def _ask(self, title, text, yes, no):
+        """兩個按鈕的確認對話框；回傳是否按了 yes。"""
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, title, text, parent=self)
+        box.setObjectName("dialogAsk")
+        ok = box.addButton(yes, QtWidgets.QMessageBox.AcceptRole)
+        box.addButton(no, QtWidgets.QMessageBox.RejectRole)
+        box.exec()
+        return box.clickedButton() is ok
+
+    def _consent(self, agents):
+        """第一次把圖片交給這些 Agent 前取得同意（記在使用者設定）。"""
+        if service.consented(agents):
+            return True
+        names = "、".join(f"{AGENT_NAMES[a]}（{CLOUD[a]}）" for a in agents)
+        ok = self._ask("把圖片交給 AI 分析",
+                       f"這張圖片會經由本機的 {names} 送到它的雲端服務，分析出各部件的位置；分析結果只存在這台電腦。\n\n"
+                       "同意後，之後交給同一個 AI 時不再詢問。", "同意並繼續", "不同意")
+        if ok:
+            service.give_consent(agents)
+        return ok
+
+    def _ask_agent(self, refresh=False):
+        agents, chosen = self._agents(), self.ai["provider"]
+        if not agents:
+            msg = (f"「AI 設定」選的是 {AGENT_NAMES[chosen]}，但它目前無法使用，所以沒有分析這張圖（不會改用其他 AI）。"
+                   if chosen != "auto" else
+                   "這張新圖片還沒有部件設定（parts.json），而本機沒有可用的 Claude Code 或 Codex 可以分析它。")
+            self._show_result({"status": "needs_input", "message": msg,
+                               "next": "到「AI 設定」檢查安裝與登入，或把這張圖的部件設定檔（<圖名>.parts.json）放在圖片旁，再按「一鍵生成角色」。"})
             return
         if not self.image:
-            self._show_result({"status": "needs_input", "message": "找不到這個專案的原圖，無法交給 Agent 分析。",
+            self._show_result({"status": "needs_input", "message": "找不到這個專案的原圖，無法交給 AI 分析。",
                                "next": "用「匯入角色圖片」重新選擇這張圖。"})
             return
-        name = AGENT_NAMES[key]
-        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, "交給本機 Agent 分析",
-                                    f"這張圖片還沒有部件設定（parts.json）。\n\n圖片會交給本機的 {name} 分析，由它寫出 parts.json；"
-                                    "不會交給雲端生圖服務。\n\n要繼續嗎？", parent=self)
-        box.setObjectName("dialogAgentConsent")
-        yes = box.addButton(f"同意，交給 {name}", QtWidgets.QMessageBox.AcceptRole)
-        box.addButton("不要", QtWidgets.QMessageBox.RejectRole)
-        box.exec()
-        if box.clickedButton() is not yes:
-            self._show_result({"status": "cancelled", "message": f"沒有把圖片交給 {name}。",
-                               "next": "提供既有的 <圖片>.parts.json（放在圖片旁），或再按一鍵生成並同意交給 Agent 分析。"})
+        if not self._consent(agents):
+            self._show_result({"status": "cancelled", "message": "沒有把圖片交給 AI，也沒有呼叫任何 AI。",
+                               "next": "可以改為提供這張圖的部件設定檔（<圖名>.parts.json，放在圖片旁），再按「一鍵生成角色」。"})
             return
-        wd, image, motions = self.workdir, self.image, self.selected_anims()
+        wd, image, motions, ai = self.workdir, self.image, self.selected_anims(), dict(self.ai)
 
         def work(p, c):
-            p("analyze", 0.0, f"{name} 正在分析角色圖片（可能需要幾分鐘）")
-            made = agent.make_parts(image, wd, which=key)
-            if not _ok(made) or c():
-                return made if not _ok(made) else {**made, "status": "cancelled", "message": "已取消：parts.json 已寫出，尚未生成"}
-            return service.generate(wd, motions, progress=p, cancelled=c, image=image)
-        self._start("agent-generate", work, after=lambda r: self._reload())
+            p("agent", None, "AI 正在分析角色（可能需要幾分鐘）")
+            made = agent.make_parts(image, wd, which=None if ai["provider"] == "auto" else ai["provider"],
+                                    timeout=ai["timeout"], retries=ai["retries"], model=ai["model"] or None, refresh=refresh)
+            info = {k: made.get(k) for k in ("agent", "agent_calls", "cache")}
+            if not _ok(made):
+                return made
+            if c():
+                return {**made, "status": "cancelled", "message": "已取消：部件設定已存好，尚未生成"}
+            r = service.generate(wd, motions, progress=p, cancelled=c, image=image)
+            return {**r, **info}
+        self._start("reanalyze" if refresh else "agent-generate", work, after=lambda r: self._reload())
 
-    def apply_now(self):
-        wd = self.workdir
-        self._start("animate", lambda p, c: service.apply_params(wd, progress=p, cancelled=c), after=lambda r: self._reload())
+    def reanalyze(self):
+        if self._ask("重新解析", "會重新請 AI 分析這張圖的部件，再重新生成角色（不使用上次的分析結果）；已調整的動畫參數會保留。\n\n"
+                     "確定要重新解析嗎？", "重新解析", "取消"):
+            self._ask_agent(refresh=True)
 
     def send_prompt(self):
         text = self.editPrompt.text().strip()
-        key, _info = _pick_agent(self.agent_info)
-        if not text or key is None or self.workdir is None:
+        if not text or not self._agents() or self.workdir is None:
             return
-        wd, motion = self.workdir, self.comboAnim.currentData()
+        wd, motion, ai = self.workdir, self.comboAnim.currentData(), dict(self.ai)
 
         def work(p, c):
-            p("agent", 0.0, f"{AGENT_NAMES[key]} 正在把需求換成參數")
-            r = agent.adjust_motion(wd, text, which=key, motion=motion)
+            p("agent", None, "AI 正在把需求換成參數")
+            r = agent.adjust_motion(wd, text, which=None if ai["provider"] == "auto" else ai["provider"], motion=motion,
+                                    timeout=ai["timeout"], retries=ai["retries"], model=ai["model"] or None)
             if not _ok(r) or c():
                 return r
             applied = service.apply_params(wd, progress=p, cancelled=c)
-            return {**applied, "message": f"{r.get('message', '')}；{applied.get('message', '')}"} if _ok(applied) else applied
+            return {**applied, "message": f"{r.get('message', '')}；{applied.get('message', '')}", "agent_calls": r.get("agent_calls")} \
+                if _ok(applied) else applied
         if self._start("prompt", work, after=lambda r: self._reload()):
             self._log(f"需求：{text}")
             self.editPrompt.clear()
@@ -946,7 +1235,12 @@ class MainWindow(QtWidgets.QMainWindow):
         target = QtWidgets.QFileDialog.getExistingDirectory(self, "選擇匯出資料夾")
         if target:
             wd = self.workdir
-            self._start("export", lambda p, c: service.export_assets(wd, target))
+            self._start("export", lambda p, c: service.export_assets(wd, target), after=self._after_export)
+
+    def _after_export(self, result):
+        path = result.get("path")
+        if _ok(result) and path and self._ask("匯出完成", f"角色資產已匯出到：\n{path}", "開啟資料夾", "關閉"):
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
 
     def replace_part(self):
         item = self.listParts.currentItem()
@@ -954,48 +1248,42 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage("請先在左側部件清單選一個部件", 10000)
             return
         part = item.text()
-        png, _ = QtWidgets.QFileDialog.getOpenFileName(self, f"選擇取代「{part}」的 PNG", "", "PNG (*.png)")
+        png, _ = QtWidgets.QFileDialog.getOpenFileName(self, f"選擇取代「{service.part_label(part)}」的 PNG", "", "PNG (*.png)")
         if png:
             wd = self.workdir
             self._start("part", lambda p, c: service.replace_part(wd, part, png, progress=p, cancelled=c),
+                        after=lambda r: self._after_part(r, part, png))
+
+    def _after_part(self, result, part, png):
+        """只更新了這個部件；相鄰部件若也會受影響（service 回 affected），問要不要一併更新。"""
+        self._refresh_preview()
+        affected = [a.get("name", "") if isinstance(a, dict) else str(a) for a in result.get("affected") or []]
+        if not _ok(result) or not affected:
+            return
+        names = "、".join(service.part_label(a) for a in affected)
+        if self._ask("相鄰部件", f"已更新「{service.part_label(part)}」。\n\n旁邊的 {names} 被它遮住的地方可能也需要重新補圖，"
+                     "這次沒有更動它們。要一併更新嗎？", "一併更新相鄰部件", "先不用"):
+            wd = self.workdir
+            self._start("part", lambda p, c: service.replace_part(wd, part, png, progress=p, cancelled=c, expand=True),
                         after=lambda r: self._refresh_preview())
 
     def _after_check(self, result):
-        for c in result.get("checks", []):
+        """品質檢查：每一項以「哪個部位、什麼問題、建議怎麼做」呈現；原始項目只進進階紀錄。"""
+        checks = result.get("checks", [])
+        for c in checks:
             self._log(f"  {c['name']}：{c['status']} {c.get('detail', '')}".rstrip())
-
-    # ---------- 滑桿：放開後 400 ms 送出；工作進行中只保留最後一次 ----------
-    def _on_slider_action(self, key, action):
-        # 鍵盤、滾輪、點溝槽沒有「放開」，也走同一條 debounce；拖動交給 sliderReleased
-        if action != QtWidgets.QAbstractSlider.SliderMove:
-            QtCore.QTimer.singleShot(0, lambda: self._queue_param(key, self.sliders[key].value() / 100))
-
-    def _queue_param(self, key, value):
-        motion = self.comboAnim.currentData()
-        if self.workdir is None or motion is None:
-            return
-        self.pending[(motion, key)] = value
-        if value is None:
-            s = self.sliders[key]
-            s.blockSignals(True)
-            s.setValue(round(service.PARAMS[key]["default"] * 100))
-            s.blockSignals(False)
-            self.value_labels[key].setText(f"{s.value()}%")
-        self.debounce.start()
-
-    def _flush_params(self):
-        if not self.pending or self.job is not None:
-            return  # 工作進行中：結束時 _on_done 會再送一次最後的值
-        batch, self.pending = self.pending, {}
-        wd = self.workdir
-        for (motion, key), value in batch.items():
-            r = service.set_param(wd, motion, key, value)
-            if not _ok(r):
-                self._show_result(r)
-                return
-            self.params = r.get("params", self.params)
-            self._log(r.get("message", ""))
-        self._start("animate", lambda p, c: service.apply_params(wd, progress=p, cancelled=c), after=self._after_apply)
+        parts = [self.listParts.item(i).text() for i in range(self.listParts.count())]
+        items = service.explain_checks(checks, parts)
+        untested = sum(c.get("status") == "NOT_TESTED" for c in checks)
+        if items:
+            self.labelError.setText(f"品質檢查發現 {len(items)} 個需要處理的地方：\n" + "\n".join(f"・{i['text']}" for i in items)
+                                    + (f"\n另有 {untested} 項這次沒有檢查到（不影響預覽與匯出）" if untested else ""))
+            self.labelError.show()
+            mark, state = self.stage_marks["validate"]
+            mark.setText("!")
+            mark.setStyleSheet("color:#ffb74d;")
+            state.setText("有待處理")
+            state.setStyleSheet("color:#ffb74d;")
 
     # ---------- 部件 ----------
     def _on_part_selected(self):
@@ -1021,7 +1309,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _toggle_log(self, on):
         self.textLog.setVisible(on)
-        self.btnLog.setText("執行紀錄 ▾" if on else "執行紀錄 ▸")
+        self.btnLog.setText("進階紀錄 ▾" if on else "進階紀錄 ▸")
 
     def _pick_image(self):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "匯入角色圖片", "", "角色圖片 (*.png *.jpg *.jpeg)")
@@ -1040,7 +1328,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.open_project(path)
 
     def _show_out_root(self):
-        self.btnOutput.setToolTip(f"新專案的輸出位置：{self.out_root or Path('output').resolve()}（按這裡改選）")
+        self.btnOutput.setToolTip(f"新專案的輸出位置：{self.out_root}（按這裡改選）")
 
     def _pick_out_root(self):
         path = QtWidgets.QFileDialog.getExistingDirectory(self, "選擇新專案的輸出位置", self.out_root or "")
@@ -1050,7 +1338,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage(f"新專案會建在 {self.out_root}", 10000)
 
     def _open_output(self):
-        target = Path(self.workdir) if self.workdir else Path("output").resolve()
+        target = Path(self.workdir or self.out_root)
         if target.is_dir():
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(target)))
         else:
@@ -1059,6 +1347,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def open_env(self):
         dlg = EnvDialog(self, self.agent_info)
         dlg.exec()
+        self._set_agent(dlg.found())
+
+    def open_provider(self):
+        dlg = ProviderDialog(self, self.agent_info)
+        dlg.exec()
+        self.ai = service.provider_settings()
         self._set_agent(dlg.found())
 
     def dragEnterEvent(self, event):
@@ -1082,12 +1376,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def closeEvent(self, event):
         if self.job is not None and self.job.isRunning() and not self.automated:
             ans = QtWidgets.QMessageBox.question(
-                self, "工作進行中", "工作進行中，關閉後會在這個階段結束時停止（已完成的階段會保留）。確定要關閉嗎？",
+                self, "工作進行中", "工作進行中，關閉後會在目前的步驟做完時停下，專案回到操作前。確定要關閉嗎？",
                 QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
             if ans != QtWidgets.QMessageBox.Yes:
                 event.ignore()
                 return
-            self.hide()  # 一鍵生成、Agent 無法中途停止：先隱藏視窗再等它結束，不讓視窗停在「沒有回應」
+            self.hide()  # AI 分析中的外部程式無法中途停止：先隱藏視窗再等它結束，不讓視窗停在「沒有回應」
         for job in (self.job, getattr(self, "_detector", None), getattr(self, "_env_job", None)):
             if job is not None:
                 job.cancel()
@@ -1169,6 +1463,7 @@ def selftest(win, workdir, out):
             s.setSliderDown(True)
             s.setValue(130)
             s.setSliderDown(False)
+            win.btnApply.click()
         label = run(go)
         params = service.get_params(workdir)["happy"]
         st = service.viewer_status(workdir)
