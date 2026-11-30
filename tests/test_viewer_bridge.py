@@ -289,6 +289,40 @@ def test_publish_killed_midway_reopens_as_a_complete_version(wd, monkeypatch, ki
     assert _atlas_pages_exist(spine) and _digest(spine) == v1
 
 
+def test_restore_after_cli_publish_returns_the_previous_version(workcopy, monkeypatch, capsys):
+    """c2s update 的 export 直接改寫 spine/：之後的同步要把原本發佈的那一版存進 history，c2s viewer sync --restore
+    才真的回到上一版（c2s update --viewer 也一樣）。"""
+    from character_to_spine import cli, incremental
+    wd = workcopy("synth_a")
+    monkeypatch.setattr(vb, "sample", lambda path, fps=60, env=None: {"animations": {}})
+    monkeypatch.setattr(vb, "detect", lambda: dict(OK))
+    out = wd / "spine" / "character.json"
+
+    def c2s(*args):
+        rc = cli.main([*args, "-w", str(wd)])
+        capsys.readouterr()
+        return rc
+
+    def speed(v):
+        incremental.write_overrides(wd, {"happy": {"speed": v}})
+    assert c2s("viewer", "sync") == 0
+    v1 = out.read_bytes()
+    speed(1.5)
+    assert c2s("update") == 0 and c2s("viewer", "sync") == 0
+    v2 = out.read_bytes()
+    assert v2 != v1
+    assert c2s("viewer", "sync", "--restore") == 0
+    assert out.read_bytes() == v1
+    assert c2s("viewer", "sync") == 0 and out.read_bytes() == v2  # 輸入仍是新版：再同步回到 v2
+    state = json.loads((wd / "spine" / "viewer_state.json").read_text(encoding="utf-8"))
+    (wd / "spine" / "viewer_state.json").write_text(json.dumps({**state, "pid": 4242}), encoding="utf-8")
+    monkeypatch.setattr(vb, "_running", lambda s: True)  # Viewer 開著：c2s update --viewer 直接同步
+    speed(0.8)
+    assert c2s("update", "--viewer") == 0 and out.read_bytes() not in (v1, v2)
+    assert c2s("viewer", "sync", "--restore") == 0
+    assert out.read_bytes() == v2
+
+
 def test_sync_leaves_non_page_png_alone(wd):
     ref = wd / "spine" / "character_ref.png"
     Image.new("RGBA", (5, 5), (1, 2, 3, 255)).save(ref)

@@ -214,6 +214,33 @@ def _recover(spine):
     j.unlink()
 
 
+PUBLISHED = ".published"  # Viewer 目前顯示那一版的副本：c2s export 直接改寫 spine/ 後，下一次同步仍拿得到真正的上一版
+
+
+def _matches(folder, files):
+    return bool(files) and all((folder / r).is_file() and _sha(folder / r) == h for r, h in files.items())
+
+
+def _save_published(spine, rels):
+    pub = spine / PUBLISHED
+    shutil.rmtree(pub, ignore_errors=True)
+    for r in rels:
+        (pub / r).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(spine / r, pub / r)
+
+
+def _keep_published(spine, keep, files):
+    """history 要存 Viewer 原本顯示的那一版。發佈前 spine/ 已被 export 改寫時，keep 裡存到的是新檔：改放 .published 的副本。
+    沒有完整副本（舊版程式發佈的專案、spine/ 也被改過）時維持原樣。"""
+    if not _matches(spine / PUBLISHED, files):
+        return
+    for f in [f for f in keep.rglob("*") if f.is_file() and f.name != "inputs.json"]:
+        f.unlink()
+    for r in files:
+        (keep / r).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(spine / PUBLISHED / r, keep / r)
+
+
 def _prune_history(spine):
     for d in sorted(d for d in (spine / "history").iterdir() if d.is_dir())[:-HISTORY_KEEP]:
         shutil.rmtree(d, ignore_errors=True)
@@ -245,7 +272,9 @@ def _sync(wd, state):
     old = state.get("published", {}).get("inputs")
     files = state.get("published", {}).get("files", {})
     # 發佈位置被別的指令改寫（例如 c2s export）時也要重新發佈，否則 Viewer 會停在不是這次輸入產生的內容
-    intact = bool(files) and all((spine / r).exists() and _sha(spine / r) == h for r, h in files.items())
+    intact = _matches(spine, files)
+    if intact and not (spine / PUBLISHED).is_dir():  # 舊版程式發佈的專案：spine/ 還是發佈的那一版時補存副本
+        _save_published(spine, files)
     if old == inputs and intact:
         return {"status": "unchanged", "changes": [], "detail": "rig.json、animations.json、layers/ 都沒有變更，沒有改寫任何檔案"}
     changes = sorted(k for k in set(inputs) | set(old or {}) if (old or {}).get(k) != inputs.get(k)) if old else ["首次發佈"]
@@ -284,6 +313,8 @@ def _sync(wd, state):
         _commit(spine, [(stage / r, r) for r in rels], keep, every)
     except Exception as e:  # 任何替換失敗都已還原，回報原因
         return {"status": "FAIL", "changes": changes, "detail": f"發佈中途失敗，已還原上一版：{e}", "history": str(keep)}
+    _keep_published(spine, keep, files)
+    _save_published(spine, _order(spine, names))
     _prune_history(spine)
     state["published"] = {"inputs": inputs, "time": datetime.now().isoformat(timespec="seconds"),
                           "files": {r: _sha(spine / r) for r in _order(spine, names)}}
@@ -315,6 +346,7 @@ def _restore(wd, state):
     except Exception as e:  # 已還原到還原前的狀態
         return {"status": "FAIL", "detail": f"還原中途失敗，已回到還原前：{e}"}
     os.replace(src, src.with_name(src.name + ".restored"))  # 下次還原取更早一版
+    _save_published(spine, rels)
     _prune_history(spine)
     state["published"] = {"inputs": load_json(src.with_name(src.name + ".restored") / "inputs.json"),
                           "time": datetime.now().isoformat(timespec="seconds"), "files": {r: _sha(spine / r) for r in rels}}
