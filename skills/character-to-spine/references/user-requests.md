@@ -53,7 +53,9 @@
 
 1. `c2s check`：唯讀，不改任何檔案。看 `status` 與每一項問題（部件、動畫、時間）。
 2. 對照 `validation_report.json` 的 `seams`（白縫）、`exposure_scope`／`needs_manual`（破洞）、`layer_cleanliness`，並親眼看 `report/visual_check.png`、`preview/*.gif` 與 Viewer 畫面。
-3. 能自行修的照 SKILL.md 第 5～6 步改 parts.json（`z`、相鄰部件重疊、pivot），或用 (c) 換掉單一部件，然後 `c2s run hero.png --resume --viewer`；不能自行修的列入人工清單。
+3. 能自行修的照 SKILL.md 第 5～6 步改 parts.json（`z`、相鄰部件重疊、pivot），或用 (c) 換掉單一部件，然後 `c2s run hero.png --resume --viewer`；不能自行修的列入人工清單。每一次嘗試都經過嘗試紀錄（存在工作目錄，中斷後 `c2s repair-log list` 接續）：
+   - 試之前：`c2s repair-log allowed --key arm_l:mask --strategy parts_polygon --input <改過的 parts.json 的 SHA-256>`。`allowed` 是 false 就不要試，照 `reason` 換方法或停下（同方法同輸入失敗過、次數或時間用完；預算可用 `--max-attempts`、`--max-seconds` 調）。
+   - 試之後：`c2s repair-log add`（同樣三項，加 `--before`／`--after` 前後 `c2s check` 的問題數、`--seconds`、`--changes` 改了什麼、`--new-issue` 新出現的問題，有採用再加 `--adopted`）。沒採用就把檔案改回去；預算用完時採用 `best` 那一版並把問題列入人工清單。
 4. 再 `c2s check` 確認，再照 SKILL.md 第 7 步獨立驗收。回報每段動畫的狀態與無法自行解決的項目。
 
 ## (e) 還原到上一版

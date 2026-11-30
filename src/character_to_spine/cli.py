@@ -10,7 +10,7 @@ from . import C2SError, NeedsInput, ProjectBusy, __version__, pipeline, project_
 from .analyzer import analyze
 from .doctor import doctor
 from .animation_builder import MOTIONS, build_animations, parse_motions
-from . import gen_repair, incremental
+from . import gen_repair, incremental, repair_log
 from .image_processor import ENGINES, prepare, restore_on_error
 from .preview import write_previews
 from .deliver import deliver
@@ -94,6 +94,19 @@ def _parser():
     s.add_argument("--motion", help="只看這些動畫（逗號分隔）")
     s.add_argument("--out", help="結果另存成這個 JSON 檔（必須在工作目錄外）")
     cmd("preview", "用內建算圖器輸出動畫預覽 GIF（不是 Spine 的算圖結果）")
+    s = cmd("repair-log", "自行修正的嘗試紀錄（repair_history.json）：add 記一次、allowed 問還能不能試、list 列出")
+    s.add_argument("action", choices=["add", "allowed", "list"])
+    s.add_argument("--key", help="要修的問題：<部件>:<根因>，例如 arm_l:mask")
+    s.add_argument("--strategy", help="這次用的方法，例如 parts_polygon、replace、shrink_motion")
+    s.add_argument("--input", help="這次輸入的雜湊（例如改過的 parts.json 或替換圖的 SHA-256）")
+    s.add_argument("--before", type=float, help="add：修之前的分數（越低越好，例如 c2s check 的問題數）")
+    s.add_argument("--after", type=float, help="add：修之後的分數")
+    s.add_argument("--seconds", type=float, help="add：這次花的秒數")
+    s.add_argument("--adopted", action="store_true", help="add：這次的結果有採用")
+    s.add_argument("--changes", default="", help="add：改了什麼")
+    s.add_argument("--new-issue", action="append", default=[], help="add：這次新出現的問題（可重複）")
+    s.add_argument("--max-attempts", type=int, default=3, help="allowed：同一個問題最多試幾次（預設 3）")
+    s.add_argument("--max-seconds", type=float, default=600, help="allowed：同一個問題最多花幾秒（預設 600）")
 
     sub.add_parser("doctor", help="檢查 Python、套件、Codex、image_gen、Spine 與 Skill 安裝位置")
     s = cmd("spine", "Spine Editor 橋接：import 匯入成新版本專案、open 開啟最新專案、sync 熱更新單一部件圖片")
@@ -194,6 +207,9 @@ def _dispatch(a, wd):
         if a.out:
             save_json(a.out, out)
         return out
+    if a.command == "repair-log":
+        return repair_log.command(wd, a.action, a.key, a.strategy, a.input, a.before, a.after, a.seconds, a.adopted,
+                                  a.changes, a.new_issue, a.max_attempts, a.max_seconds)
     if a.command == "preview":
         return {"status": "ok", "previews": write_previews(wd)}
     if a.command == "spine":
