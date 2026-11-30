@@ -1488,8 +1488,8 @@ def selftest(win, workdir, out):
         finally:
             QtWidgets.QFileDialog.getExistingDirectory = orig
         root = dest / Path(workdir).name
-        ver = json.loads((root / "character.json").read_text(encoding="utf-8"))["skeleton"].get("spine")
-        same = (root / "character.json").read_bytes() == (Path(workdir) / "spine" / "character.json").read_bytes()
+        ver = json.loads((root / "spine" / "character.json").read_text(encoding="utf-8"))["skeleton"].get("spine")
+        same = (root / "spine" / "character.json").read_bytes() == (Path(workdir) / "spine" / "character.json").read_bytes()
         files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
         ok = label == "成功" and ver == "3.8.99" and same and "character.atlas" in files
         return {"result": "PASS" if ok else "FAIL", "label": label, "spine": ver, "json_matches_workdir": same,
