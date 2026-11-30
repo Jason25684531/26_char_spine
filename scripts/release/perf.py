@@ -28,7 +28,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(os.environ.get("C2S_PERF_ROOT") or Path(__file__).resolve().parents[2])  # 工作樹沒有 output/：指向主檢出
 ACCEPT = ROOT / "output" / "v1.5.0" / "acceptance"
 ORIG_SRC = ROOT / "output" / "v1.4.1" / "src"
 CHARS = ("人", "人物 拷贝", "转场2", "预中奖", "01_magician", "02_cat_girl", "03_cyber_gambler")
@@ -36,6 +36,9 @@ PROFILE_CHARS = ("01_magician", "人物 拷贝")
 SLOW = 60.0  # 第一次超過這麼多秒的情境改為最多 5 次
 DELTA = 0.2
 FOUR = ("energy", "hair", "body", "speed")
+# 套用參數的情境：energy/speed/four 在兩個值之間來回（第二次起是回到算過的值），energy_new 每次都是新值
+SCENARIOS = (("energy", ("energy",)), ("speed", ("speed",)), ("four", FOUR), ("energy_new", ("energy",)))
+DEFAULT_SCENARIOS = "energy,speed,four,check,replace"
 
 # (模組, 函式, 標籤)：每個函式在所有已載入的 c2s 模組（含 dict 註冊表）裡換成計時版本
 TARGETS = [
@@ -76,11 +79,14 @@ TARGETS = [
     ("character_to_spine.validator", "validate", "validate"),
     ("character_to_spine.preview", "write_previews", "preview"),
     ("character_to_spine.report", "report", "report"),
+    ("character_to_spine.incremental", "_components", "stage_inputs"),  # v1.5.1 增量更新：比對各階段輸入
+    ("character_to_spine.incremental", "_predicted_animations", "stage_inputs"),
 ]
 # 使用者看的階段：路徑上第一個符合的標籤決定歸屬（以獨占時間加總，總和＝總時間）
 BUCKETS = (("repair_inpaint", {"fill_ring", "migan"}), ("atlas_pack", {"atlas.pack"}), ("quality_check", {"viewer._check"}),
            ("animate", {"animate"}), ("expose", {"expose"}), ("export_json", {"export"}), ("viewer_publish", {"viewer.sync"}),
-           ("prepare", {"prepare"}), ("transaction", {"snapshot", "fix_history", "rollback", "mark_published"}))
+           ("prepare", {"prepare"}), ("transaction", {"snapshot", "fix_history", "rollback", "mark_published"}),
+           ("stage_inputs", {"stage_inputs"}))
 
 
 # ---------- 計時 ----------
@@ -132,7 +138,10 @@ def instrument(timer, capture_dir):
     """回傳 ev：每次執行前清空；migan＝每次補圖模型呼叫的 [寬, 高, 洞像素]，rings＝每個部件露出圈的雜湊，
     fills＝每次 fill_ring 的部件、露出圈雜湊、秒數與各來源結果（判斷以部件為單位快取會不會命中）。"""
     for m in {t[0] for t in TARGETS} | {"character_to_spine.pipeline"}:
-        importlib.import_module(m)
+        try:
+            importlib.import_module(m)
+        except ImportError:
+            pass
     ev = {"migan": [], "rings": [], "fills": []}
     exp = importlib.import_module("character_to_spine.exposure")
     o_rings, o_fill = exp.rings, exp.fill_ring
@@ -165,7 +174,10 @@ def instrument(timer, capture_dir):
         return orig(rgb, unknown)
     _replace_everywhere(orig, capture)
     for mod, attr, label in TARGETS:
-        f = getattr(importlib.import_module(mod), attr)
+        try:
+            f = getattr(importlib.import_module(mod), attr)
+        except (ImportError, AttributeError):  # 基準版本沒有的函式（例如 incremental）
+            continue
         _replace_everywhere(f, timer.wrap(label, f))
     return ev
 
@@ -292,13 +304,22 @@ def child_assistant(a):
     work = Path(a.work)
     _, wd = make_copy(a.child, work / a.child, work / "_src" / a.child)
     out = {"import_s": round(import_s, 3), "workdir": str(wd), "motions": svc._motions(wd), "scenarios": {}}
-    for scen, names in (("energy", ("energy",)), ("speed", ("speed",)), ("four", FOUR)):
+    if "warmup" in a.scenarios.split(","):  # 不改參數套用一次（不計入情境）：新副本沒有增量紀錄，這一次是冷啟動
+        timer.take()
+        t = time.perf_counter()
+        r = timer.wrap("apply", svc.apply_params)(wd)
+        out["warmup"] = {"total_s": round(time.perf_counter() - t, 4), "status": r.get("status"), "paths": timer.take(), **_events(ev)}
+        print(f"[{a.child}] warmup: {out['warmup']['total_s']} s status={r.get('status')}", flush=True)
+    for scen, names in [s for s in SCENARIOS if s[0] in a.scenarios.split(",")]:
         vals = _values(svc, wd, names)
+        start = svc.get_params(wd)["happy"]["energy"]
         runs, n = [], a.runs
         i = 0
         while i < n:
             _events(ev)
-            r = _one_apply(svc, timer, wd, vals, use_b=(i % 2 == 0))
+            if scen == "energy_new":  # 每次都是沒算過的幅度（快取不會命中）：幅度調整最壞的情況
+                vals = {"energy": (start, round(start + 0.07 * (i + 1), 3))}
+            r = _one_apply(svc, timer, wd, vals, use_b=(i % 2 == 0) or scen == "energy_new")
             r.update(_events(ev))
             runs.append(r)
             if i == 0 and r.get("total_s", 0) > SLOW:
@@ -310,7 +331,7 @@ def child_assistant(a):
     out["peak_rss_mb_after_apply"] = peak_rss_mb()
     # service.check（品質檢查按鈕）
     checks = []
-    for _ in range(3):
+    for _ in range(3 if "check" in a.scenarios.split(",") else 0):
         timer.take()
         t = time.perf_counter()
         r = timer.wrap("check", svc.check)(wd)
@@ -331,7 +352,7 @@ def child_assistant(a):
         full.paste(lay.convert("RGBA"), (e["x"], e["y"]))
     full.save(png)
     reps = []
-    for i in range(3):
+    for i in range(a.replace_runs if "replace" in a.scenarios.split(",") else 0):
         timer.take()
         _events(ev)
         before = _sha(wd / "spine" / "character.json")
@@ -343,7 +364,7 @@ def child_assistant(a):
         reps.append({"ok": r.get("status") == "ok", "total_s": round(total, 4), "status": r.get("status"), "viewer": viewer, "viewer_failed": bad,
                      "json_changed": _sha(wd / "spine" / "character.json") != before, **_events(ev),
                      "message": None if r.get("status") == "ok" else str(r.get("message"))[:400], "paths": timer.take()})
-        print(f"[{a.child}] replace {part} run {i + 1}/3: {round(total, 2)} s status={r.get('status')} viewer={viewer}", flush=True)
+        print(f"[{a.child}] replace {part} run {i + 1}/{a.replace_runs}: {round(total, 2)} s status={r.get('status')} viewer={viewer}", flush=True)
     out["replace"] = {"part": part, "runs": reps, "failures": sum(not r["ok"] for r in reps)}
     out["peak_rss_mb"] = peak_rss_mb()
     return out
@@ -358,7 +379,7 @@ def child_pipeline(a):
     engine = load_json(wd / "metadata.json").get("engine", "auto")
     motions = ",".join(load_json(wd / "animations.json"))
     runs = []
-    for i in range(2):
+    for i in range(a.pipeline_runs):
         _events(ev)
         timer.take()
         t = time.perf_counter()
@@ -373,7 +394,7 @@ def child_pipeline(a):
                      "seethrough_cached": [x.get("cached") for x in (load_json(wd / "analysis.json").get("seethrough", {}).get("runs") or [])],
                      "failed_checks": [c["check"] + ":" + c["status"] for c in (load_json(wd / "validation_report.json").get("checks", []) if (wd / "validation_report.json").exists() else []) if c["status"] in ("FAIL", "BLOCKED")],
                      **_events(ev), "paths": timer.take()})
-        print(f"[{a.child}] pipeline run {i + 1}/2: {round(total, 2)} s status={r.get('status')} err={err}", flush=True)
+        print(f"[{a.child}] pipeline run {i + 1}/{a.pipeline_runs}: {round(total, 2)} s status={r.get('status')} err={err}", flush=True)
     return {"engine": engine, "motions": motions, "runs": runs, "failures": sum(not r["ok"] for r in runs), "peak_rss_mb": peak_rss_mb()}
 
 
@@ -560,7 +581,8 @@ def run_child(a, mode, name, part):
     env = {**os.environ, "PYTHONPATH": str(a.src), "PYTHONIOENCODING": "utf-8",
            "C2S_ASSISTANT_CONFIG": str(Path(a.work) / "assistant.json")}
     cmd = [sys.executable, str(Path(__file__).resolve()), "--src", str(a.src), "--label", a.label, "--out", str(part),
-           "--runs", str(a.runs), "--work", str(a.work), f"--{mode}", name]
+           "--runs", str(a.runs), "--work", str(a.work), "--scenarios", a.scenarios, "--replace-runs", str(a.replace_runs),
+           "--pipeline-runs", str(a.pipeline_runs), f"--{mode}", name]
     hw = hardware()  # 背景負載：這台機器同時有其他程式在跑，每個子程序前記一次
     load = {"cpu_load_pct": hw.get("cpu_load_pct"), "free_ram_gb": hw.get("free_ram_gb"), "top_processes": hw.get("top_processes")}
     part.unlink(missing_ok=True)
@@ -575,7 +597,7 @@ def run_child(a, mode, name, part):
 
 
 STAGE_ORDER = ("animate", "expose", "repair_inpaint", "quality_check", "export_json", "atlas_pack", "viewer_publish", "prepare",
-               "transaction", "other")
+               "transaction", "stage_inputs", "other")
 PIPE_ORDER = ("analyze", "prepare", "rig", "animate", "expose", "refine", "validate", "preview", "report", "other")
 
 
@@ -616,6 +638,9 @@ def main():
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--skip-pipeline", action="store_true")
     ap.add_argument("--skip-profile", action="store_true")
+    ap.add_argument("--scenarios", default=DEFAULT_SCENARIOS, help="套用參數情境＋check、replace，逗號分隔")
+    ap.add_argument("--replace-runs", type=int, default=3)
+    ap.add_argument("--pipeline-runs", type=int, default=2)
     ap.add_argument("--child", help=argparse.SUPPRESS)
     ap.add_argument("--child-pipeline", help=argparse.SUPPRESS)
     ap.add_argument("--child-profile", help=argparse.SUPPRESS)
