@@ -73,7 +73,7 @@ def _files(*paths):
 
 def run(image, motion="happy", workdir=None, parts=None, preset=None,
         spine_exe=None, resume=False, engine="auto", references=(), viewer=False,
-        before_stage=None):
+        before_stage=None, no_cache=False):
     """analyze → prepare → rig → animate → expose → refine（含 export）→ validate → preview → report。缺資料時停在那一步並回報接續方式。
     viewer：流程完成後開啟官方 Skeleton Viewer（已開啟則同步）；結果放在 steps["viewer"]，失敗或 BLOCKED 不影響整體狀態。
     resume：讀 run_state.json，跳過指紋相同（輸入與參數都沒變）而且輸出還在的階段；中斷後接續用。
@@ -122,7 +122,7 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
         stage("prepare", "metadata.json", lambda: prepare(wd, engine=engine, references=references))
         stage("rig", "rig.json", lambda: build_rig(wd, preset))
         stage("animate", "animations.json", lambda: build_animations(wd, motion))
-        stage("expose", "expose/state.json", lambda: expose(wd))  # 被遮區只留動畫會露出的那一圈
+        stage("expose", "expose/state.json", lambda: expose(wd, cache=not no_cache))  # 被遮區只留動畫會露出的那一圈
         stage("refine", "quality/quality_report.json", lambda: refine(wd, motion, spine_exe))  # 品質檢查與自我修正，結束時 export
         stage("validate", "validation_report.json", lambda: validate(wd))
         stage("preview", "preview", lambda: write_previews(wd))

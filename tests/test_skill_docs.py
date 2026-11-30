@@ -14,8 +14,6 @@ from character_to_spine.analyzer import check_motion_overrides
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills" / "character-to-spine"
 DOCS = [SKILL / "SKILL.md", *sorted((SKILL / "references").glob("*.md")), ROOT / "README.md"]
-# shortcut: --no-cache 由另一個代理加入 run／refine；合併後這個集合應為空，刪掉它
-PENDING = {("run", "--no-cache"), ("refine", "--no-cache"), (None, "--no-cache")}
 
 
 def cli_spec():
@@ -66,7 +64,7 @@ def problems():
 
 def test_every_documented_command_and_flag_exists():
     missing = problems()
-    assert {(c, f) for _, c, f in missing} <= PENDING, "\n".join(f"{d}：c2s {c or ''} {f or ''}" for d, c, f in missing)
+    assert not missing, "\n".join(f"{d}：c2s {c or ''} {f or ''}" for d, c, f in missing)
 
 
 def test_checker_catches_unknown_flags(tmp_path, monkeypatch):

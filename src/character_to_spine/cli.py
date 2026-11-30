@@ -116,6 +116,7 @@ def _parser():
     s.add_argument("--reference", action="append", default=[], metavar="WORKDIR",
                    help="同角色、已處理過的工作目錄（可重複）：被遮住的部件以它看得見的像素對位補上，只在本機處理")
     s.add_argument("--viewer", action="store_true", help="完成後在官方 Skeleton Viewer 顯示（已開啟則同步）")
+    s.add_argument("--no-cache", action="store_true", help="露出圈與補圖也全部重算（不讀 expose/cache/）")
     return p
 
 
@@ -195,7 +196,7 @@ def _dispatch(a, wd):
             return viewer_bridge.sync(wd, restore=a.restore)
         return getattr(viewer_bridge, {"open": "open_viewer"}.get(a.action, a.action))(wd)
     return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, spine_exe=a.spine_exe, resume=a.resume, engine=a.engine,
-                        references=a.reference, viewer=a.viewer)
+                        references=a.reference, viewer=a.viewer, no_cache=a.no_cache)
 
 
 def main(argv=None):
