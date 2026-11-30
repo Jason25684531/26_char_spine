@@ -86,6 +86,7 @@ def _parser():
     s = cmd("refine", "逐格檢查動畫品質並自動修正動作幅度（最多 3 輪），結束時 export")
     s.add_argument("--motion", default="happy", type=_motions, help="idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
     s.add_argument("--spine-exe")
+    s.add_argument("--no-cache", action="store_true", help="重算露出圈時不讀也不寫 expose/cache/")
 
     cmd("validate", "檢查輸出內容並產生 validation_report.json")
     s = cmd("check", "唯讀品質檢查：不寫入工作目錄；給 --part／--motion 是快速驗證（不能當交付驗收）")
@@ -183,7 +184,7 @@ def _dispatch(a, wd):
         out = export(wd, spine_exe=a.spine_exe)
         return {**out, "deliver": deliver(wd, a.to)} if a.to else out
     if a.command == "refine":
-        return refine(wd, a.motion, a.spine_exe)
+        return refine(wd, a.motion, a.spine_exe, cache=not a.no_cache)
     if a.command == "validate":
         return validate(wd)
     if a.command == "check":

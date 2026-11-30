@@ -135,6 +135,21 @@ def test_part_that_leaves_the_canvas_on_any_side_matches_the_whole_canvas(workco
         monkeypatch.setattr(quality, "_slots", slots)
 
 
+def test_refine_no_cache_neither_reads_nor_writes_the_exposure_cache(workcopy, tmp_path, monkeypatch, capsys):
+    """c2s run --no-cache 的 refine 重算露出圈時仍開著快取（審查發現）：不讀也不寫 expose/cache/。"""
+    import shutil
+    from character_to_spine import cli, save_json
+    monkeypatch.chdir(tmp_path)
+    wd = workcopy("synth_a")
+    meta = load_json(wd / "metadata.json")
+    save_json(wd / "metadata.json", {**meta, "exposure_scope": "照別的動畫裁的"})  # refine 一定會重算露出圈
+    shutil.rmtree(wd / "expose" / "cache", ignore_errors=True)
+    assert cli.main(["refine", "-w", str(wd), "--no-cache"]) == 0
+    capsys.readouterr()
+    assert load_json(wd / "metadata.json")["exposure_scope"] != "照別的動畫裁的"
+    assert not (wd / "expose" / "cache").exists()
+
+
 def test_refine_report_includes_the_readonly_check(workcopy):
     wd = workcopy("synth_a")
     quality.refine(wd, "happy")
