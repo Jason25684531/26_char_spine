@@ -37,6 +37,16 @@ def test_scan_flags_machine_paths_caches_and_weights(tmp_path):
     assert scan_paths.scan(clean) == []
 
 
+def test_portable_app_zip_is_scanned_like_the_app_folder(tmp_path, monkeypatch):
+    """可攜版本來就含 exe 與 DLL：解開後交給資料夾的掃描規則，不套 Skill 包「不得有第三方程式」的規則。"""
+    app = "Character-to-Spine-Assistant"
+    seen = []
+    monkeypatch.setattr(scan_paths, "scan_onedir", lambda d: seen.append(sorted(p.name for p in d.rglob("*"))) or [])
+    files = {f"{app}/{app}.exe": b"MZ", f"{app}/_internal/Qt6Core.dll": b"MZ"}
+    assert scan_paths.scan(_zip(tmp_path / "app.zip", files)) == []
+    assert seen == [[f"{app}.exe", "Qt6Core.dll", "_internal"]]
+
+
 def test_build_produces_versioned_zip_that_passes_the_scan(tmp_path):
     dist = tmp_path / "中文 與 空白"
     out, zip_path = build_skill.build(dist)

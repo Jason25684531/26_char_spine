@@ -3,17 +3,18 @@
 python scripts/release/scan_paths.py <zip 或資料夾>...   → 每個問題一行；有問題時結束碼 1
 
 zip：逐檔（含內附 .whl 展開）找這台機器的專案路徑、家目錄與使用者名稱，文字檔另找任何 C:\\Users|Project|Software 樣式路徑
-與金鑰樣式字串，並擋下快取（__pycache__、.pyc、.venv）、模型權重與第三方程式。資料夾：同 build_assistant.scan_onedir
-（連 exe 內嵌的 .pyc 一起解開）。
+與金鑰樣式字串，並擋下快取（__pycache__、.pyc、.venv）、模型權重與第三方程式。資料夾與 Assistant 可攜版 zip：
+同 build_assistant.scan_onedir（連 exe 內嵌的 .pyc 一起解開）。
 """
 import io
 import re
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_assistant import WEIGHTS, _bytes_patterns, machine_paths, scan_onedir  # noqa: E402
+from build_assistant import NAME, WEIGHTS, _bytes_patterns, machine_paths, scan_onedir  # noqa: E402
 from release_gate import scan_zip  # noqa: E402
 
 CACHE = re.compile(r"(^|/)(__pycache__|\.venv|\.c2s-runtime)/|\.pyc$")
@@ -41,6 +42,11 @@ def scan(path):
     if path.is_dir():
         return scan_onedir(path)
     with zipfile.ZipFile(path) as z:
+        app = next((n for n in z.namelist() if n.endswith(f"/{NAME}.exe")), None)
+        if app:  # Assistant 可攜版：解開後照資料夾的規則掃（本來就含 exe 與 DLL）
+            with tempfile.TemporaryDirectory() as tmp:
+                z.extractall(tmp)
+                return scan_onedir(Path(tmp) / app.rsplit("/", 1)[0])
         return scan_zip(z) + _zip_extra(z, "", _bytes_patterns(machine_paths()))
 
 
