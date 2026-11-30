@@ -79,7 +79,7 @@ TARGETS = [
     ("character_to_spine.validator", "validate", "validate"),
     ("character_to_spine.preview", "write_previews", "preview"),
     ("character_to_spine.report", "report", "report"),
-    ("character_to_spine.incremental", "_components", "stage_inputs"),  # v1.5.1 增量更新：比對各階段輸入
+    ("character_to_spine.incremental", "_components", "stage_inputs"),  # 增量更新比對各階段輸入
     ("character_to_spine.incremental", "_predicted_animations", "stage_inputs"),
 ]
 # 使用者看的階段：路徑上第一個符合的標籤決定歸屬（以獨占時間加總，總和＝總時間）
@@ -339,8 +339,7 @@ def child_assistant(a):
                        "paths": timer.take()})
     out["check"] = {"runs": checks, "failures": sum(not c["ok"] for c in checks)}
     # replace_part：部件自己的 PNG 重新送一次
-    import json as _j
-    meta = _j.loads((wd / "metadata.json").read_text(encoding="utf-8"))
+    meta = json.loads((wd / "metadata.json").read_text(encoding="utf-8"))
     names = [e["name"] for e in meta["parts"] if "file" in e]
     part = "body" if "body" in names else max(names, key=lambda n: (wd / "layers" / f"{n}.png").stat().st_size)
     png = work / "_src" / a.child / f"replace_{part}.png"
