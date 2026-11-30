@@ -100,6 +100,20 @@ def test_background_between_connected_parts_reports_pair_animation_time_and_plac
     assert w > 0 and h > 0 and bx - w <= x <= bx + bw and by - h <= y <= by + bh  # 原圖座標，落在角色附近
 
 
+def test_check_matches_a_whole_canvas_computation(built, monkeypatch):
+    """檢查只在每個部件畫到的範圍內運算（效能）：結果要和整張畫面運算完全相同，快速與完整都一樣。"""
+    def results():
+        return [quality.check(built(name), parts=parts) for name in ("synth_a", "synth_b") for parts in (None, ["arm_l"], ["head"])]
+    fast = results()
+    slots = quality._slots
+
+    def whole_canvas(*a, **k):
+        for slot, alpha, _, mask in slots(*a, **k):
+            yield slot, alpha, (slice(0, alpha.shape[0]), slice(0, alpha.shape[1])), mask
+    monkeypatch.setattr(quality, "_slots", whole_canvas)
+    assert results() == fast
+
+
 def test_refine_report_includes_the_readonly_check(workcopy):
     wd = workcopy("synth_a")
     quality.refine(wd, "happy")
