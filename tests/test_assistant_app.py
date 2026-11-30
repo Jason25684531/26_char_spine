@@ -363,7 +363,7 @@ def _parts_call(monkeypatch, tmp_path, stderr=DENIED):
 def test_agent_claude_may_only_read(tmp_path):
     """Agent 不拿寫入權限：parts.json 從標準輸出讀回，由本機程式驗證後寫檔。"""
     cmd = agent.command("claude", "claude", tmp_path, tmp_path / "a.png")
-    assert cmd[cmd.index("--allowedTools") + 1:cmd.index("--disallowedTools")] == ["Read"]
+    assert cmd[cmd.index("--allowedTools") + 1:cmd.index("--disallowedTools")] == ["Read(./**)"]
     assert {"Bash", "Edit", "Write", "NotebookEdit"} <= set(cmd[cmd.index("--disallowedTools") + 1:cmd.index("--permission-mode")])
 
 
