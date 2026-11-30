@@ -22,6 +22,11 @@ IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
 # 只有逐階段檢查 cancelled 的工作可以取消；一鍵生成（pipeline.run 一次呼叫）開始後不能中途停
 CANCELLABLE = {"animate", "part", "prompt", "agent-generate"}
 CANCEL_TIP = "調整參數、局部補圖：目前階段跑完就停，Viewer 保留上一版。一鍵生成開始後無法中途取消。"
+KIND_TEXT = {"viewer": "開啟 Skeleton Viewer", "check": "品質檢查", "restore": "版本還原", "export": "匯出角色資產",
+             "part": "局部補圖", "animate": "重算動畫並同步", "generate": "一鍵生成", "agent-generate": "Agent 分析並生成",
+             "prompt": "需求轉參數", "install": "下載並安裝"}
+STAGE_TEXT = {"analyze": "分析圖片", "prepare": "拆圖與補圖", "rig": "建立骨架", "animate": "建立動畫", "expose": "計算露出範圍",
+              "export": "輸出 Spine 3.8", "validate": "驗證"}
 STATUS_TEXT = {"ok": "成功", "PASS": "成功", "unchanged": "成功（沒有變更）", "FAIL": "失敗", "BLOCKED": "無法執行",
                "needs_input": "需要補資料", "cancelled": "已取消"}
 
@@ -155,10 +160,15 @@ class Job(QtCore.QThread):
         self.progressed.emit(str(stage), -1.0 if fraction is None else float(fraction), str(message or ""))
 
     def run(self):
+        text = KIND_TEXT.get(self.kind)
+        if text:  # 每個工作至少回報開始與結束，進度區不會是空的
+            self._progress(self.kind, None, f"{text}：開始")
         try:
             result = self.fn(self._progress, self.cancelled) or {}
         except Exception as exc:  # noqa: BLE001 — service 不丟例外；這裡只防 UI 自己組的流程出錯時介面卡死
             result = {"status": "FAIL", "message": f"{type(exc).__name__}: {exc}", "next": "查看執行紀錄後再試一次"}
+        if text:
+            self._progress("done", 1.0, f"{text}：結束")
         self.done.emit(dict(result))
 
 
@@ -185,8 +195,8 @@ def _pick_agent(found):
     return None, None
 
 
-NO_AGENT_HELP = ("找不到可用的 Claude Code 或 Codex。安裝其中一個後，在終端機執行一次 claude（或 codex login）完成登入，"
-                 "再回到這裡按「重新檢查」。已有 parts.json 的專案不需要 Agent，所有功能照常可用。")
+NO_AGENT_HELP = ("找不到可用的 Claude Code 或 Codex。請先安裝並登入 Claude Code（或 Codex），再回到這裡按「重新檢查」。"
+                 "已有 parts.json 的專案不需要 Agent，所有功能照常可用。")
 
 
 class EnvDialog(QtWidgets.QDialog):
@@ -318,6 +328,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.job = None
         self.agent_info = None  # detect() 的結果；None＝還在偵測
         self.pending = {}  # (motion, name) -> value；工作進行中再調整只保留最後一次
+        self.out_root = service.out_root()  # 新專案的輸出位置；None＝./output
+        self.stage_poll = QtCore.QTimer(self, interval=1000)  # 一鍵生成沒有階段回呼：每秒看哪些階段的產物已更新
+        self.stage_poll.timeout.connect(self._poll_stages)
         self.hidden_parts = set()
         self.debounce = QtCore.QTimer(self, singleShot=True, interval=DEBOUNCE_MS)
         self.debounce.timeout.connect(self._flush_params)
@@ -354,10 +367,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.comboRecent = QtWidgets.QComboBox(objectName="comboRecent")
         self.comboRecent.setMinimumContentsLength(8)
         self.comboRecent.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.btnOutput = QtWidgets.QPushButton("輸出資料夾", objectName="btnOutput")
-        self.btnOutput.setToolTip("在檔案總管開啟目前專案的輸出資料夾（新專案建在 ./output/<圖檔名>）")
+        self.btnOutput = QtWidgets.QPushButton("輸出位置…", objectName="btnOutput")
+        self.btnFolder = QtWidgets.QToolButton(text="開啟資料夾", objectName="btnFolder")
+        self.btnFolder.setToolTip("在檔案總管開啟目前專案的資料夾")
         self.btnEnv = QtWidgets.QPushButton("環境設定", objectName="btnEnv")
-        for w in (self.btnImport, self.btnOpen, self.comboRecent, self.btnOutput, self.btnEnv):
+        self._show_out_root()
+        for w in (self.btnImport, self.btnOpen, self.comboRecent, self.btnOutput, self.btnFolder, self.btnEnv):
             lay.addWidget(w)
         lay.addSpacing(8)
         lay.addWidget(_label("目前專案：", "muted"))
@@ -366,7 +381,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnImport.clicked.connect(self._pick_image)
         self.btnOpen.clicked.connect(self._pick_project)
         self.comboRecent.activated.connect(self._open_recent)
-        self.btnOutput.clicked.connect(self._open_output)
+        self.btnOutput.clicked.connect(self._pick_out_root)
+        self.btnFolder.clicked.connect(self._open_output)
         self.btnEnv.clicked.connect(self.open_env)
         return panel
 
@@ -621,12 +637,13 @@ class MainWindow(QtWidgets.QMainWindow):
     def import_image(self, image):
         if self.job is not None:
             return
-        result = service.new_project(image)
+        result = service.new_project(image, self.out_root)
         if not _ok(result):
             self._show_result(result)
             return
         self.open_project(result["workdir"])
         self.image = result["image"]  # 新專案還沒有產物可推回原圖時，以匯入的圖為準
+        self.btnShowSource.setChecked(True)  # 新圖片還沒有分層結果：顯示原圖
         self._refresh_preview()
 
     def _reload(self):
@@ -655,7 +672,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if name == current:
                 self.listParts.setCurrentItem(item)
         self.listParts.blockSignals(False)
-        motions = info.get("motions", [])
+        motions = info.get("motions") or ["idle", "happy"]  # 新專案還沒有動畫：預設 Idle＋Happy（實測新專案只勾 Idle）
         for key, b in self.anim_buttons.items():
             b.setChecked(key == "idle" or key in motions)
         self.params = info.get("params", {})
@@ -747,8 +764,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.labelError.hide()
         self.labelResult.setText("進行中…")
         self.labelResult.setStyleSheet("color:#c9d1de;")
-        self.labelStatus.setText(kind)
+        self.labelStatus.setText(KIND_TEXT.get(kind, kind))
         self.progress.setRange(0, 0)
+        if kind in ("generate", "agent-generate"):
+            self._poll_t0 = time.time()
+            self.stage_poll.start()
         self._log(f"開始：{kind}")
         self._update_enabled()
         self.job.start()
@@ -761,7 +781,21 @@ class MainWindow(QtWidgets.QMainWindow):
             self.progress.setValue(int(fraction * 100))
         self._log(f"{stage}：{message}" if message else stage)
 
+    def _poll_stages(self):
+        """產物修改時間晚於工作開始的階段＝這次已完成；第一個未完成的就是目前階段。"""
+        if not self.workdir:
+            return
+        wd = Path(self.workdir)
+        done = [s for s in service.STAGES
+                if (wd / service.OUTPUTS[s]).exists() and (wd / service.OUTPUTS[s]).stat().st_mtime >= self._poll_t0 - 1]
+        current = next((s for s in service.STAGES if s not in done), None)
+        self.labelStatus.setText(f"一鍵生成：{STAGE_TEXT[current]}（已完成 {len(done)}/{len(service.STAGES)} 階段）"
+                                 if current else "一鍵生成：同步到 Viewer")
+        self.progress.setRange(0, 100)
+        self.progress.setValue(int(len(done) / len(service.STAGES) * 95))
+
     def _on_done(self, result, after):
+        self.stage_poll.stop()
         self.job.wait()
         self.job = None
         self.progress.setRange(0, 100)
@@ -818,15 +852,10 @@ class MainWindow(QtWidgets.QMainWindow):
     def selected_anims(self):
         return [k for k, b in self.anim_buttons.items() if b.isChecked()]
 
-    def _target(self):
-        """generate 的輸入：已分析過的專案用工作目錄（找得到原圖）；剛匯入的新專案用圖片（工作目錄同樣是 ./output/<圖檔名>）。"""
-        if self.image and not service.stages(self.workdir).get("analyze"):
-            return self.image
-        return self.workdir
-
     def generate(self):
-        motions, target = self.selected_anims(), self._target() if self.workdir else None
-        self._start("generate", lambda p, c: service.generate(target, motions, progress=p, cancelled=c), after=self._after_generate)
+        motions, wd, image = self.selected_anims(), self.workdir, self.image  # 工作目錄可能在使用者選的輸出位置：傳工作目錄＋原圖
+        self._start("generate", lambda p, c: service.generate(wd, motions, progress=p, cancelled=c, image=image),
+                    after=self._after_generate)
 
     def _after_generate(self, result):
         if result.get("status") == "needs_input":
@@ -857,14 +886,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self._show_result({"status": "cancelled", "message": f"沒有把圖片交給 {name}。",
                                "next": "提供既有的 <圖片>.parts.json（放在圖片旁），或再按一鍵生成並同意交給 Agent 分析。"})
             return
-        wd, image, motions, target = self.workdir, self.image, self.selected_anims(), self._target()
+        wd, image, motions = self.workdir, self.image, self.selected_anims()
 
         def work(p, c):
             p("analyze", 0.0, f"{name} 正在分析角色圖片（可能需要幾分鐘）")
             made = agent.make_parts(image, wd, which=key)
             if not _ok(made) or c():
                 return made if not _ok(made) else {**made, "status": "cancelled", "message": "已取消：parts.json 已寫出，尚未生成"}
-            return service.generate(target, motions, progress=p, cancelled=c)
+            return service.generate(wd, motions, progress=p, cancelled=c, image=image)
         self._start("agent-generate", work, after=lambda r: self._reload())
 
     def apply_now(self):
@@ -876,11 +905,11 @@ class MainWindow(QtWidgets.QMainWindow):
         key, _info = _pick_agent(self.agent_info)
         if not text or key is None or self.workdir is None:
             return
-        wd = self.workdir
+        wd, motion = self.workdir, self.comboAnim.currentData()
 
         def work(p, c):
             p("agent", 0.0, f"{AGENT_NAMES[key]} 正在把需求換成參數")
-            r = agent.adjust_motion(wd, text, which=key)
+            r = agent.adjust_motion(wd, text, which=key, motion=motion)
             if not _ok(r) or c():
                 return r
             applied = service.apply_params(wd, progress=p, cancelled=c)
@@ -986,6 +1015,16 @@ class MainWindow(QtWidgets.QMainWindow):
         if path:
             self.open_project(path)
 
+    def _show_out_root(self):
+        self.btnOutput.setToolTip(f"新專案的輸出位置：{self.out_root or Path('output').resolve()}（按這裡改選）")
+
+    def _pick_out_root(self):
+        path = QtWidgets.QFileDialog.getExistingDirectory(self, "選擇新專案的輸出位置", self.out_root or "")
+        if path:
+            self.out_root = service.out_root(path)
+            self._show_out_root()
+            self.statusBar().showMessage(f"新專案會建在 {self.out_root}", 10000)
+
     def _open_output(self):
         target = Path(self.workdir) if self.workdir else Path("output").resolve()
         if target.is_dir():
@@ -1015,7 +1054,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage("只接受 PNG／JPG 角色圖片或角色專案資料夾", 10000)
 
     def closeEvent(self, event):
-        for job in (self.job, getattr(self, "_detector", None)):
+        for job in (self.job, getattr(self, "_detector", None), getattr(self, "_env_job", None)):
             if job is not None:
                 job.cancel()
                 job.wait()
@@ -1044,7 +1083,6 @@ def main(argv=None):
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
     first_run = not _recent_workdirs()
-    env = _environment()  # 也會把使用者指定的工具路徑套用到本行程
     win = MainWindow()
     avail = win.screen().availableGeometry()  # 1080p＋150% 只剩約 1280×670：最小尺寸跟著螢幕縮，內容由捲動區吸收
     win.setMinimumSize(min(1100, avail.width()), min(720, avail.height() - 40))
@@ -1058,6 +1096,9 @@ def main(argv=None):
             win.close()
             app.quit()
         QtCore.QTimer.singleShot(1500, shoot)
-    elif first_run or _needs_setup(env):
-        QtCore.QTimer.singleShot(300, win.open_env)  # 首次啟動或環境有缺：自動開一次
+    # 環境檢查（也會套用使用者指定的工具路徑）在背景跑，視窗先出現；首次啟動或環境有缺時自動開一次環境設定
+    win._env_job = Job("env", lambda p, c: {"env": _environment()}, win)
+    if not args.screenshot:
+        win._env_job.done.connect(lambda r: (first_run or _needs_setup(r["env"])) and win.open_env())
+    win._env_job.start()
     return app.exec()

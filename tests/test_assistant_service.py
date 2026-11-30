@@ -166,3 +166,84 @@ def test_agent_adjust_motion_clamps_into_parts_json(workcopy, monkeypatch):
                             run=_fake_run(['好的：{"happy": {"energy": 9, "speed": 1.5}, "nope": {}}'], []))
     assert r["status"] == "ok", r
     assert load_json(wd / "parts.json")["motion_overrides"]["happy"] == {"energy": 2.5, "speed": 1.5}
+
+
+def test_recent_skips_entries_without_workdir(monkeypatch, tmp_path):
+    cfg = tmp_path / "cfg.json"
+    cfg.write_text(json.dumps({"recent": [{"image": None}, "garbage", {"workdir": 3}, {"workdir": str(tmp_path)}]}),
+                   encoding="utf-8")
+    monkeypatch.setenv("C2S_ASSISTANT_CONFIG", str(cfg))
+    assert [r["workdir"] for r in service.recent()] == [str(tmp_path)]
+    assert service.remember(tmp_path)["status"] == "ok"
+
+
+def test_moved_project_with_cjk_space_path_still_applies_without_touching_original(workcopy, monkeypatch, tmp_path):
+    monkeypatch.setenv("C2S_ASSISTANT_CONFIG", str(tmp_path / "cfg.json"))
+    orig = workcopy("synth_a")
+    side = orig / "parts.json"  # 搬移前 source 指向這裡（＝原專案的檔案）
+    moved = tmp_path / "含 中文 空白" / "角色 a"
+    moved.parent.mkdir()
+    import shutil
+    shutil.copytree(orig, moved)
+    before = side.read_bytes()
+    _fake_sync(monkeypatch, [])
+    assert service.open_project(moved)["status"] == "ok"
+    assert service.set_param(moved, "happy", "energy", 1.5)["status"] == "ok"
+    assert service.apply_params(moved)["status"] == "ok"
+    assert side.read_bytes() == before  # 原專案沒被改
+    assert load_json(moved / "parts.json")["motion_overrides"] == {"happy": {"energy": 1.5}}
+
+
+def test_new_project_in_chosen_out_root_and_generate_uses_it(synth, monkeypatch, tmp_path):
+    monkeypatch.setenv("C2S_ASSISTANT_CONFIG", str(tmp_path / "cfg.json"))
+    image, _ = synth("synth_a")
+    root = tmp_path / "我的 輸出"
+    assert service.out_root(root) == str(root.resolve()) and service.out_root() == str(root.resolve())
+    r = service.new_project(image, service.out_root())
+    assert Path(r["workdir"]).parent == root.resolve()
+    seen = {}
+    monkeypatch.setattr(service.pipeline, "run", lambda img, m, workdir, **k: seen.update(img=img, wd=workdir) or
+                        {"status": "needs_input", "message": "x"})
+    assert service.generate(r["workdir"], viewer=False)["status"] == "needs_input"  # 原圖由 new_project 記下
+    assert seen == {"img": image.resolve(), "wd": Path(r["workdir"])}
+
+
+def test_environment_fixes_never_ask_for_command_line(monkeypatch, tmp_path):
+    rows = [{"name": n, "status": "BLOCKED", "detail": "", "fix": "執行 install.ps1 -Viewer"}
+            for n in ("Java", "Skeleton Viewer", "套件", "Codex", "未知項目")]
+    monkeypatch.setattr(service, "doctor", lambda: rows)
+    for c in service.environment(tmp_path):
+        assert "install.ps1" not in c["fix"] and "命令列" not in c["fix"] and "終端機" not in c["fix"]
+    assert "下載並安裝" in service.environment(tmp_path)[0]["fix"]
+
+
+def test_agent_adjust_motion_names_selected_motion(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+    monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.exe")
+    calls = []
+    agent.adjust_motion(wd, "更活潑", which="codex", motion="idle", run=_fake_run(['{"idle": {"energy": 1.2}}'], calls))
+    assert "目前選取的動畫：idle" in " ".join(map(str, calls[-1]))
+
+
+def test_download_falls_back_to_system_curl_on_cert_error(monkeypatch, tmp_path):
+    import ssl
+    import urllib.error
+
+    def bad(*a, **k):
+        raise urllib.error.URLError(ssl.SSLCertVerificationError("certificate has expired"))
+    monkeypatch.setattr(service.urllib.request, "urlopen", bad)
+    seen = []
+    monkeypatch.setattr(service.subprocess, "run", lambda cmd, **k: seen.append(cmd) or Path(cmd[cmd.index("-o") + 1]).write_bytes(b"jar"))
+    sha = hashlib.sha256(b"jar").hexdigest()
+    assert service._fetch_verified("https://x/v.jar", sha, tmp_path / "v.jar", None, "viewer") is None
+    assert (tmp_path / "v.jar").read_bytes() == b"jar" and seen[0][0] == "curl.exe"
+
+
+def test_apply_params_failure_tells_artist_to_lower_or_reset(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+
+    def boom(_wd):
+        raise service.C2SError("happy/hip/translate 無法以 3.8 曲線表示")
+    monkeypatch.setattr(service, "expose", boom)
+    r = service.apply_params(wd)
+    assert r["status"] == "FAIL" and "3.8 曲線" in r["message"] and "還原" in r["next"]

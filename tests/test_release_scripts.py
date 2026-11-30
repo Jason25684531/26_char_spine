@@ -1,6 +1,6 @@
 """scripts/release 的 v1.5.0 驗收腳本：純函式行為（不需 Java、不開 Viewer 視窗）。
 
-涵蓋 baseline、parity、render_compare、migrate、viewer_evidence、viewer_sync_test。
+涵蓋 baseline、parity、render_compare、migrate、viewer_evidence、viewer_sync_test、assistant_evidence。
 """
 import copy
 import sys
@@ -126,3 +126,28 @@ def test_viewer_sync_test_measurements():
     assert rot["time"] == 1.5 and rot["value"] == 20
     assert rot["curve"] == pytest.approx([0.3, 4, 0.6, 8])
     assert scale == {"time": 3.0, "x": 1.1, "y": 1.1}  # 縮放不放大幅度
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="assistant_evidence 經 viewer_evidence 載入 user32")
+def test_assistant_evidence_stats_and_consistency(tmp_path):
+    import hashlib
+    import json
+
+    import assistant_evidence as ae
+    anim = {"bones": {"a": {"rotate": [{"time": 0, "angle": 3}, {"time": 1.2, "angle": -7.5}]},
+                      "b": {"translate": [{"time": 2.4, "x": 1}]}}}
+    (tmp_path / "c.json").write_text(json.dumps({"animations": {"happy": anim}}), encoding="utf-8")
+    assert ae.happy_stats(tmp_path / "c.json") == (7.5, 2.4)
+    spine = tmp_path / "wd" / "spine"
+    spine.mkdir(parents=True)
+    files = {}
+    for name in ("character.json", "character.atlas", "character.png"):
+        (spine / name).write_bytes(name.encode())
+        files[name] = hashlib.sha256(name.encode()).hexdigest()
+    (spine / "viewer_state.json").write_text(json.dumps({"published": {"files": files}}), encoding="utf-8")
+    assert ae.published_consistent(tmp_path / "wd")
+    (spine / "character.png").write_bytes(b"changed")
+    assert not ae.published_consistent(tmp_path / "wd")
+    f = np.zeros((4, 4, 3), np.uint8)
+    f[0, :2] = (250, 5, 250)
+    assert ae.color_px(f, (255, 0, 255)) == 2

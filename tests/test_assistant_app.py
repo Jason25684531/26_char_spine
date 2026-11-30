@@ -143,8 +143,9 @@ def test_adjust_during_job_keeps_only_last_and_reruns_after(win, calls):
 def test_generate_while_running_does_not_start_second(win, calls, monkeypatch):
     gate = threading.Event()
 
-    def generate(target, motions, progress=None, cancelled=None):
+    def generate(target, motions, progress=None, cancelled=None, image=None):
         calls["generate"] += 1
+        calls["generate_args"] = (target, image)
         gate.wait(5)
         return {"status": "PASS", "message": "生成完成"}
     monkeypatch.setattr(service, "generate", generate)
@@ -218,3 +219,31 @@ def test_main_starts_with_recent_entry_without_image(calls, monkeypatch, tmp_pat
     assert app.main(["--screenshot", str(shot)]) == 0
     assert shot.stat().st_size > 0
 
+
+
+def test_generate_passes_workdir_and_image_and_every_job_reports_progress(win, calls, monkeypatch):
+    seen = []
+    monkeypatch.setattr(service, "generate", lambda target, motions, image=None, **k: seen.append((target, image)) or
+                        {"status": "PASS", "message": "生成完成"})
+    monkeypatch.setattr(service, "check", lambda wd: {"status": "PASS", "message": "全部通過", "checks": []})
+    win.image = "C:/art/角色 a.png"
+    win.btnGenerate.click()
+    assert wait(lambda: win.job is None and seen)
+    assert seen == [(WD, "C:/art/角色 a.png")]
+    win.textLog.clear()
+    win.btnCheck.click()
+    assert wait(lambda: win.job is None)
+    log = win.textLog.toPlainText()
+    assert "品質檢查：開始" in log and "品質檢查：結束" in log
+
+
+def test_prompt_sends_selected_motion(win, calls, monkeypatch):
+    got = {}
+    win._set_agent({"claude": {"available": True, "path": "claude"}})
+    monkeypatch.setattr(agent, "adjust_motion", lambda wd, text, which=None, motion=None, **k: got.update(motion=motion) or
+                        {"status": "FAIL", "message": "x"})
+    win.comboAnim.setCurrentIndex(win.comboAnim.findData("idle"))
+    win.editPrompt.setText("更活潑")
+    win.btnPrompt.click()
+    assert wait(lambda: win.job is None and got)
+    assert got["motion"] == "idle"

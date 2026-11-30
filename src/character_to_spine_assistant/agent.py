@@ -116,8 +116,11 @@ def _parse(text):
     return data
 
 
-def adjust_motion(workdir, text, which=None, timeout=300, run=subprocess.run):
+def adjust_motion(workdir, text, which=None, timeout=300, run=subprocess.run, motion=None):
+    """motion：使用者在介面選取的動畫；需求沒有點名其他動畫時只改這一段。"""
     wd = Path(workdir)
+    if motion:
+        text = f"（目前選取的動畫：{motion}；需求沒有點名其他動畫時只調整 {motion}）{text}"
     agent, exe = _pick(which, run)
     if not agent:
         return {"status": "BLOCKED", "message": f"沒有可用的 Agent：{exe}", "next": "安裝並登入 Claude Code 或 Codex，或直接拉滑桿"}

@@ -21,7 +21,7 @@ CHANNELS = {"rotate": ("value",), "translate": ("x", "y"), "scale": ("x", "y")}
 OUT_KEYS = {"rotate": ("angle",), "translate": ("x", "y"), "scale": ("x", "y")}
 # 細分門檻（°／px／倍率）：D3 的 0.05／0.05／0.001 沿骨頭階層累積後，一張驗收圖的 happy 附件角點差 0.68px 超過世界門檻，收緊到使世界門檻成立
 TOLERANCE = {"rotate": 0.01, "translate": 0.01, "scale": 0.0002}
-MIN_SEGMENT = 1 / 240  # 細分的最短區段（秒）：收緊門檻後 1/60 不夠（驗收圖 happy 的 hip 骨頭）
+MAX_SPLITS = 8  # 每個原始區段最多對半切幾層（1/256）。用層數不用秒數：動畫加速（motion_overrides.speed）後同一條曲線需要的層數不變
 _S = np.linspace(0, 1, 121)  # 比對誤差用的曲線參數取樣點
 
 
@@ -91,7 +91,7 @@ def _convert_timeline(keys, kind, where):
         else:
             emit(t0, v0)
 
-    def bezier(seg):
+    def bezier(seg, depth=0):
         nonlocal added, worst
         curve, err = _fit(seg, kind)
         if err <= tol:
@@ -99,12 +99,12 @@ def _convert_timeline(keys, kind, where):
             emit(seg[0], [c[0] for c in seg[2]], curve)
             return
         tm = (seg[0] + seg[1]) / 2
-        if tm - seg[0] < MIN_SEGMENT - 1e-9:
-            raise C2SError(f"{where}/{kind} 在 t={seg[0]:.4f}～{seg[1]:.4f}s 細分到 1/240 秒仍無法以 3.8 曲線表示"
+        if depth >= MAX_SPLITS:
+            raise C2SError(f"{where}/{kind} 在 t={seg[0]:.4f}～{seg[1]:.4f}s 細分 {MAX_SPLITS} 層仍無法以 3.8 曲線表示"
                            f"（差 {err:.4f}，門檻 {tol}）")
         added += 1
         for half in _split(seg, tm):
-            bezier(half)
+            bezier(half, depth + 1)
 
     for i, (t0, v0, c) in enumerate(pts):
         if i == len(pts) - 1 or c == "stepped":

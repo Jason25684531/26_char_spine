@@ -4,8 +4,11 @@ import hashlib
 import json
 import os
 import shutil
+import ssl
+import subprocess
 import tempfile
 import traceback
+import urllib.error
 import urllib.request
 import zipfile
 from datetime import datetime
@@ -107,7 +110,10 @@ def _config():
 
 
 def recent():
-    return [r for r in _config().get("recent", []) if Path(r["workdir"]).is_dir()]
+    """設定檔是外部資料：缺 workdir、格式不對或資料夾已不存在的項目略過。"""
+    rows = _config().get("recent", [])
+    return [r for r in rows if isinstance(rows, list) and isinstance(r, dict) and isinstance(r.get("workdir"), str)
+            and r["workdir"] and Path(r["workdir"]).is_dir()]
 
 
 @_safe
@@ -115,7 +121,7 @@ def remember(workdir, image=None):
     cfg = _config()
     wd = str(Path(workdir).resolve())
     image = image or _image(Path(wd))
-    rows = [r for r in cfg.get("recent", []) if r["workdir"] != wd]
+    rows = [r for r in recent() if r["workdir"] != wd]
     cfg["recent"] = [{"workdir": wd, "image": str(image) if image else None,
                       "time": datetime.now().isoformat(timespec="seconds")}, *rows][:20]
     save_json(_config_path(), cfg)
@@ -146,10 +152,22 @@ def set_tool_paths(java=None, viewer_jar=None):
     return {"status": "ok", "message": "已設定工具路徑", "tools": tools}
 
 
+def out_root(path=None):
+    """新專案的輸出位置（使用者在介面選的）。給 path 時記下來；回傳目前的值（None＝./output）。"""
+    cfg = _config()
+    if path:
+        cfg["out_root"] = str(Path(path).resolve())
+        save_json(_config_path(), cfg)
+    return cfg.get("out_root")
+
+
 # ---------- 專案 ----------
 
 def _image(wd):
     """工作目錄對應的原圖：parts.json 記的來源旁、metadata 的檔名。"""
+    for r in recent():  # 匯入時記下的原圖（專案搬移、原圖不在工作目錄旁時用）
+        if r["workdir"] == str(wd.resolve()) and r.get("image") and Path(r["image"]).is_file():
+            return Path(r["image"])
     for name in ("parts.json", "metadata.json", "analysis.json"):
         p = wd / name
         if p.exists():
@@ -222,16 +240,11 @@ def get_params(workdir):
 
 
 def _write_overrides(wd, ov):
-    """先寫圖片旁的正式來源、再寫工作目錄的複本：複本較新，prepare 不會要求重跑 analyze（image_processor 的修改時間規則）。"""
+    """只寫工作目錄內的 parts.json，並讓它比 source 記的來源新（prepare 才不會要求重跑 analyze）。
+    不寫 source：專案被複製或搬移後它是別的專案的絕對路徑，寫進去會改到原專案。"""
     doc = load_json(wd / "parts.json")
     src = Path(doc["source"]) if doc.get("source") else None
-    if src and src.exists() and src.resolve() != (wd / "parts.json").resolve():
-        side = load_json(src)
-        side["motion_overrides"] = ov
-        save_json(src, side)
-        t = src.stat().st_mtime
-    else:
-        t = None
+    t = src.stat().st_mtime if src and src.exists() and src.resolve() != (wd / "parts.json").resolve() else None
     doc["motion_overrides"] = ov
     save_json(wd / "parts.json", doc)
     if t is not None and (wd / "parts.json").stat().st_mtime <= t:  # 檔案系統時間解析度不足時明確拉開
@@ -285,11 +298,12 @@ def _result(steps, ok_msg):
 
 
 @_safe
-def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, progress=None, cancelled=None):
+def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, progress=None, cancelled=None, image=None):
+    """傳工作目錄（可另給 image＝原圖，例如使用者自選輸出位置的新專案）或圖片（工作目錄用預設的 ./output/<圖檔名>）。"""
     p = Path(workdir_or_image)
-    wd, image = (p.resolve(), _image(p)) if p.is_dir() else (None, p)
-    if image is None:
-        return {"status": "FAIL", "message": "找不到這個專案的原圖", "next": "重新選擇圖片"}
+    wd, image = (p.resolve(), Path(image) if image else _image(p)) if p.is_dir() else (None, p)
+    if image is None or not image.is_file():
+        return {"status": "FAIL", "message": "找不到這個專案的原圖", "next": "用「匯入角色圖片」重新選擇這張圖"}
     wd = wd or Path(new_project(image)["workdir"])
     if cancelled and cancelled():
         return {"status": "cancelled", "message": "已取消，尚未開始", "done": []}
@@ -313,8 +327,15 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
             **({} if ok else {"next": "按「品質檢查」查看未通過的項目"})}
 
 
-@_safe
 def apply_params(workdir, progress=None, cancelled=None):
+    r = _apply_params(workdir, progress, cancelled)
+    if r["status"] == "FAIL" and "steps" not in r:  # 重算本身失敗（實測：Happy 速度 200% 時 3.8 曲線無法表示某段位移）
+        r["next"] = "這組參數目前做不出來：把剛調整的滑桿調小一點，或按滑桿旁的「還原」。Viewer 仍顯示上一版"
+    return r
+
+
+@_safe
+def _apply_params(workdir, progress, cancelled):
     wd = Path(workdir)
     with _lock(wd):
         motions = ",".join(_motions(wd)) or "happy"
@@ -435,9 +456,23 @@ def layer_preview(workdir, hidden=(), highlight=None):
 
 # ---------- 環境 ----------
 
+# Assistant 內的處理方式：不要求使用者開命令列（doctor 的 fix 是給 CLI 用的）
+APP_FIX = {"Java": "按「下載並安裝 Viewer／Java」，或按「指定既有 Java…」選 java.exe／javaw.exe",
+           "Skeleton Viewer": "按「下載並安裝 Viewer／Java」，或按「指定既有 Viewer…」選官方 skeletonViewer-3.8.99.jar",
+           "Python": "重新安裝 Character-to-Spine Assistant", "套件": "重新安裝 Character-to-Spine Assistant",
+           "執行環境": "重新安裝 Character-to-Spine Assistant",
+           "Codex": "需要時安裝並登入 Codex，再回到這裡按「重新檢查」；不影響拆圖、骨架、動畫",
+           "image_generation": "需要時安裝並登入 Codex，再回到這裡按「重新檢查」",
+           "Skill 安裝位置": "Assistant 不需要這一項；只有在 Claude Code／Codex 裡直接使用 Skill 時才需要",
+           "Spine": "需要 .spine 專案時安裝 Spine 正式版；Assistant 照常輸出 Spine JSON 與圖片",
+           "GPU": "不需處理：沒有 GPU 時以 CPU 執行，速度較慢",
+           "See-through": "不需處理：使用原有拆補圖引擎", "本機補圖模型": "不需處理：露出圈補圖跳過這個來源"}
+
+
 def environment(out_root=None):
     _apply_tools()
-    checks = doctor()
+    checks = [{**c, "fix": APP_FIX.get(c["name"], "請先安裝並登入 Claude Code，再回到這裡按「重新檢查」") if c.get("fix") else ""}
+              for c in doctor()]
     root = Path(out_root or "output").resolve()
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -450,6 +485,20 @@ def environment(out_root=None):
 
 
 def _download(url, dest, progress=None, stage="download"):
+    try:
+        _urlopen_to(url, dest, progress, stage)
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, ssl.SSLCertVerificationError):
+            raise
+        # Python 內建的憑證庫在部分機器上判定官方網站憑證過期（實測 OpenSSL 3.0.16）；改用 Windows 內建 curl（系統憑證庫）。
+        # 檔案完整性仍由呼叫端的釘選 SHA-256 把關。
+        if progress:
+            progress(stage, None, "改用 Windows 系統憑證下載中")
+        subprocess.run(["curl.exe", "-sSfL", "--max-time", "600", "-o", str(dest), url], check=True,
+                       capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def _urlopen_to(url, dest, progress, stage):
     with urllib.request.urlopen(url, timeout=60) as r, open(dest, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         got = 0
