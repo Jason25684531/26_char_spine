@@ -726,14 +726,17 @@ def export_assets(workdir, dest):
 
 @_safe
 def viewer_open(workdir):
-    r = _open_viewer(Path(workdir))
+    """開啟時會發佈 spine/、寫 Viewer 與參數紀錄：拿專案鎖，CLI／Agent 正在更新時不會發佈一半的輸出。"""
+    with _lock(Path(workdir)):
+        r = _open_viewer(Path(workdir))
     return {**r, "message": r.get("detail") or ("Viewer 已開啟" if r["status"] == "PASS" else r["status"]),
             **({"next": "到「環境」頁安裝 Skeleton Viewer 與 Java"} if r["status"] == "BLOCKED" else {})}
 
 
 @_safe
 def viewer_close(workdir):
-    r = viewer_bridge.close(Path(workdir))
+    with _lock(Path(workdir)):  # 改寫 viewer_state.json：不能蓋掉同時進行的同步寫下的發佈紀錄
+        r = viewer_bridge.close(Path(workdir))
     return {**r, "message": r["detail"]}
 
 

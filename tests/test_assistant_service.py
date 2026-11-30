@@ -80,6 +80,24 @@ def test_project_lock_blocks_a_second_job(workcopy):
     assert not (wd / ".assistant.lock").exists()
 
 
+def test_viewer_open_and_close_wait_for_the_project_lock(workcopy, monkeypatch):
+    """Agent 的 c2s update 在 animate 與 export 之間時按「開啟 Viewer」：不能發佈一半更新的輸出、不能改寫 Viewer 的紀錄。"""
+    wd = workcopy("synth_a")
+    import threading
+    touched = []
+    monkeypatch.setattr(service.viewer_bridge, "open_viewer", lambda wd: touched.append("open") or {"status": "PASS"})
+    monkeypatch.setattr(service.viewer_bridge, "close", lambda wd: touched.append("close") or {"status": "ok", "detail": "x"})
+    out = []
+    with project_lock(wd, "c2s update"):
+        for fn in (service.viewer_open, service.viewer_close):
+            t = threading.Thread(target=lambda fn=fn: out.append(fn(wd)))
+            t.start()
+            t.join()
+    assert not touched and not (wd / service.HISTORY).exists()
+    assert all(r["status"] == "BLOCKED" and "c2s update" in r["message"] and r["next"] == "等目前的工作完成後再試" for r in out), out
+    assert service.viewer_open(wd)["status"] == "PASS" and service.viewer_close(wd)["status"] == "ok"
+
+
 def test_replace_part_changes_only_that_layer(workcopy, monkeypatch, tmp_path):
     wd = workcopy("synth_a")
     _fake_sync(monkeypatch, [])
