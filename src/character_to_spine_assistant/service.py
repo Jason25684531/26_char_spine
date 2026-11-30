@@ -17,12 +17,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from character_to_spine import (C2SError, NeedsInput, ProjectBusy, __version__, load_json, pipeline, project_lock, save_json,
-                                seethrough, spine38_runtime, viewer_bridge)
-from character_to_spine.animation_builder import MOTIONS, build_animations, duration
+from character_to_spine import (C2SError, NeedsInput, ProjectBusy, __version__, incremental, load_json, pipeline, project_lock,
+                                save_json, seethrough, spine38_runtime, viewer_bridge)
+from character_to_spine.animation_builder import MOTIONS, duration
 from character_to_spine.deliver import deliver
 from character_to_spine.doctor import doctor, shared_runtime
-from character_to_spine.exposure import expose
 from character_to_spine.gen_repair import overrides_dir
 from character_to_spine.image_processor import composite, prepare
 from character_to_spine.quality import check as quality_check
@@ -97,6 +96,8 @@ def _steps(plan, progress, cancelled):
         if progress:
             progress(name, i / len(plan), msg)
         out[name] = call()
+        if isinstance(out[name], dict) and out[name].get("status") == "cancelled":  # 階段自己在內部的階段之間停下
+            return out, {"status": "cancelled", "message": "已取消：在階段之間停下", "done": list(out), "steps": out}
     if progress:
         progress("done", 1.0, "完成")
     return out, None
@@ -107,8 +108,9 @@ SCOPE = ("analysis.json", "parts.json", "parts.template.json", "grid_overlay.png
          "missing_parts.json", "layer_preview.png", "repair_tasks.md", "rig.json", "animations.json", "tuning.json",
          "run_state.json", "validation_report.json", "export_report.json", "quality/quality_report.json", "layers", "masks",
          "repair_masks", "gen_inputs", "visual_review", "manual", "seethrough_candidates", "reference_candidates", "expose", "overrides",
-         "spine")
-_NOT_SNAPSHOT = {"history", ".staging", ".viewer.lock", "viewer_state.json"}
+         "spine", "incremental.json")
+# expose/cache/ 以內容為鍵：還原後留著也不會被誤用，不必每次快照
+_NOT_SNAPSHOT = {"history", ".staging", ".viewer.lock", "viewer_state.json", "cache"}
 ROLLED_BACK = "已還原到操作前"
 WD_SAVED, WD_CREATED, OV_SAVED = "assistant_workdir", "assistant_created.json", "assistant_overrides"
 
@@ -560,8 +562,9 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
             "next": "按「品質檢查」查看原因"}
 
 
-def apply_params(workdir, progress=None, cancelled=None):
-    r = _apply_params(workdir, progress, cancelled)
+def apply_params(workdir, progress=None, cancelled=None, no_cache=False):
+    """改過的參數一次套用：一個交易、一次匯出、一次 Viewer 同步。輸入沒變的階段沿用（incremental）；no_cache＝全部重做。"""
+    r = _apply_params(workdir, progress, cancelled, no_cache)
     if r["status"] == "FAIL" and "steps" not in r:  # 重算本身失敗（實測：Happy 速度 200% 時 3.8 曲線無法表示某段位移）
         r["next"] = "這組參數目前做不出來：把剛調整的滑桿調小一點，或按滑桿旁的「還原」。Viewer 仍顯示上一版"
     if r["status"] in ("FAIL", "cancelled") and Path(workdir).is_dir():
@@ -577,15 +580,26 @@ def _published_overrides(wd):
 
 
 @_safe
-def _apply_params(workdir, progress, cancelled):
+def _apply_params(workdir, progress, cancelled, no_cache=False):
     wd = Path(workdir)
     with _lock(wd):
         motions = ",".join(_motions(wd)) or "happy"
-        return _transaction(wd, [("animate", "重算動畫", lambda: build_animations(wd, motions)),
-                                 ("expose", "重算露出範圍", lambda: expose(wd)),
-                                 ("export", "輸出 Spine 3.8", lambda: export(wd)),
-                                 ("viewer", "同步到 Viewer", lambda: _sync(wd))], "已套用參數", progress, cancelled,
-                            before=lambda: _published_overrides(wd))
+
+        def viewer():
+            if progress:
+                progress("viewer", 0.95, "同步到 Viewer")
+            return _sync(wd)
+        r = _transaction(wd, [("update", "", lambda: incremental.update(wd, progress, cancelled, no_cache, motions)),
+                              ("viewer", "", viewer)], "已套用參數", None, cancelled, before=lambda: _published_overrides(wd))
+    steps = r.get("steps") or {}
+    if "update" in steps:  # 各階段（重做或沿用）攤平成 animate／expose／export，與 viewer 並列
+        inner = steps.pop("update")
+        r["steps"] = {**inner.get("steps", {}), **steps}
+        if r["status"] == "cancelled":
+            r["done"] = inner.get("done", [])
+    if progress and r["status"] not in ("FAIL", "cancelled"):
+        progress("done", 1.0, "完成")
+    return r
 
 
 def speed_note(workdir, motion, speed):

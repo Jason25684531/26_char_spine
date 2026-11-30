@@ -266,16 +266,23 @@ def _sync(wd, state):
     if _overall(items) != "PASS":
         return {"status": "FAIL" if _overall(items) == "FAIL" else "BLOCKED", "changes": changes, "checks": items,
                 "detail": "暫存輸出沒有通過驗證，沒有發佈任何檔案；Viewer 仍顯示上一個版本"}
-    rels = [r for r in _order(stage, names)
-            if not (r.startswith("images/") and (spine / r).exists() and _sha(spine / r) == _sha(stage / r))]
+    # 內容相同的檔案不發佈（修改時間不變）：export 已把同樣的 JSON 寫進 spine/ 時，Viewer 只重新載入那一次
+    every = _order(stage, names)  # 新版本的完整檔案清單：不在其中的舊貼圖頁才移除
+    rels = [r for r in every if not ((spine / r).exists() and _sha(spine / r) == _sha(stage / r))]
+    if rels and "character.json" not in rels:  # 只有 JSON（與 Atlas）的修改時間會讓 Viewer 重新載入：貼圖變了也要換上 JSON
+        rels.append("character.json")
     if (spine / "character.atlas").exists():  # 沿用舊修改時間：只讓 JSON 觸發重新載入
         mt = (spine / "character.atlas").stat().st_mtime
         os.utime(stage / "character.atlas", (mt, mt))
     keep = spine / "history" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     keep.mkdir(parents=True)
     save_json(keep / "inputs.json", old or {})
+    for r in every:  # 沒換掉的檔案也存一份：history 每一版都是完整的上一版，還原時不缺貼圖頁
+        if r not in rels and (spine / r).exists():
+            (keep / r).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(spine / r, keep / r)
     try:
-        _commit(spine, [(stage / r, r) for r in rels], keep, rels)
+        _commit(spine, [(stage / r, r) for r in rels], keep, every)
     except Exception as e:  # 任何替換失敗都已還原，回報原因
         return {"status": "FAIL", "changes": changes, "detail": f"發佈中途失敗，已還原上一版：{e}", "history": str(keep)}
     _prune_history(spine)

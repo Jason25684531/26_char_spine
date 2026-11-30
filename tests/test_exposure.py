@@ -105,6 +105,85 @@ def test_ring_memory_does_not_grow_with_frame_count():
     assert peak(4.0) < 1.2 * peak(1.0)
 
 
+def _reference_rings(skel, layers, hidden, canvas, origin, scale, margin):
+    """v1.5.0 的 rings 原樣（整張畫面計算）：優化後的結果必須與它逐位元相同。"""
+    import cv2
+    from character_to_spine.animation_builder import duration
+    from character_to_spine.preview import image_to_canvas, slot_frames
+    w, h = canvas
+    alpha = {n: img[..., 3].astype(np.float32) / 255 for n, img in layers.items()}
+    seen = {n: np.zeros(hid.shape, np.float32) for n, hid in hidden.items() if hid is not None and hid.any()}
+    for name, data in skel["animations"].items():
+        keys = {k.get("time", 0) for tls in data["bones"].values() for ks in tls.values() for k in ks}
+        for t in sorted({round(i / exposure.FPS, 4) for i in range(round(duration(data) * exposure.FPS) + 1)} | keys):
+            through = np.full((h, w), 255, np.uint8)
+            for _, n, frame in reversed(list(slot_frames(skel, origin, name, t, scale))):
+                ih, iw = alpha[n].shape
+                m = image_to_canvas(frame, iw, ih)
+                if n in seen:
+                    seen[n] = np.maximum(seen[n], cv2.warpAffine(through, m, (iw, ih), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP))
+                through = (through * (1 - cv2.warpAffine(alpha[n], m, (w, h), flags=cv2.INTER_LINEAR))).astype(np.uint8)
+    raw = {n: (s > 127) & hidden[n] for n, s in seen.items()}
+    return {n: exposure._grow(r, margin) & hidden[n] for n, r in raw.items()}, raw
+
+
+def _busy_scene():
+    """三層半透明、旋轉＋縮放＋位移，其中一塊會移出畫面：涵蓋外框計算的邊界情況。"""
+    rng = np.random.default_rng(3)
+    skel = {
+        "bones": [{"name": "root"}, {"name": "a", "parent": "root", "x": 5}, {"name": "b", "parent": "root", "y": 30, "rotation": 17},
+                  {"name": "c", "parent": "b", "x": 40, "scaleX": 1.3}],
+        "slots": [{"name": n, "bone": n, "attachment": n} for n in "abc"],
+        "skins": [{"name": "default", "attachments": {n: {n: {}} for n in "abc"}}],
+        "animations": {
+            "spin": {"bones": {"b": {"rotate": [{"angle": 0}, {"time": 0.7, "angle": 80, "curve": 0.3, "c2": 0, "c3": 0.6, "c4": 1}]}}},
+            "slide": {"bones": {"c": {"translate": [{"x": 0, "y": 0}, {"time": 0.5, "x": 260, "y": -40}],
+                                      "scale": [{"x": 1, "y": 1}, {"time": 0.5, "x": 0.6, "y": 1.4}]}}},
+        },
+    }
+    layers = {}
+    for n, (lh, lw) in zip("abc", ((120, 90), (70, 110), (50, 64))):
+        img = rng.integers(0, 256, (lh, lw, 4), dtype=np.uint8)
+        img[..., 3] = np.where(rng.random((lh, lw)) < 0.8, 255, rng.integers(0, 256, (lh, lw)))
+        layers[n] = img
+    hidden = {"a": rng.random((120, 90)) < 0.6, "b": rng.random((70, 110)) < 0.5}
+    return skel, layers, hidden
+
+
+def test_rings_are_bit_identical_to_the_full_canvas_computation(tmp_path):
+    skel, layers, hidden = _busy_scene()
+    want = _reference_rings(skel, layers, hidden, (260, 200), (120, 150), 0.9, 3)
+    for cache in (None, tmp_path / "c", tmp_path / "c"):  # 不用快取、寫入快取、讀快取
+        got = exposure.rings(skel, layers, hidden, (260, 200), (120, 150), 0.9, 3, cache)
+        for a, b in zip(want, got):
+            assert set(a) == set(b) and all(np.array_equal(a[n], b[n]) for n in a)
+    assert len(list((tmp_path / "c").glob("*.npz"))) == 2  # 每段動畫一個
+
+
+def test_ring_cache_recomputes_only_the_changed_animation_and_any_changed_input(tmp_path, monkeypatch):
+    skel, layers, hidden = _busy_scene()
+    calls = []
+    real = exposure._seen
+    monkeypatch.setattr(exposure, "_seen", lambda s, anim, *a: calls.append(anim) or real(s, anim, *a))
+    run = lambda: exposure.rings(skel, layers, hidden, (260, 200), (120, 150), 0.9, 3, tmp_path)
+    run()
+    assert sorted(calls) == ["slide", "spin"]
+    calls.clear()
+    run()
+    assert calls == []
+    skel["animations"]["spin"]["bones"]["b"]["rotate"][1]["angle"] = 95  # 只改一段動畫
+    run()
+    assert calls == ["spin"]
+    calls.clear()
+    layers["c"][0, 0, 3] ^= 1  # 圖層內容
+    run()
+    assert sorted(calls) == ["slide", "spin"]
+    calls.clear()
+    monkeypatch.setattr(exposure, "ALGO", exposure.ALGO + "-next")  # 演算法版本
+    run()
+    assert sorted(calls) == ["slide", "spin"]
+
+
 def part(wd, name):
     return next(e for e in load_json(wd / "metadata.json")["parts"] if e["name"] == name)
 

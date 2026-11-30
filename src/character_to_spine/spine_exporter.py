@@ -4,6 +4,8 @@
 rotate 鍵名 angle、曲線為正規化的 curve/c2/c3/c4（x、y 共用一條）。無法用一條曲線表示的區段在中點細分，
 直到 3.8 runtime 的取樣（preview.curve38）與原曲線的差在 TOLERANCE 內（design D2、D3）。
 """
+import hashlib
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -52,18 +54,29 @@ def _fit(seg, kind):
     norm = [[(c1t - t0) / (t1 - t0), (c1v - v0) / ((v1 - v0) or 1.0), (c2t - t0) / (t1 - t0), (c2v - v0) / ((v1 - v0) or 1.0)]
             for v0, c1t, c1v, c2t, c2v, v1 in chans]
     cands = [[a + (b - a) * w for a, b in zip(norm[0], norm[-1])] for w in np.linspace(0, 1, 11 if len(norm) > 1 else 1)]
-    return min(((c, _error(seg, c, kind)) for c in cands), key=lambda ce: ce[1])
+    samples = _samples(seg, kind)  # 與候選曲線無關：11 個候選共用
+    return min(((c, _max_error(samples, c)) for c in cands), key=lambda ce: ce[1])
+
+
+def _samples(seg, kind):
+    t0, t1, chans = seg
+    out = []
+    for v0, c1t, c1v, c2t, c2v, v1 in chans:
+        t, v = _bezier(_S, t0, c1t, c2t, t1), _bezier(_S, v0, c1v, c2v, v1)
+        out.append((v0, wrap180(v1 - v0) if kind == "rotate" else v1 - v0, (t - t0) / (t1 - t0), v))
+    return out
+
+
+def _max_error(samples, curve):
+    err = 0.0
+    for v0, dv, p, v in samples:
+        err = max(err, float(np.abs(v0 + dv * curve38(curve, p) - v).max()))
+    return err
 
 
 def _error(seg, curve, kind):
     """3.8 取樣（10 段折線、rotate 走最短路徑）與原 4.x 三次曲線的最大差。"""
-    t0, t1, chans = seg
-    err = 0.0
-    for v0, c1t, c1v, c2t, c2v, v1 in chans:
-        t, v = _bezier(_S, t0, c1t, c2t, t1), _bezier(_S, v0, c1v, c2v, v1)
-        dv = wrap180(v1 - v0) if kind == "rotate" else v1 - v0
-        err = max(err, float(np.abs(v0 + dv * curve38(curve, (t - t0) / (t1 - t0)) - v).max()))
-    return err
+    return _max_error(_samples(seg, kind), curve)
 
 
 def _convert_timeline(keys, kind, where):
@@ -117,29 +130,47 @@ def _convert_timeline(keys, kind, where):
     return out, added, worst
 
 
+_CONVERTED = {}  # (動畫名稱, 內容雜湊) → 轉換結果的 JSON 字串。一次套用中 expose、export、Viewer 同步都要同一份轉換
+_CONVERTED_MAX = 64
+
+
+def _convert_one(an, anim):
+    key = (an, hashlib.sha256(json.dumps(anim, sort_keys=True).encode()).hexdigest())
+    hit = _CONVERTED.get(key)
+    if hit is None:
+        bones, added, worst = {}, 0, {k: 0.0 for k in TOLERANCE}
+        for bone, tls in anim["bones"].items():
+            bones[bone] = {}
+            for kind, keys in tls.items():
+                bones[bone][kind], n, w = _convert_timeline(keys, kind, f"{an}/{bone}")
+                added += n
+                worst[kind] = max(worst[kind], round(w, 6))
+        hit = _CONVERTED[key] = json.dumps([{**anim, "bones": bones}, added, worst])
+        while len(_CONVERTED) > _CONVERTED_MAX:
+            del _CONVERTED[next(iter(_CONVERTED))]
+    return json.loads(hit)  # 每次給新的物件：呼叫者改了也不會汙染快取
+
+
 def convert_animations(anims):
     """animations.json（4.x）→ 3.8 animations，回傳 (animations, {"added_keys", "max_error"})。"""
     out, stats = {}, {"added_keys": 0, "max_error": {k: 0.0 for k in TOLERANCE}}
     for an, anim in anims.items():
-        bones = {}
-        for bone, tls in anim["bones"].items():
-            bones[bone] = {}
-            for kind, keys in tls.items():
-                bones[bone][kind], added, worst = _convert_timeline(keys, kind, f"{an}/{bone}")
-                stats["added_keys"] += added
-                stats["max_error"][kind] = max(stats["max_error"][kind], round(worst, 6))
-        out[an] = {**anim, "bones": bones}
+        out[an], added, worst = _convert_one(an, anim)
+        stats["added_keys"] += added
+        for kind, w in worst.items():
+            stats["max_error"][kind] = max(stats["max_error"][kind], w)
     return out, stats
 
 
-def build_skeleton(workdir, spine_version=DEFAULT_SPINE_VERSION, stats=None):
-    """stats：傳入 dict 時填入曲線轉換的新增關鍵格數與最大誤差。"""
+def build_skeleton(workdir, spine_version=DEFAULT_SPINE_VERSION, stats=None, animations=None):
+    """stats：傳入 dict 時填入曲線轉換的新增關鍵格數與最大誤差。animations：用這份 4.x 動畫代替 animations.json（露出範圍用去掉速度的動畫）。"""
     _check_version(spine_version)
     wd = Path(workdir)
     for needed, cmd in (("rig.json", "c2s rig"), ("animations.json", "c2s animate")):
         if not (wd / needed).exists():
             raise NeedsInput(f"{wd} 缺少 {needed}，請先執行 {cmd}")
-    rig, anims = load_json(wd / "rig.json"), load_json(wd / "animations.json")
+    rig = load_json(wd / "rig.json")
+    anims = load_json(wd / "animations.json") if animations is None else animations
     bx, by, bw, bh = rig["bbox"]
     ox, oy = rig["origin"]
     bones = [{k: v for k, v in b.items() if k != "world" and (k in ("name", "parent") or v)} for b in rig["bones"]]
@@ -220,12 +251,18 @@ def export(workdir, spine_version=DEFAULT_SPINE_VERSION, spine_exe=None):
     (wd / "quality" / "quality_report.json").unlink(missing_ok=True)  # 重新匯出後需要重跑 c2s refine 才有有效的品質報告
     out = wd / "spine"
     images = out / "images"
-    shutil.rmtree(images, ignore_errors=True)
-    images.mkdir(parents=True)
-    for slot in data["slots"]:
-        shutil.copyfile(wd / "layers" / f"{slot['attachment']}.png", images / f"{slot['attachment']}.png")
-    atlas.pack(out, [slot["attachment"] for slot in data["slots"]])
-    json_path = save_json(out / "character.json", data)  # 最後寫：開著的 Viewer 不會讀到新 JSON 配舊 Atlas
+    images.mkdir(parents=True, exist_ok=True)
+    names = [slot["attachment"] for slot in data["slots"]]
+    for stale in [p for p in images.iterdir() if p.is_file() and p.stem not in names]:
+        stale.unlink()
+    written = False
+    for n in names:  # 內容沒變的檔案不重寫（修改時間不變）
+        written |= atlas.write_if_changed(images / f"{n}.png", (wd / "layers" / f"{n}.png").read_bytes())
+    written |= atlas.pack(out, names)["written"]
+    json_path = out / "character.json"  # 最後寫：開著的 Viewer 不會讀到新 JSON 配舊 Atlas
+    # Viewer 只看 JSON／Atlas 的修改時間：貼圖變了 JSON 內容相同也要重寫，Viewer 才會重新載入
+    if written or not (json_path.is_file() and json_path.read_text(encoding="utf-8") == json.dumps(data, ensure_ascii=False, indent=2)):
+        save_json(json_path, data)
     report = {"json": str(json_path), "spine_version": spine_version, **conv,
               "spine_import": import_to_spine(json_path, out / "character.spine", spine_exe)}
     save_json(wd / "export_report.json", report)

@@ -1,0 +1,148 @@
+"""增量更新（設計 D6）：一張階段輸入表、plan（要重做哪些階段）、update（照表執行並記錄）。
+
+每個階段的輸入是幾個「成分」：檔案內容雜湊、參數、該階段的演算法版本與程式指紋。紀錄存在 <工作目錄>/incremental.json，
+內容是每個階段完成時各成分的雜湊；之後成分都相同就沿用，任一個不同就重做。沒有紀錄的工作目錄全部重做。
+階段寫出的檔案（例如 expose 改寫的 layers/）也列為它的成分：記下的是寫完的內容，之後被別人改過就會重做。
+速度只縮放時間：露出範圍的成分用去掉速度後的動畫（exposure.pose_animations），所以只改速度時 expose 沿用。
+"""
+import hashlib
+import json
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+from . import exposure, gen_repair, inpaint, load_json, save_json, spine_exporter
+from .animation_builder import build_animations
+
+RECORD = "incremental.json"
+STAGES = ("animate", "expose", "export")
+VERSION = {"animate": "1", "expose": exposure.ALGO, "export": "1"}  # 各階段的演算法版本；程式本身改了另由 CODE_ID 涵蓋
+# 露出範圍會讀（也會改寫）的檔案。expose/cache/ 是它自己的快取，內容由這些推得，不列入
+EXPOSE_FILES = ("rig.json", "metadata.json", "source_rgba.png", "layers", "masks", "repair_masks", "expose/draft", "expose/state.json",
+                "seethrough_candidates", "gen_inputs")
+LABELS = {"animate": "重算動畫", "expose": "重算露出範圍", "export": "輸出 Spine 3.8"}
+# 缺陷的根因 → 修復時要重做的最小階段（設計 D10，incremental-repair）。layer＝只改寫那個部件的圖層（prepare --replace）；
+# check＝快速驗證（只看該部件、相接部件與該動畫）。完整驗收在全部修完後另外做一次
+ROOT_CAUSES = {
+    "mask": ("prepare", "expose", "export", "check"),          # 拆圖遮罩切錯（部件分離、遮擋錯誤的範圍）
+    "layer_fragment": ("layer", "expose", "export", "check"),  # 圖層本身的碎片、殘影、髮絲碎片、透明邊緣
+    "inpaint": ("layer", "expose", "export", "check"),         # 補圖雜色、補圖範圍不夠（只重補該部件）
+    "exposure_scope": ("expose", "export", "check"),           # 動作改了、露出圈沒跟著重算
+    "draw_order": ("rig", "animate", "expose", "export", "check"),
+    "pivot": ("rig", "animate", "expose", "export", "check"),  # 關節位置：骨架與之後全部
+    "motion": ("animate", "expose", "export", "check"),        # 幅度、曲線、動作不自然、跳動
+    "timing": ("animate", "export", "check"),                  # 速度、節奏：圖層與露出範圍不變
+    "loop": ("animate", "export", "check"),                    # 循環接縫：頭尾關鍵格
+}
+
+
+def _files(wd, rels):
+    """檔案或資料夾（相對工作目錄或絕對路徑）內容的雜湊；不存在也算一種狀態。"""
+    h = hashlib.sha256()
+    for rel in rels:
+        p = Path(wd) / rel
+        for f in sorted(x for x in p.rglob("*") if x.is_file()) if p.is_dir() else [p]:
+            h.update(f"{rel}/{f.relative_to(p).as_posix() if f != p else ''}:".encode())
+            h.update(hashlib.sha256(f.read_bytes()).digest() if f.is_file() else b"-")
+    return h.hexdigest()
+
+
+def _json(x):
+    return hashlib.sha256(json.dumps(x, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _environment(wd):
+    """露出範圍讀的工作目錄外狀態：補圖紀錄資料夾（可能在圖片旁）與本機補圖模型。"""
+    home = inpaint.home()
+    model, run = home / inpaint.MODEL, home / "run.py"
+    try:
+        odir = _files(wd, [str(gen_repair.overrides_dir(wd, load_json(wd / "parts.json")).resolve())])
+    except (OSError, ValueError, KeyError):
+        odir = None
+    return [odir, str(home), inpaint.missing(home), [model.stat().st_size, model.stat().st_mtime_ns] if model.exists() else None,
+            hashlib.sha256(run.read_bytes()).hexdigest() if run.exists() else None]
+
+
+def _components(wd, stage, motions, anims=None):
+    """階段的輸入成分 {名稱: 雜湊}。anims：預估的 animations.json 內容（plan 在 animate 之前用）；None＝讀檔。"""
+    out = {"version": VERSION[stage], "code": exposure.CODE_ID}
+    parts = load_json(wd / "parts.json") if (wd / "parts.json").exists() else {}
+    if stage == "animate":
+        out.update(motions=motions, inputs=_files(wd, ["rig.json", "tuning.json", "animations.json"]),
+                   overrides=_json(parts.get("motion_overrides", {})))
+    elif stage == "expose":
+        out.update(pose=_json(exposure.pose_animations(wd, anims)), files=_files(wd, EXPOSE_FILES),
+                   parts=_json({k: v for k, v in parts.items() if k != "motion_overrides"}), environment=_json(_environment(wd)))
+    else:  # export：讀的與寫出的檔案
+        spine = wd / "spine"
+        pages = sorted(f"spine/{p.name}" for p in spine.glob("character*.png") if re.fullmatch(r"character\d*\.png", p.name))
+        out.update(animations=_json(anims if anims is not None else load_json(wd / "animations.json")),
+                   inputs=_files(wd, ["rig.json", "layers"]),
+                   outputs=_files(wd, ["spine/character.json", "spine/character.atlas", "spine/images", *pages]))
+    return out
+
+
+def _record(wd):
+    p = Path(wd) / RECORD
+    try:
+        return load_json(p).get("stages", {}) if p.exists() else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _motions(wd, motions):
+    p = Path(wd) / "animations.json"
+    return motions or (",".join(load_json(p)) if p.exists() else "happy")
+
+
+def _predicted_animations(wd, motions):
+    """animate 現在執行會寫出的 animations.json：在暫存資料夾跑一次 build_animations，不動工作目錄。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("rig.json", "tuning.json", "parts.json"):
+            if (wd / name).exists():
+                shutil.copyfile(wd / name, Path(tmp) / name)
+        build_animations(tmp, motions)
+        return load_json(Path(tmp) / "animations.json")
+
+
+def plan(workdir, motions=None, no_cache=False):
+    """{階段: 要重做的原因（空清單＝沿用）}。在 animate 之前呼叫也準確：animate 的結果先在暫存資料夾預估；
+    expose 要重做時 export 一定重做（圖層會變）。"""
+    wd = Path(workdir)
+    motions = _motions(wd, motions)
+    rec, anims = _record(wd), _predicted_animations(wd, motions)
+    out = {}
+    for stage in STAGES:
+        now = _components(wd, stage, motions, None if stage == "animate" else anims)
+        out[stage] = ["no_cache"] if no_cache else ["沒有紀錄"] if stage not in rec else \
+            sorted(k for k in now if rec[stage].get(k) != now[k])
+    if out["expose"] and not out["export"]:
+        out["export"] = ["expose 重做"]
+    return out
+
+
+def update(workdir, progress=None, cancelled=None, no_cache=False, motions=None):
+    """依序 animate → expose → export，輸入沒變的階段沿用。每個階段開始前檢查取消並回報
+    progress(階段, 比例, 訊息[, reused=True])；取消時回 {"status": "cancelled"}（還原由呼叫者的交易負責）。
+    no_cache：全部重做，露出範圍也不讀快取。"""
+    wd = Path(workdir)
+    motions = _motions(wd, motions)
+    rec = _record(wd)
+    run = {"animate": lambda: build_animations(wd, motions), "expose": lambda: exposure.expose(wd, cache=not no_cache),
+           "export": lambda: spine_exporter.export(wd)}
+    steps, redone = {}, []
+    for i, stage in enumerate(STAGES):
+        if cancelled and cancelled():
+            return {"status": "cancelled", "done": list(steps), "steps": steps, "redone": redone}
+        reused = not no_cache and rec.get(stage) == _components(wd, stage, motions)  # 上游剛寫完的檔案也算進去
+        if progress:
+            progress(stage, i / len(STAGES), LABELS[stage] + ("（沿用）" if reused else ""), **({"reused": True} if reused else {}))
+        if reused:
+            steps[stage] = {"status": "reused"}
+            continue
+        steps[stage] = run[stage]()
+        redone.append(stage)
+        rec[stage] = _components(wd, stage, motions)  # 寫完之後的內容：下次比對用
+        save_json(wd / RECORD, {"stages": rec})
+    return {"status": "ok", "steps": steps, "redone": redone}

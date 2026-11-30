@@ -37,7 +37,7 @@ def _holder(code, wd):
 ASSISTANT = ("import os, sys, time\nfrom character_to_spine_assistant import service\n"
              "with service._lock(sys.argv[1]):\n    print('locked', os.getpid(), flush=True)\n    time.sleep(300)\n")
 CLI_EXPOSE = ("import os, sys, time\nfrom character_to_spine import cli\n"
-              "cli.expose = lambda wd: (print('locked', os.getpid(), flush=True), time.sleep(300))\n"
+              "cli.expose = lambda wd, **k: (print('locked', os.getpid(), flush=True), time.sleep(300))\n"
               "sys.exit(cli.main(['expose', '-w', sys.argv[1]]))\n")
 CORE = ("import os, sys, time\nfrom character_to_spine import project_lock\n"
         "with project_lock(sys.argv[1], 'test'):\n    print('locked', os.getpid(), flush=True)\n    time.sleep(300)\n")

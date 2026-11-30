@@ -6,6 +6,7 @@ prepare 先把整個被遮區補成草稿；animate 之後由 expose 逐格重�
 """
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import cv2
@@ -26,11 +27,15 @@ UNCOVERED_MAX = 0.005  # 動畫露出、圖層卻沒有內容的像素上限（�
 MAX_SIDE = 1024  # 計算畫面的最長邊。預覽的 480 在 2000 px 的角色上會漏掉小於約 7 px 的縫（v1.4.0 程式審查）
 
 
-def _times(skel):
-    for name, data in skel["animations"].items():
-        keys = {k.get("time", 0) for tls in data["bones"].values() for ks in tls.values() for k in ks}
-        for t in sorted({round(i / FPS, 4) for i in range(round(duration(data) * FPS) + 1)} | keys):
-            yield name, t
+ALGO = "rings-1 fill-1"  # 露出圈與補圖的演算法版本：改了輸出的程式要改這個字串，快取才不會沿用舊結果
+# 程式本身的指紋（與 pipeline.CODE_ID 同法）：開發中忘了改 ALGO 時，快取也不會沿用舊程式算的結果
+CODE_ID = hashlib.sha256(b"".join(f.read_bytes() for f in sorted(Path(__file__).parent.rglob("*.py")))).hexdigest()[:16]
+CACHE_KEEP = 400  # expose/cache/ 只留最近用過的這麼多個檔
+
+
+def _times(data):
+    keys = {k.get("time", 0) for tls in data["bones"].values() for ks in tls.values() for k in ks}
+    return sorted({round(i / FPS, 4) for i in range(round(duration(data) * FPS) + 1)} | keys)
 
 
 def _grow(mask, radius):
@@ -40,33 +45,126 @@ def _grow(mask, radius):
     return cv2.dilate(mask.astype(np.uint8), k).astype(bool)
 
 
-def rings(skel, layers, hidden, canvas, origin, scale, margin):
-    """layers：{部件: RGBA 圖層}；hidden：{部件: 圖層座標中補上的像素}。
-    回傳 ({部件: 露出圈（含餘量，不超出 hidden）}, {部件: 實際露出的像素})。
-    每一格由前往後累積遮擋。前面圖層被裁掉的像素本來就從沒被看見過，裁不裁都不影響後面圖層的露出，所以用草稿算一次即可。
-    外層跑影格、內層跑部件：只留一張畫面大小的透光圖與每個部件一張累積圖，記憶體不隨影格數成長，解析度才拉得高（D3）。"""
+def _digest(*parts):
+    h = hashlib.sha256(CODE_ID.encode())
+    for p in parts:
+        if isinstance(p, np.ndarray):
+            h.update(f"{p.dtype}{p.shape}".encode())
+            p = np.ascontiguousarray(p).tobytes()
+        h.update(p if isinstance(p, bytes) else json.dumps(p, sort_keys=True, default=str).encode())
+        h.update(b"|")
+    return h.hexdigest()
+
+
+def _cache_get(cache, key, suffix):
+    p = cache / f"{key}{suffix}" if cache else None
+    if p is None or not p.is_file():
+        return None
+    os.utime(p)  # 最近用過：清理時保留
+    return p
+
+
+def _cache_put(cache, key, suffix, write):
+    if not cache:
+        return
+    cache.mkdir(parents=True, exist_ok=True)
+    tmp = cache / f".{key}{suffix}.tmp"
+    write(tmp)
+    os.replace(tmp, cache / f"{key}{suffix}")
+    files = sorted((p for p in cache.iterdir() if p.is_file()), key=lambda p: p.stat().st_mtime)
+    for old in files[:-CACHE_KEEP]:
+        old.unlink(missing_ok=True)
+
+
+def _savez(path, arrays):
+    with open(path, "wb") as f:  # 檔案物件：np.savez 拿到路徑字串會自己補 .npz
+        np.savez(f, **arrays)
+
+
+def _seen(skel, anim, alpha, parts, canvas, origin, scale):
+    """一段動畫裡每個部件曾經露出（透光 > 127）的像素（圖層座標）。各段動畫取聯集＝全部影格取最大值後再比 127。
+    透光圖只更新部件畫到畫面上的範圍：範圍外變形後的 alpha 恰好是 0，乘 1 不變，結果與整張畫面計算逐位元相同。"""
     w, h = canvas
-    alpha = {n: img[..., 3].astype(np.float32) / 255 for n, img in layers.items()}
-    seen = {n: np.zeros(hid.shape, np.float32) for n, hid in hidden.items() if hid is not None and hid.any()}
-    for anim, t in _times(skel):
+    seen = {n: np.zeros(alpha[n].shape, np.uint8) for n in parts}
+    for t in _times(skel["animations"][anim]):
         through = np.full((h, w), 255, np.uint8)  # 這一格的每個畫面像素：前方圖層還讓多少光透過來
         for _, name, frame in reversed(list(slot_frames(skel, origin, anim, t, scale))):
             ih, iw = alpha[name].shape
             m = image_to_canvas(frame, iw, ih)
             if name in seen:
-                seen[name] = np.maximum(seen[name], cv2.warpAffine(through, m, (iw, ih), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP))
-            through = (through * (1 - cv2.warpAffine(alpha[name], m, (w, h), flags=cv2.INTER_LINEAR))).astype(np.uint8)
-    raw = {n: (s > 127) & hidden[n] for n, s in seen.items()}
+                np.maximum(seen[name], cv2.warpAffine(through, m, (iw, ih), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP),
+                           out=seen[name])
+            # 圖層像素 -1～iw（雙線性內插會碰到的範圍）映到畫面上的外框，再放寬 2 px（定點座標的捨入）
+            xs, ys = m @ np.array([[-1, iw, -1, iw], [-1, -1, ih, ih], [1, 1, 1, 1]], np.float64)
+            x0, y0 = max(0, int(np.floor(xs.min())) - 2), max(0, int(np.floor(ys.min())) - 2)
+            x1, y1 = min(w, int(np.ceil(xs.max())) + 3), min(h, int(np.ceil(ys.max())) + 3)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            # 輸出只取到 (x1, y1)：左上原點不變，每個畫面像素的取樣位置與整張畫面變形相同
+            a = cv2.warpAffine(alpha[name], m, (x1, y1), flags=cv2.INTER_LINEAR)[y0:, x0:]
+            through[y0:y1, x0:x1] = (through[y0:y1, x0:x1] * (1 - a)).astype(np.uint8)
+    return {n: s > 127 for n, s in seen.items()}
+
+
+def rings(skel, layers, hidden, canvas, origin, scale, margin, cache=None):
+    """layers：{部件: RGBA 圖層}；hidden：{部件: 圖層座標中補上的像素}。
+    回傳 ({部件: 露出圈（含餘量，不超出 hidden）}, {部件: 實際露出的像素})。
+    每一格由前往後累積遮擋。前面圖層被裁掉的像素本來就從沒被看見過，裁不裁都不影響後面圖層的露出，所以用草稿算一次即可。
+    外層跑影格、內層跑部件：只留一張畫面大小的透光圖與每個部件一張累積圖，記憶體不隨影格數成長，解析度才拉得高（D3）。
+    cache：資料夾。每段動畫的結果以「骨架＋該段動畫＋圖層＋被遮區＋畫面＋演算法版本」為鍵存檔，只改一段動畫時其他段沿用。"""
+    alpha = {n: img[..., 3].astype(np.float32) / 255 for n, img in layers.items()}
+    parts = [n for n, hid in hidden.items() if hid is not None and hid.any()]
+    base = _digest(ALGO, "rings", [skel["bones"], skel["slots"], skel["skins"]], list(canvas), list(origin), float(scale), parts,
+                   *[x for n in alpha for x in (n, layers[n][..., 3])], *[x for n in parts for x in (n, hidden[n])])
+    seen = {n: np.zeros(hidden[n].shape, bool) for n in parts}
+    for anim in skel["animations"]:
+        key = _digest(base, anim, skel["animations"][anim])
+        hit = _cache_get(cache, key, ".npz")
+        if hit:
+            with np.load(hit) as z:
+                got = {n: np.unpackbits(z[n], count=hidden[n].size).reshape(hidden[n].shape).astype(bool) for n in parts}
+        else:
+            got = _seen(skel, anim, alpha, parts, canvas, origin, scale)
+            _cache_put(cache, key, ".npz", lambda p: _savez(p, {n: np.packbits(got[n]) for n in parts}))
+        for n in parts:
+            seen[n] |= got[n]
+    raw = {n: s & hidden[n] for n, s in seen.items()}
     return {n: _grow(r, margin) & hidden[n] for n, r in raw.items()}, raw
 
 
+def pose_animations(wd, anims=None):
+    """{動畫: 去掉速度後的動畫內容}。速度只把時間軸除以倍率，姿勢路徑不變，所以露出範圍以這份計算，改速度不必重算（設計 D6）。
+    animations.json（或傳入的 anims）不是由目前的 rig.json、tuning.json、parts.json 產生的（例如手動改過）時，照它的內容算。"""
+    from .animation_builder import _animation
+    wd = Path(wd)
+    anims = load_json(wd / "animations.json") if anims is None else anims
+    over = load_json(wd / "parts.json").get("motion_overrides", {}) if (wd / "parts.json").exists() else {}
+    if not any("speed" in (over.get(n) or {}) for n in anims):
+        return anims
+    rig = load_json(wd / "rig.json")
+    tuning = load_json(wd / "tuning.json") if (wd / "tuning.json").exists() else {}
+    same = lambda a, b: json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+    out = {}
+    for name, data in anims.items():
+        o = over.get(name) or {}
+        if "speed" in o:
+            try:
+                if same(_animation(rig, name, tuning, over), data):
+                    data = json.loads(json.dumps(_animation(rig, name, tuning, {name: {k: v for k, v in o.items() if k != "speed"}})))
+            except Exception:  # noqa: BLE001 — 重建不出來就照檔案內容算（與改速度前的做法相同）
+                pass
+        out[name] = data
+    return out
+
+
 def scope_fingerprint(wd):
-    """{動畫: 指紋}。指紋涵蓋動畫內容、圖層順序與骨架（骨頭位置、樞軸、附件）：任一個改了，露出範圍就要重算。"""
+    """{動畫: 指紋}。指紋涵蓋動畫的姿勢路徑（不含速度）、圖層順序與骨架（骨頭位置、樞軸、附件）：任一個改了，露出範圍就要重算。
+    速度是 1 時與 v1.5.0 的指紋相同。"""
     wd = Path(wd)
     rig = load_json(wd / "rig.json")
     skeleton = [rig["bones"], rig["slots"], rig["attachments"]]
     return {name: hashlib.sha256(json.dumps([data, skeleton], sort_keys=True).encode()).hexdigest()[:16]
-            for name, data in load_json(wd / "animations.json").items()}
+            for name, data in pose_animations(wd).items()}
 
 
 def _sha(path):
@@ -180,6 +278,44 @@ def fill_ring(c):
     return None, trail
 
 
+def _fill_key(c):
+    """fill_ring 的全部輸入：露出圈與圖層、各來源會讀的檔案（See-through 候選、成對部件、本機模型、雲端生圖紀錄）。"""
+    wd, name = c["wd"], c["name"]
+    st = c["meta"].get("seethrough") or {}
+    partner = wd / "masks" / f"{name[:-2] + PAIRS[name[-2:]]}.visible.png" if name[-2:] in PAIRS else None
+    home = inpaint.home()
+    model = home / inpaint.MODEL
+    try:
+        prov = gen_repair.load_provenance(gen_repair.overrides_dir(wd, load_json(wd / "parts.json")))
+        gen = [prov.get("cloud_consent"), prov["parts"].get(name)]
+    except Exception as e:  # noqa: BLE001 — 讀不到時 fill_ring 自己會照原樣處理；這裡只是鍵的一部分
+        gen = repr(e)
+    files = [x for p in sorted((wd / "seethrough_candidates").glob(f"{name}_*.png")) for x in (p.name, p.read_bytes())]
+    return _digest(ALGO, "fill", name, str(c["box"]), c["opaque_px"], c["source"], c["layer"], c["visible"], c["hidden"], c["ring"],
+                   c["exposed"], [st.get("status"), (st.get("parts") or {}).get(name)], *files,
+                   partner.read_bytes() if partner and partner.exists() else None,
+                   [str(home), inpaint.missing(home), (home / "run.py").read_bytes().hex() if (home / "run.py").exists() else None,
+                    [model.stat().st_size, model.stat().st_mtime_ns] if model.exists() else None],
+                   gen, (wd / "gen_inputs" / f"{name}.png").exists(),
+                   sorted(f"{k}={f.__module__}.{f.__qualname__}" for k, f in REPAIR_PROVIDERS.items()))
+
+
+def _fill(c, cache):
+    """fill_ring，回傳 (box 範圍內的融合結果或 None, 紀錄)。輸入相同時沿用上次的結果（不再跑補圖模型）；
+    來源執行出錯（例如模型逾時）的結果不存，下次重試。"""
+    key = _fill_key(c) if cache else None
+    hit = _cache_get(cache, key, ".fill.npz")
+    if hit:
+        with np.load(hit) as z:
+            return (z["got"] if "got" in z else None), json.loads(str(z["trail"]))
+    fused, trail = fill_ring(c)
+    got = None if fused is None else fused[c["box"]]
+    if not any(t["result"] == "fail" and "candidate" not in t for t in trail):
+        _cache_put(cache, key, ".fill.npz",
+                   lambda p: _savez(p, {"trail": np.array(json.dumps(trail, ensure_ascii=False)), **({} if got is None else {"got": got})}))
+    return got, trail
+
+
 def describe_sources(record):
     """露出圈試過的來源，一行一個（repair_tasks.md、人工素材包 README）。"""
     out = []
@@ -217,17 +353,20 @@ def drafts(wd):
     return out
 
 
-def expose(workdir, only=None):
+def expose(workdir, only=None, cache=True):
     """算出露出圈並改寫圖層。可重複執行：每次都從 prepare 的草稿重算。
     自動補的草稿與已採用的補圖候選（See-through、生成、參考圖）都只留露出圈；人工修補圖（replaced）原樣保留。
-    only：只改寫這些部件（局部補圖，設計 D4）。其他部件照算（遮擋互相影響）但不寫入，全部重算會讓它的圖層或露出圈改變時列在 affected。"""
+    only：只改寫這些部件（局部補圖，設計 D4）。其他部件照算（遮擋互相影響）但不寫入，全部重算會讓它的圖層或露出圈改變時列在 affected。
+    cache：每段動畫的露出圈與每個部件的補圖結果以輸入內容為鍵存在 expose/cache/，輸入相同時沿用（結果與不用快取逐位元相同）；
+    False＝全部重算，不讀也不寫快取。"""
     from .analyzer import ALPHA_MIN
     from .fusion import MARKER
     from .gen_repair import STATUS
     from .image_processor import CONTOUR_HIDDEN_MAX, HOLDOUT_MAX, _repair_risk, _same_png, write_reports
     wd = Path(workdir)
     meta = load_json(wd / "metadata.json")
-    skel = build_skeleton(wd)
+    skel = build_skeleton(wd, animations=pose_animations(wd))
+    cache = wd / "expose" / "cache" if cache else None
     canvas, origin, scale = framing(meta, MAX_SIDE)
     state_path = wd / "expose" / "state.json"
     state = load_json(state_path) if state_path.exists() else {}
@@ -259,7 +398,7 @@ def expose(workdir, only=None):
             wanted[name] = full
             hidden[name] = hidden.get(name, np.zeros(lay.shape[:2], bool)) | full
     margin = max(MARGIN_MIN, round(MARGIN_FRAC * meta["bbox"][3])) + int(np.ceil(1 / scale))
-    ring, raw = rings(skel, layers, hidden, canvas, origin, scale, margin)
+    ring, raw = rings(skel, layers, hidden, canvas, origin, scale, margin, cache)
     scope = scope_fingerprint(wd)
     (wd / "masks").mkdir(exist_ok=True)
     generation = []  # 本機來源都沒通過、可以交給 Agent 雲端生圖的部件
@@ -305,12 +444,11 @@ def expose(workdir, only=None):
                                   "metrics": {"holdout_error": record["holdout_error"], "contour_exposed": record["contour_exposed"]}}]
             if not record["reliable"]:
                 on_canvas = lambda m: _place(m, box(e, layer), source_alpha.shape)
-                fused, trail = fill_ring({"wd": wd, "meta": meta, "name": name, "source": source, "box": box(e, layer), "layer": layer,
-                                          "visible": on_canvas(visible), "hidden": on_canvas(hid), "ring": on_canvas(ring[name]),
-                                          "exposed": on_canvas(raw[name] & ring[name]), "opaque_px": int(opaque.sum())})
+                got, trail = _fill({"wd": wd, "meta": meta, "name": name, "source": source, "box": box(e, layer), "layer": layer,
+                                    "visible": on_canvas(visible), "hidden": on_canvas(hid), "ring": on_canvas(ring[name]),
+                                    "exposed": on_canvas(raw[name] & ring[name]), "opaque_px": int(opaque.sum())}, cache)
                 record["sources"] += trail
-                if fused is not None:
-                    got = fused[box(e, layer)]
+                if got is not None:
                     bare = raw[name] & ring[name] & (got[..., 3] == 0)
                     ring[name] &= got[..., 3] > 0  # 候選沒有內容的圈內像素（沒有露出的餘量）留透明
                     layer[ring[name]] = got[ring[name]]

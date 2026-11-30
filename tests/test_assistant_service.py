@@ -44,23 +44,28 @@ def test_set_param_writes_clamps_and_restores_without_rerunning_analyze(workcopy
     assert load_json(wd / "parts.json")["motion_overrides"] == {}
 
 
-def test_apply_params_order_keeps_images_and_cancel_stops(workcopy, monkeypatch):
+def test_apply_params_speed_only_reuses_exposure_and_cancel_stops(workcopy, monkeypatch):
+    """incremental-update：只改速度時露出範圍沿用（進度回報 reused），圖層與貼圖不變、長度變短；取消回到操作前。"""
     wd = workcopy("synth_a")
-    calls = []
-    for name in ("build_animations", "expose", "export"):
-        real = getattr(service, name)
-        monkeypatch.setattr(service, name, lambda *a, _n=name, _r=real, **k: calls.append(_n) or _r(*a, **k))
+    calls, seen = [], []
     _fake_sync(monkeypatch, calls)
-    before = _sha_dir(wd / "spine" / "images")
+    progress = lambda stage, f, msg, reused=False: seen.append((stage, reused))
+    assert service.apply_params(wd)["status"] == "ok"  # 沒有紀錄：全部重做並建立紀錄
+    before = {d: _sha_dir(wd / d) for d in ("layers", "spine/images", "spine", "masks")}
     service.set_param(wd, "happy", "speed", 2.0)
-    r = service.apply_params(wd)
+    r = service.apply_params(wd, progress=progress)
     assert r["status"] == "ok", r
-    assert calls == ["build_animations", "expose", "export", "sync"]
-    assert _sha_dir(wd / "spine" / "images") == before
+    assert [s for s, _ in seen if s in ("animate", "expose", "export", "viewer")] == ["animate", "expose", "export", "viewer"]
+    assert [s for s, reused in seen if reused] == ["expose"] and r["steps"]["expose"] == {"status": "reused"}
+    assert {d: _sha_dir(wd / d) for d in before} == before  # spine/ 的 *.png 是貼圖頁
     assert abs(duration(load_json(wd / "animations.json")["happy"]) - 1.2) < 1e-6
-    calls.clear()
-    r = service.apply_params(wd, cancelled=lambda: len(calls) >= 1)
-    assert r["status"] == "cancelled" and calls == ["build_animations"]
+    assert calls == ["sync", "sync"]
+    seen.clear()
+    tree = _tree(wd)
+    service.set_param(wd, "happy", "energy", 1.6)
+    r = service.apply_params(wd, progress=progress, cancelled=lambda: any(s == "animate" for s, _ in seen))
+    assert r["status"] == "cancelled" and r["done"] == ["animate"], r
+    assert {k: v for k, v in _tree(wd).items() if k != "parts.json"} == {k: v for k, v in tree.items() if k != "parts.json"}
 
 
 def test_project_lock_blocks_a_second_job(workcopy):
@@ -256,9 +261,9 @@ def test_download_falls_back_to_system_curl_on_cert_error(monkeypatch, tmp_path)
 def test_apply_params_failure_tells_artist_to_lower_or_reset(workcopy, monkeypatch):
     wd = workcopy("synth_a")
 
-    def boom(_wd):
+    def boom(_wd, **_):
         raise service.C2SError("happy/hip/translate 無法以 3.8 曲線表示")
-    monkeypatch.setattr(service, "expose", boom)
+    monkeypatch.setattr(service.incremental.exposure, "expose", boom)
     r = service.apply_params(wd)
     assert r["status"] == "FAIL" and "3.8 曲線" in r["message"] and "還原" in r["next"]
 
@@ -293,7 +298,7 @@ def test_apply_params_failure_rolls_back_to_published_params(workcopy, monkeypat
     service._write_overrides(wd, {"happy": {"energy": 1.2}})
     anims = (wd / "animations.json").read_bytes()
     service.set_param(wd, "happy", "energy", 2.0)
-    monkeypatch.setattr(service, "expose", lambda _wd: (_ for _ in ()).throw(service.C2SError("expose 壞了")))
+    monkeypatch.setattr(service.incremental.exposure, "expose", lambda _wd, **_: (_ for _ in ()).throw(service.C2SError("expose 壞了")))
     r = service.apply_params(wd)
     assert r["status"] == "FAIL" and "已還原到操作前" in r["message"], r
     assert (wd / "animations.json").read_bytes() == anims
@@ -386,8 +391,10 @@ def test_generate_twice_then_restore_returns_first_result(workcopy, synth, monke
     monkeypatch.setattr(service.viewer_bridge, "_running", lambda s: True)  # 不開真的 Viewer
 
     def run(image, motions, workdir, **k):  # 與 pipeline 一樣直接寫 spine/
-        service.build_animations(workdir, motions)
-        service.expose(workdir)
+        from character_to_spine.animation_builder import build_animations
+        from character_to_spine.exposure import expose
+        build_animations(workdir, motions)
+        expose(workdir)
         service.export(workdir)
         return {"status": "PASS", "steps": {}}
     monkeypatch.setattr(service.pipeline, "run", run)

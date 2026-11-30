@@ -76,7 +76,8 @@ def _parser():
     s = cmd("animate", "產生動畫關鍵影格（一律包含 idle）")
     s.add_argument("--motion", default="happy", type=_motions, help="idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
 
-    cmd("expose", "被遮住的區域只保留動畫會露出的那一圈（需先 animate）")
+    s = cmd("expose", "被遮住的區域只保留動畫會露出的那一圈（需先 animate）")
+    s.add_argument("--no-cache", action="store_true", help="全部重算：不沿用 expose/cache/ 裡各段動畫的露出圈與補圖結果")
 
     s = cmd("export", "輸出 Spine 3.8.99 JSON，並嘗試用 Spine CLI 建立 .spine；加 --to 另產生交付資料夾")
     s.add_argument("--to", metavar="FOLDER", help="交付資料夾：只含 spine/、layers/、preview/、原圖、總覽圖與驗收摘要")
@@ -163,7 +164,7 @@ def _dispatch(a, wd):
     if a.command == "animate":
         return build_animations(wd, a.motion)
     if a.command == "expose":
-        return expose(wd)
+        return expose(wd, cache=not a.no_cache)
     if a.command == "export":
         out = export(wd, spine_exe=a.spine_exe)
         return {**out, "deliver": deliver(wd, a.to)} if a.to else out

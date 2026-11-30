@@ -146,9 +146,11 @@ def main(argv=None):
             finally:
                 timing.append((name, round(time.time() - t0, 2)))
         return run
-    for fn_name, label in (("build_animations", "animate"), ("expose", "expose"), ("export", "export"), ("_sync", "sync"),
-                           ("prepare", "prepare")):
-        setattr(service, fn_name, timed(label, getattr(service, fn_name)))
+    inc = service.incremental  # apply_params 的階段由 incremental 呼叫（v1.5.1）
+    for owner, fn_name, label in ((inc, "build_animations", "animate"), (inc.exposure, "expose", "expose"),
+                                  (inc.spine_exporter, "export", "export"), (service, "export", "export"), (service, "_sync", "sync"),
+                                  (service, "prepare", "prepare")):
+        setattr(owner, fn_name, timed(label, getattr(owner, fn_name)))
 
     def take_timing():
         out_t = {}

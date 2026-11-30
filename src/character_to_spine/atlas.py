@@ -4,6 +4,8 @@
 貼圖頁輸出預乘 alpha：Skeleton Viewer 3.8.99 的 Premultiplied alpha 預設開啟（docs/DECISIONS.md v1.5.0）。
 images/ 的原檔不動，Editor 仍讀非預乘的原圖。
 """
+import hashlib
+import io
 from pathlib import Path
 
 import numpy as np
@@ -41,10 +43,20 @@ def _pow2(n):
     return 1 << max(0, int(n - 1).bit_length())
 
 
-def pack(spine_dir, names):
-    """讀 spine_dir/images/<name>.png，寫 spine_dir/character.atlas 與 character.png（character2.png…）。"""
-    spine_dir = Path(spine_dir)
-    imgs = [np.asarray(Image.open(spine_dir / "images" / f"{n}.png").convert("RGBA")) for n in names]
+def write_if_changed(path, data):
+    """內容相同就不寫（修改時間不變：Viewer 依修改時間重新載入）。回傳是否寫入。"""
+    path = Path(path)
+    if path.is_file() and path.read_bytes() == data:
+        return False
+    path.write_bytes(data)
+    return True
+
+
+_PACKED = {}  # 輸入圖片內容雜湊 → (Atlas 文字, [貼圖頁 PNG bytes])：同一次套用的匯出與 Viewer 暫存打包同一組圖片
+
+
+def _build(names, raws):
+    imgs = [np.asarray(Image.open(io.BytesIO(r)).convert("RGBA")) for r in raws]
     place = _shelves([(a.shape[1], a.shape[0]) for a in imgs])
     pages = []
     for p in range(max(pl[0] for pl in place) + 1 if place else 1):
@@ -55,21 +67,47 @@ def pack(spine_dir, names):
     for i, (p, x, y) in enumerate(place):
         cell = np.pad(_premultiply(imgs[i]), ((PAD, PAD), (PAD, PAD), (0, 0)), mode="edge")
         pages[p]["canvas"][y:y + cell.shape[0], x:x + cell.shape[1]] = cell
-    lines, paths = [], []
+    lines, blobs = [], []
     for p, page in enumerate(pages):
-        path = spine_dir / ("character.png" if p == 0 else f"character{p + 1}.png")
-        Image.fromarray(page["canvas"], "RGBA").save(path)
-        paths.append(str(path))
+        buf = io.BytesIO()
+        Image.fromarray(page["canvas"], "RGBA").save(buf, format="PNG")
+        blobs.append(buf.getvalue())
         h, w = page["canvas"].shape[:2]
-        lines += ["", path.name, f"size: {w},{h}", "format: RGBA8888", "filter: Linear,Linear", "repeat: none"]
+        lines += ["", _page_name(p), f"size: {w},{h}", "format: RGBA8888", "filter: Linear,Linear", "repeat: none"]
         for i in page["idx"]:
             _, x, y = place[i]
             rh, rw = imgs[i].shape[:2]
             lines += [names[i], "  rotate: false", f"  xy: {x + PAD}, {y + PAD}", f"  size: {rw}, {rh}",
                       f"  orig: {rw}, {rh}", "  offset: 0, 0", "  index: -1"]
+    return "\n".join(lines) + "\n", blobs
+
+
+def _page_name(p):
+    return "character.png" if p == 0 else f"character{p + 1}.png"
+
+
+def pack(spine_dir, names):
+    """讀 spine_dir/images/<name>.png，寫 spine_dir/character.atlas 與 character.png（character2.png…）。內容沒變的檔案不重寫。"""
+    spine_dir = Path(spine_dir)
+    raws = [(spine_dir / "images" / f"{n}.png").read_bytes() for n in names]
+    h = hashlib.sha256(f"{PAD},{MAX_PAGE}".encode())
+    for n, r in zip(names, raws):
+        h.update(n.encode() + b"\0" + hashlib.sha256(r).digest())
+    key = h.hexdigest()
+    if key not in _PACKED:
+        _PACKED[key] = _build(names, raws)
+        while len(_PACKED) > 4:
+            del _PACKED[next(iter(_PACKED))]
+    text, blobs = _PACKED[key]
+    paths, written = [], False
+    for p, blob in enumerate(blobs):
+        written |= write_if_changed(spine_dir / _page_name(p), blob)
+        paths.append(str(spine_dir / _page_name(p)))
     atlas = spine_dir / "character.atlas"
-    atlas.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return {"atlas": str(atlas), "pages": paths}
+    if not (atlas.is_file() and atlas.read_text(encoding="utf-8") == text):
+        atlas.write_text(text, encoding="utf-8")
+        written = True
+    return {"atlas": str(atlas), "pages": paths, "written": written}
 
 
 def read(atlas_path):
