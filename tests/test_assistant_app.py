@@ -21,6 +21,13 @@ def qapp():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
+@pytest.fixture(autouse=True)
+def own_config(monkeypatch, tmp_path):
+    """設定檔、解析快取與預設輸出位置都在這個測試的暫存資料夾，不碰使用者真正的設定。"""
+    monkeypatch.setenv("C2S_ASSISTANT_CONFIG", str(tmp_path / "cfg" / "assistant.json"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+
+
 def wait(cond, timeout=5.0):
     end = time.time() + timeout
     while time.time() < end:
@@ -289,20 +296,17 @@ def _parts_call(monkeypatch, tmp_path, stderr=DENIED):
     return agent.make_parts(img, tmp_path / "wd", which="claude", run=run), log
 
 
-def test_agent_claude_may_edit_only_the_target(tmp_path):
-    """真機：--allowedTools Write(路徑) 不被檔案權限檢查採用，Claude Code 結束碼 0 卻沒寫檔；要用 Edit(路徑)。"""
-    target = tmp_path / "a.parts.json"
-    cmd = agent.command("claude", "claude", tmp_path, target)
-    assert cmd[cmd.index("--allowedTools") + 1:cmd.index("--disallowedTools")] == ["Read", f"Edit({target.as_posix()})"]
-    assert cmd[cmd.index("--disallowedTools") + 1:cmd.index("--permission-mode")] == ["Bash", "NotebookEdit"]
-    ro = agent.command("claude", "claude", tmp_path)
-    assert ro[ro.index("--allowedTools") + 1:ro.index("--disallowedTools")] == ["Read"]
+def test_agent_claude_may_only_read(tmp_path):
+    """Agent 不拿寫入權限：parts.json 從標準輸出讀回，由本機程式驗證後寫檔。"""
+    cmd = agent.command("claude", "claude", tmp_path, tmp_path / "a.png")
+    assert cmd[cmd.index("--allowedTools") + 1:cmd.index("--disallowedTools")] == ["Read"]
+    assert {"Bash", "Edit", "Write", "NotebookEdit"} <= set(cmd[cmd.index("--disallowedTools") + 1:cmd.index("--permission-mode")])
 
 
-def test_agent_make_parts_missing_file_shows_stderr(monkeypatch, tmp_path):
+def test_agent_make_parts_without_output_fails_with_stderr_in_detail(monkeypatch, tmp_path):
     r, _ = _parts_call(monkeypatch, tmp_path)
-    assert r["status"] == "FAIL" and "沒有寫出 hero.parts.json" in r["message"]
-    assert "Use Edit(...) instead" in r["message"]
+    assert r["status"] == "FAIL" and "沒有輸出可用的部件設定" in r["message"]
+    assert "Use Edit(...) instead" in r["detail"] and "Use Edit" not in r["message"]  # 技術細節只進進階紀錄
 
 
 def test_agent_subprocess_never_inherits_stdin(monkeypatch, tmp_path):

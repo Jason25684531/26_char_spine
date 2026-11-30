@@ -1,170 +1,266 @@
-"""Agent Adapter：以官方非互動模式呼叫 Claude Code（claude -p）或 Codex（codex exec）。不讀取也不保存任何 Token。"""
+"""Agent Adapter：以官方非互動模式呼叫 Claude Code（claude -p）或 Codex（codex exec）。不讀取也不保存任何 Token。
+兩個 Agent 一律只讀：結果從標準輸出讀回，由本機程式驗證後寫檔（Agent 拿不到圖片資料夾的寫入權限）。"""
 import json
-import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from PIL import Image
 
-from character_to_spine import C2SError
+from character_to_spine import C2SError, load_json, save_json
 from character_to_spine.analyzer import analyze
 
 from . import service
 
 AGENTS = ("claude", "codex")
-PARTS_PROMPT = ("看圖片 {image}（實際尺寸：寬 {width}、高 {height} 像素，座標以此為準），依下面的格式說明寫出 {target}。只寫這一個檔，不要修改或建立其他檔案。{hint}\n\n"
+NAMES = {"claude": "Claude Code", "codex": "Codex"}
+PROMPT_VERSION = "2"  # parts 提示或輸出方式改變時遞增：解析快取跟著失效
+PARTS_PROMPT = ("看圖片 {image}（實際尺寸：寬 {width}、高 {height} 像素，座標以此為準），依下面的格式說明寫出這張圖的 parts.json 內容。"
+                "只輸出那一段 JSON，不要其他文字；不要建立或修改任何檔案。{hint}\n\n"
                 "===== parts.json 格式說明 =====\n{spec}")
 MOTION_PROMPT = ("把這段動作描述換成參數倍率，只輸出一段 JSON，不要其他文字、不要改任何檔案。"
                  "格式：{{\"<動作>\": {{\"energy\": 數字, \"hair\": 數字, \"body\": 數字, \"speed\": 數字}}}}。"
                  "動作只能是 {motions}；energy 動作幅度、hair 頭髮擺動、body 身體彈性 0～2.5，speed 動畫速度 0.5～2.0，1 為預設。"
                  "目前的參數：{current}。描述：{text}")
+LOGIN = {"claude": ["auth", "status"], "codex": ["login", "status"]}  # 各 CLI 自己的非互動登入檢查
+INSTALL_HELP = {"claude": "到 Claude Code 官網安裝並登入後，按「重新檢查」",
+                "codex": "到 Codex 官網安裝並登入後，按「重新檢查」"}
+LOGIN_HELP = "開啟它登入一次後，回到這裡按「重新檢查」"
+NO_WINDOW = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}  # 安裝版不跳出命令列視窗
+UNSAFE = set('&|<>^%"' + chr(13) + chr(10))  # npm 安裝的 claude／codex 是 .cmd，argv 會經過 cmd.exe 解析
+
+
+class _Timeout(Exception):
+    pass
 
 
 def parts_format():
     """parts.json 的格式說明：安裝版在 bundle 的 skill/，開發時在 repo 的 skills/。直接放進提示，不依賴 Agent 端有沒有裝 Skill。"""
-    base = Path(getattr(sys, "_MEIPASS", "")) / "skill" if getattr(sys, "frozen", False) else         Path(__file__).resolve().parents[2] / "skills" / "character-to-spine"
+    if getattr(sys, "frozen", False):
+        base = Path(getattr(sys, "_MEIPASS", "")) / "skill"
+    else:
+        base = Path(__file__).resolve().parents[2] / "skills" / "character-to-spine"
     path = base / "references" / "parts-format.md"
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
-def detect(run=subprocess.run, which=None):
+def _probe(run, cmd):
+    try:
+        return run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                   timeout=30, **NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _logged_in(r):
+    """只看結束碼與 loggedIn 布林值；輸出可能含帳號資訊，不保存、不記錄。"""
+    if r is None or r.returncode != 0:
+        return False
+    try:
+        return json.loads(r.stdout).get("loggedIn") is not False
+    except (ValueError, AttributeError):
+        return True
+
+
+def detect(run=subprocess.run, which=None, names=AGENTS):
+    """{名稱: {installed, available（已安裝且已登入）, path, version, detail（白話）}}。"""
     which = which or shutil.which
     out = {}
-    for name in AGENTS:
-        path = which(name)
+    for name in names:
+        label, path = NAMES[name], which(name)
         if not path:
-            out[name] = {"available": False, "path": None, "version": None, "detail": f"找不到 {name} 指令（未安裝或不在 PATH）"}
+            out[name] = {"installed": False, "available": False, "path": None, "version": None,
+                         "detail": f"{label} 未安裝：{INSTALL_HELP[name]}"}
             continue
-        try:
-            r = run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
-                    errors="replace", timeout=30)
-            ver = (r.stdout or r.stderr).strip().splitlines()[0] if (r.stdout or r.stderr).strip() else ""
-            ok = r.returncode == 0
-            out[name] = {"available": ok, "path": path, "version": ver or None,
-                         "detail": f"{name} {ver}" if ok else f"{name} --version 失敗（exit={r.returncode}）"}
-        except (OSError, subprocess.TimeoutExpired) as e:
-            out[name] = {"available": False, "path": path, "version": None, "detail": f"{name} --version 無法執行：{e}"}
+        r = _probe(run, [path, "--version"])
+        text = (r.stdout or r.stderr or "").strip() if r else ""
+        ver = text.splitlines()[0] if text else None
+        if r is None or r.returncode != 0:
+            out[name] = {"installed": True, "available": False, "path": path, "version": ver,
+                         "detail": f"{label} 已安裝但無法執行：重新安裝後按「重新檢查」"}
+            continue
+        ok = _logged_in(_probe(run, [path, *LOGIN[name]]))
+        out[name] = {"installed": True, "available": ok, "path": path, "version": ver,
+                     "detail": f"{label}（{ver}）：可以使用" if ok else f"{label} 已安裝但尚未登入：{LOGIN_HELP}"}
     return out
 
 
-def _pick(which, run):
-    found = detect(run)
-    order = [which] if which else list(AGENTS)
-    for name in order:
-        if found.get(name, {}).get("available"):
-            return name, found[name]["path"]
-    return None, "；".join(found[n]["detail"] for n in order if n in found)
+def _candidates(which, run):
+    """指定的 Agent 只用它（失敗不改用另一家）；自動選擇依序列出所有可用的。回傳 ([(名稱, 路徑)], 不可用的說明)。"""
+    names = [which] if which else list(AGENTS)
+    found = detect(run, names=names)
+    return [(n, found[n]["path"]) for n in names if found[n]["available"]], "；".join(found[n]["detail"] for n in names)
 
 
-UNSAFE = set('&|<>^%"' + chr(13) + chr(10))  # npm 安裝的 claude／codex 是 .cmd，argv 會經過 cmd.exe 解析
-
-
-def command(agent, exe, cwd, write_file=None):
-    """非互動指令；提示一律走 stdin（不放 argv：.cmd 經過 cmd.exe，換行會截斷、& | % 會被當成指令）。Claude：只允許讀檔與寫入指定的一個檔（--allowedTools 的路徑規則）、拒絕 Bash 與 NotebookEdit；
-    檔案權限檢查只認 Edit(路徑)，Write(路徑) 會被忽略（結束碼 0 卻沒寫檔），所以用 Edit 規則放行寫檔。
-    Codex：唯讀沙箱（只要它輸出文字時）或 workspace-write 沙箱、工作目錄限定為圖片所在資料夾。不用略過權限檢查的旗標。"""
+def command(agent, exe, cwd, image=None, model=None):
+    """非互動、只讀的指令；提示一律走 stdin（不放 argv：.cmd 經過 cmd.exe，換行會截斷、& | % 會被當成指令）。
+    Claude：只允許 Read，拒絕寫檔與 Bash。Codex：唯讀沙箱，圖片以附件交給它。不用略過權限檢查的旗標。"""
     if agent == "claude":
-        tools = ["Read"] + ([f"Edit({Path(write_file).as_posix()})"] if write_file else [])
-        return [exe, "-p", "--allowedTools", *tools, "--disallowedTools", "Bash", "NotebookEdit",
-                "--permission-mode", "dontAsk", "--add-dir", str(cwd)]
-    return [exe, "exec", "--skip-git-repo-check", "-C", str(cwd),
-            "--sandbox", "workspace-write" if write_file else "read-only", "-"]
+        return [exe, "-p", "--allowedTools", "Read", "--disallowedTools", "Bash", "Edit", "Write", "NotebookEdit",
+                "--permission-mode", "dontAsk", "--add-dir", str(cwd), *(["--model", model] if model else [])]
+    return [exe, "exec", *(["-i", str(image)] if image else []), "--skip-git-repo-check", "-C", str(cwd),
+            "--sandbox", "read-only", *(["-m", model] if model else []), "-"]
 
 
-def _call(agent, exe, prompt, cwd, write_file, timeout, run):
-    for path in (cwd, write_file):
-        if path and UNSAFE & set(str(path)):
-            return None, (f"路徑含有 & | < > ^ % \" 或換行，無法安全交給 {agent}：{path}。"
-                          "請把圖片移到檔名與資料夾名稱單純的位置後重試")
+def _unsafe(*paths):
+    bad = next((p for p in paths if p and UNSAFE & set(str(p))), None)
+    return (f"圖片的檔名或資料夾名稱含有 & | < > ^ % \" 等符號，無法安全交給 AI：{Path(bad).name}。"
+            "請把圖片移到名稱單純的資料夾後重試") if bad else None
+
+
+def _call(agent, exe, prompt, cwd, timeout, run, image=None, model=None):
+    """回傳 (標準輸出, 錯誤說明, 給進階紀錄的細節)；逾時丟 _Timeout（逾時不自動重試，交給使用者決定）。"""
     try:
-        # 提示從 stdin 送入並關閉：CLI 不會等輸入而卡住
-        r = run(command(agent, exe, cwd, write_file), input=prompt, cwd=str(cwd), capture_output=True,
-                text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        r = run(command(agent, exe, cwd, image, model), input=prompt, cwd=str(cwd), capture_output=True,
+                text=True, encoding="utf-8", errors="replace", timeout=timeout, **NO_WINDOW)
     except subprocess.TimeoutExpired:
-        return None, f"{agent} 超過 {timeout} 秒沒有完成"
+        raise _Timeout(f"{NAMES[agent]} 超過 {timeout} 秒沒有完成，已停止；專案沒有變更") from None
     except OSError as e:
-        return None, f"{agent} 無法執行：{e}"
+        return "", f"{NAMES[agent]} 無法執行", str(e)
+    tail = "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-5:])
     if r.returncode != 0:
-        return None, f"{agent} 結束碼 {r.returncode}：{(r.stderr or r.stdout).strip()[-500:]}"
-    return r, None
+        return "", f"{NAMES[agent]} 執行失敗", f"exit={r.returncode}\n{tail}"
+    return r.stdout or "", None, tail
 
 
-def make_parts(image, workdir=None, hint="", which=None, timeout=600, run=subprocess.run):
+def _check(image, doc):
+    """在暫存資料夾以核心 analyze 驗證（不動工作目錄與圖片旁的舊檔）。通過回 None，否則回白話原因。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        cand = Path(tmp) / "candidate.parts.json"
+        save_json(cand, doc)
+        try:
+            a = analyze(image, Path(tmp) / "wd", parts_path=cand)
+        except C2SError as e:
+            return f"AI 給的部件設定沒有通過檢查：{e}"
+    if a["status"] == "ok":
+        return None
+    if a["status"] == "unsupported":
+        return f"這張圖超出支援範圍：{a['reason']}"
+    reasons = a.get("parts_errors") or [f"缺少必要部件：{'、'.join(a.get('missing_required') or []) or '（未列出）'}"]
+    return "AI 給的部件設定沒有通過檢查：" + "；".join(reasons)
+
+
+def _save_parts(image, target, doc, workdir, result):
+    """寫 <圖片>.parts.json（核心與 CLI 認的正式來源）。重新解析時保留工作目錄已調整的動畫參數。"""
+    wd = Path(workdir) if workdir else Path(service.new_project(image)["workdir"])
+    try:
+        cur = load_json(wd / "parts.json").get("motion_overrides") if (wd / "parts.json").is_file() else None
+    except (OSError, ValueError, AttributeError):
+        cur = None
+    if cur and "motion_overrides" not in doc:
+        doc = {**doc, "motion_overrides": cur}
+    try:
+        save_json(target, doc)
+    except OSError:
+        return {**result, "status": "FAIL", "message": "部件設定無法存到圖片所在的資料夾（可能是唯讀）",
+                "next": "把圖片複製到「文件」等可以寫入的資料夾後重試"}
+    return {**result, "status": "ok", "parts_file": str(target), "workdir": str(wd)}
+
+
+def make_parts(image, workdir=None, hint="", which=None, timeout=600, run=subprocess.run, model=None, retries=0,
+               refresh=False):
+    """請 Agent 看圖輸出 parts.json 內容 → 核心驗證 → 寫 <圖片>.parts.json 並存入解析快取。
+    which：None＝自動（依序嘗試可用的）；指定時只用它。refresh＝重新解析（略過快取）。
+    回傳含 agent_calls（這次呼叫 Agent 的次數，含失敗重試）、cache（hit／miss）、agent。"""
     image = Path(image).resolve()
     target = image.with_name(image.stem + ".parts.json")
-    agent, exe = _pick(which, run)
-    if not agent:
-        return {"status": "BLOCKED", "message": f"沒有可用的 Agent：{exe}", "next": "安裝並登入 Claude Code 或 Codex，或手動提供 parts.json"}
+    base = {"agent": None, "agent_calls": 0, "cache": "miss"}
+    bad = _unsafe(image)
+    if bad:
+        return {**base, "status": "FAIL", "message": bad, "next": "移動圖片後重試"}
     try:
         with Image.open(image) as im:
             width, height = im.size
-    except OSError as e:
-        return {"status": "FAIL", "message": f"無法讀取圖片：{e}", "next": "確認檔案是 PNG 或 JPG"}
-    prompt = PARTS_PROMPT.format(image=image, width=width, height=height, target=target,
+    except OSError:
+        return {**base, "status": "FAIL", "message": "無法讀取這張圖片", "next": "確認檔案是 PNG 或 JPG"}
+    key = service.analysis_key(image, which or "auto", model, PROMPT_VERSION, hint)
+    doc = None if refresh else service.cache_get(key)
+    if doc is not None:
+        return _save_parts(image, target, doc, workdir, {**base, "cache": "hit",
+                                                         "message": "這張圖分析過了：沿用上次的結果，沒有呼叫 AI"})
+    order, why = _candidates(which, run)
+    if not order:
+        return {**base, "status": "BLOCKED", "message": f"沒有可用的 AI：{why}",
+                "next": "到「AI 設定」檢查，或改為提供這張圖的部件設定檔（<圖名>.parts.json）"}
+    prompt = PARTS_PROMPT.format(image=image, width=width, height=height,
                                  hint=f"使用者補充：{hint}" if hint else "", spec=parts_format())
-    stamp = lambda: (target.stat().st_mtime_ns, target.read_bytes()) if target.is_file() else None
-    before = stamp()  # 圖片旁已有舊的 parts.json 時，Agent 沒寫（結束碼 0）不能當成功
-    r, err = _call(agent, exe, prompt, image.parent, target, timeout, run)
-    if err:
-        return {"status": "FAIL", "message": err, "next": "重試一次，或手動提供 parts.json", "agent": agent}
-    if not target.is_file() or stamp() == before:
-        tail = "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-5:])
-        return {"status": "FAIL", "message": f"{agent} 沒有寫出 {target.name}" + (f"：\n{tail}" if tail else ""),
-                "next": "重試一次，或手動提供 parts.json", "agent": agent}
-    wd = Path(workdir) if workdir else Path(service.new_project(image)["workdir"])
-    try:
-        a = analyze(image, wd)
-    except C2SError as e:
-        return {"status": "FAIL", "message": f"parts.json 驗證失敗：{e}", "next": "重試一次，或手動修正 parts.json",
-                "agent": agent, "parts_file": str(target)}
-    if a["status"] != "ok":
-        reasons = a.get("parts_errors") or [f"缺少必要部件：{', '.join(a.get('missing_required', []))}"] or [a.get("reason", "")]
-        return {"status": "FAIL", "message": "parts.json 驗證失敗：" + "；".join(reasons), "next": "重試一次，或手動修正 parts.json",
-                "agent": agent, "parts_file": str(target)}
-    return {"status": "ok", "message": f"{agent} 已寫出 {target.name} 並通過檢查", "agent": agent, "parts_file": str(target),
-            "workdir": str(wd)}
+    calls, problem, detail = 0, "", ""
+    for name, exe in order:
+        for _ in range(1 + retries):
+            calls += 1
+            try:
+                out, problem, detail = _call(name, exe, prompt, image.parent, timeout, run, image, model)
+            except _Timeout as e:
+                return {**base, "status": "FAIL", "message": str(e), "next": "按「重試」再試一次，或到「AI 設定」把等待上限調長",
+                        "agent": name, "agent_calls": calls}
+            if problem is None:
+                try:
+                    doc = _parse(out)
+                except ValueError:
+                    problem = f"{NAMES[name]} 沒有輸出可用的部件設定"
+                else:
+                    problem = _check(image, doc)
+            if problem is None:
+                service.cache_put(key, doc)
+                return _save_parts(image, target, doc, workdir, {
+                    **base, "agent": name, "agent_calls": calls,
+                    "message": f"{NAMES[name]} 已分析完成並通過檢查" + (f"（呼叫 {calls} 次，含失敗重試）" if calls > 1 else "")})
+    return {**base, "status": "FAIL", "message": problem, "next": "按「重試」再試一次，或改為提供 parts.json",
+            "agent": name, "agent_calls": calls, "detail": detail}
 
 
 def _parse(text):
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
+    """第一個 { 開始的那一個 JSON 物件（後面附帶的說明文字、程式碼框不影響）。"""
+    text = text or ""
+    start = text.find("{")
+    if start < 0:
         raise ValueError("沒有 JSON")
-    data = json.loads(m.group(0))
+    try:
+        data, _end = json.JSONDecoder().raw_decode(text, start)
+    except json.JSONDecodeError as e:
+        raise ValueError(str(e)) from None
     if not isinstance(data, dict):
         raise ValueError("不是物件")
     return data
 
 
-def adjust_motion(workdir, text, which=None, timeout=300, run=subprocess.run, motion=None):
-    """motion：使用者在介面選取的動畫；需求沒有點名其他動畫時只改這一段。"""
+def adjust_motion(workdir, text, which=None, timeout=300, run=subprocess.run, motion=None, model=None, retries=0):
+    """motion：使用者在介面選取的動畫；需求沒有點名其他動畫時只改這一段。參數一次寫入（service.set_params）。"""
     wd = Path(workdir)
     if motion:
         text = f"（目前選取的動畫：{motion}；需求沒有點名其他動畫時只調整 {motion}）{text}"
-    agent, exe = _pick(which, run)
-    if not agent:
-        return {"status": "BLOCKED", "message": f"沒有可用的 Agent：{exe}", "next": "安裝並登入 Claude Code 或 Codex，或直接拉滑桿"}
+    order, why = _candidates(which, run)
+    if not order:
+        return {"status": "BLOCKED", "message": f"沒有可用的 AI：{why}", "next": "到「AI 設定」檢查，或直接拉滑桿", "agent_calls": 0}
     current = service.get_params(wd)
     prompt = MOTION_PROMPT.format(motions="、".join(current), current=json.dumps(current, ensure_ascii=False), text=text)
-    r, err = _call(agent, exe, prompt, wd, None, timeout, run)
-    if err:
-        return {"status": "FAIL", "message": err, "next": "重試一次，或直接拉滑桿", "agent": agent}
-    try:
-        data = _parse(r.stdout)
-    except ValueError as e:
-        return {"status": "FAIL", "message": f"{agent} 的輸出不是預期的 JSON（{e}）", "next": "換個說法再試，或直接拉滑桿", "agent": agent}
-    changes = []
-    for motion, table in data.items():
-        if motion not in current or not isinstance(table, dict):
-            continue
-        for name, value in table.items():
-            if name in service.PARAMS and isinstance(value, (int, float)) and not isinstance(value, bool):
-                r = service.set_param(wd, motion, name, value)
-                if r["status"] != "ok":
-                    return {**r, "agent": agent, "changes": changes}
-                changes.append({"motion": motion, "name": name, "value": r["params"][motion][name]})
-    if not changes:
-        return {"status": "FAIL", "message": f"{agent} 沒有給出可用的參數", "next": "換個說法再試，或直接拉滑桿", "agent": agent}
-    return {"status": "ok", "message": f"已更新 {len(changes)} 個參數，按「套用」重算動畫", "agent": agent, "changes": changes,
-            "params": service.get_params(wd)}
+    calls, problem = 0, ""
+    for name, exe in order:
+        for _ in range(1 + retries):
+            calls += 1
+            try:
+                out, problem, _detail = _call(name, exe, prompt, wd, timeout, run, model=model)
+            except _Timeout as e:
+                return {"status": "FAIL", "message": str(e), "next": "按「重試」再試一次，或直接拉滑桿", "agent": name, "agent_calls": calls}
+            if problem is None:
+                try:
+                    data = _parse(out)
+                except ValueError:
+                    problem = f"{NAMES[name]} 的回覆看不懂"
+                    continue
+                changes = {m: {k: v for k, v in table.items() if k in service.PARAMS and isinstance(v, (int, float))
+                               and not isinstance(v, bool)}
+                           for m, table in data.items() if m in current and isinstance(table, dict)}
+                changes = {m: t for m, t in changes.items() if t}
+                if not changes:
+                    problem = f"{NAMES[name]} 沒有給出可用的參數"
+                    continue
+                res = service.set_params(wd, changes)
+                if res["status"] != "ok":
+                    return {**res, "agent": name, "agent_calls": calls}
+                done = [{"motion": m, "name": k, "value": res["params"][m][k]} for m, t in changes.items() for k in t]
+                return {"status": "ok", "message": f"已更新 {len(done)} 個參數", "agent": name, "agent_calls": calls,
+                        "changes": done, "params": res["params"]}
+    return {"status": "FAIL", "message": problem, "next": "換個說法再試，或直接拉滑桿", "agent": name, "agent_calls": calls}

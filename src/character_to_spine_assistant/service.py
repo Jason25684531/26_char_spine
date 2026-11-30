@@ -3,6 +3,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -17,7 +18,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from character_to_spine import C2SError, NeedsInput, exclusive, load_json, pipeline, save_json, seethrough, spine38_runtime, viewer_bridge
+from character_to_spine import C2SError, NeedsInput, __version__, exclusive, load_json, pipeline, save_json, seethrough, spine38_runtime, viewer_bridge
 from character_to_spine.animation_builder import MOTIONS, build_animations, duration
 from character_to_spine.doctor import doctor, shared_runtime
 from character_to_spine.exposure import expose
@@ -188,7 +189,9 @@ def _config():
 def recent():
     """設定檔是外部資料：缺 workdir、格式不對或資料夾已不存在的項目略過。"""
     rows = _config().get("recent", [])
-    return [r for r in rows if isinstance(rows, list) and isinstance(r, dict) and isinstance(r.get("workdir"), str)
+    if not isinstance(rows, list):
+        return []
+    return [r for r in rows if isinstance(r, dict) and isinstance(r.get("workdir"), str)
             and r["workdir"] and Path(r["workdir"]).is_dir()]
 
 
@@ -215,6 +218,8 @@ def _apply_tools():
 def set_tool_paths(java=None, viewer_jar=None):
     if java and not Path(java).is_file():
         return {"status": "FAIL", "message": f"找不到 Java：{java}", "next": "指定 java.exe 或 javaw.exe 的完整路徑"}
+    if viewer_jar and not Path(viewer_jar).is_file():
+        return {"status": "FAIL", "message": f"找不到這個檔案：{Path(viewer_jar).name}", "next": "重新選擇官方 skeletonViewer-3.8.99.jar，或按「下載並安裝 Viewer／Java」"}
     if viewer_jar and spine38_runtime._sha256(viewer_jar) != spine38_runtime.VIEWER_SHA256:
         return {"status": "FAIL", "message": f"{viewer_jar} 不是官方 Skeleton Viewer 3.8.99（SHA-256 不符）",
                 "next": "改用官方原始檔，或按「下載並安裝」"}
@@ -228,13 +233,18 @@ def set_tool_paths(java=None, viewer_jar=None):
     return {"status": "ok", "message": "已設定工具路徑", "tools": tools}
 
 
+def _output_root():
+    """沒選過時固定在使用者的「文件」底下，不隨 Assistant 啟動時的目前資料夾改變。"""
+    return Path(_config().get("out_root") or Path.home() / "Documents" / "Character-to-Spine")
+
+
 def out_root(path=None):
-    """新專案的輸出位置（使用者在介面選的）。給 path 時記下來；回傳目前的值（None＝./output）。"""
-    cfg = _config()
+    """新專案的輸出位置（使用者在介面選的）。給 path 時記下來；回傳目前的值。"""
     if path:
+        cfg = _config()
         cfg["out_root"] = str(Path(path).resolve())
         save_json(_config_path(), cfg)
-    return cfg.get("out_root")
+    return str(_output_root())
 
 
 # ---------- 專案 ----------
@@ -264,7 +274,7 @@ def new_project(image, out_root=None):
     image = Path(image)
     if not image.is_file():
         return {"status": "FAIL", "message": f"找不到圖片：{image}", "next": "選擇 PNG 或 JPG 角色圖"}
-    wd = Path(out_root).resolve() / image.stem if out_root else pipeline.resolve_workdir(image)
+    wd = Path(out_root or _output_root()).resolve() / image.stem
     wd.mkdir(parents=True, exist_ok=True)
     remember(wd, image.resolve())
     return {"status": "ok", "message": f"工作目錄：{wd}", "workdir": str(wd), "image": str(image.resolve())}
@@ -347,6 +357,31 @@ def set_param(workdir, motion, name, value):
         _write_overrides(wd, ov)
     return {"status": "ok", "message": f"{motion} 的{spec['label']}" + ("已還原預設" if value is None else f"設為 {table[name]}"),
             "params": get_params(wd)}
+
+
+@_safe
+def set_params(workdir, changes):
+    """批次套用：changes＝{motion: {name: 數值或 None（回到預設）}}，數值夾在範圍內，一次寫入 parts.json；不重算動畫。"""
+    wd = Path(workdir)
+    bad = [f"{m}.{n}" for m, t in changes.items() for n in t if m not in MOTIONS or n not in PARAMS]
+    if bad:
+        return {"status": "FAIL", "message": f"不支援的參數：{'、'.join(bad)}", "next": "重新開啟專案後再調整"}
+    if not (wd / "parts.json").exists():
+        return {"status": "needs_input", "message": "還沒有部件設定，無法調整參數", "next": "先按「一鍵生成角色」"}
+    with _lock(wd):
+        ov = load_json(wd / "parts.json").get("motion_overrides", {})
+        for motion, table in changes.items():
+            cur = ov.setdefault(motion, {})
+            for name, value in table.items():
+                spec = PARAMS[name]
+                if value is None:
+                    cur.pop(name, None)
+                else:
+                    cur[name] = round(min(spec["max"], max(spec["min"], float(value))), 3)
+            if not cur:
+                ov.pop(motion)
+        _write_overrides(wd, ov)
+    return {"status": "ok", "message": f"已寫入 {sum(map(len, changes.values()))} 項參數", "params": get_params(wd)}
 
 
 # ---------- 工作 ----------
@@ -660,7 +695,7 @@ def environment(out_root=None):
     _apply_tools()
     checks = [{**c, "fix": APP_FIX.get(c["name"], "請先安裝並登入 Claude Code，再回到這裡按「重新檢查」") if c.get("fix") else ""}
               for c in doctor()]
-    root = Path(out_root or "output").resolve()
+    root = Path(out_root or _output_root()).resolve()
     try:
         root.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=root):
@@ -672,17 +707,22 @@ def environment(out_root=None):
 
 
 def _download(url, dest, progress=None, stage="download"):
+    """沒有網路是常見的使用者狀況：一律轉成白話的 C2SError，不當成未預期的錯誤。"""
     try:
         _urlopen_to(url, dest, progress, stage)
     except urllib.error.URLError as e:
         if not isinstance(e.reason, ssl.SSLCertVerificationError):
-            raise
+            raise C2SError(NO_NETWORK) from None
         # Python 內建的憑證庫在部分機器上判定官方網站憑證過期（實測 OpenSSL 3.0.16）；改用 Windows 內建 curl（系統憑證庫）。
         # 檔案完整性仍由呼叫端的釘選 SHA-256 把關。
         if progress:
             progress(stage, None, "改用 Windows 系統憑證下載中")
-        subprocess.run(["curl.exe", "-sSfL", "--max-time", "600", "-o", str(dest), url], check=True,
-                       capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        r = subprocess.run(["curl.exe", "-sSfL", "--max-time", "600", "-o", str(dest), url],
+                           capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode != 0:
+            raise C2SError(NO_NETWORK) from None
+    except (TimeoutError, ConnectionError):
+        raise C2SError(NO_NETWORK) from None
 
 
 def _urlopen_to(url, dest, progress, stage):
@@ -733,3 +773,169 @@ def install_viewer(progress=None, cancelled=None):
         zpath.unlink()
         done.append(str(base / "java" / JRE_NAME))
     return {"status": "ok", "message": "Skeleton Viewer 與 Java 已就緒", "installed": done}
+
+
+# ---------- AI Provider 設定與送圖同意（只存選擇，不存任何憑證） ----------
+
+PROVIDERS = {"auto": "自動選擇", "claude": "Claude Code", "codex": "Codex"}
+AI_DEFAULTS = {"provider": "auto", "timeout": 600, "retries": 1, "model": ""}
+AI_LIMITS = {"timeout": (30, 3600), "retries": (0, 5)}
+MODEL_NAME = re.compile(r"[A-Za-z0-9._:\[\]-]{0,80}")  # 原樣放進 CLI 參數：只允許模型名稱會用到的字元
+
+
+def _int_in(v, key):
+    lo, hi = AI_LIMITS[key]
+    return isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
+
+
+def provider_settings():
+    """設定檔是外部資料：不合法的值改用預設。"""
+    raw = _config().get("ai")
+    raw = raw if isinstance(raw, dict) else {}
+    out = dict(AI_DEFAULTS)
+    if raw.get("provider") in PROVIDERS:
+        out["provider"] = raw["provider"]
+    out.update({k: raw[k] for k in AI_LIMITS if _int_in(raw.get(k), k)})
+    if isinstance(raw.get("model"), str) and MODEL_NAME.fullmatch(raw["model"]):
+        out["model"] = raw["model"]
+    return out
+
+
+@_safe
+def save_provider_settings(provider="auto", timeout=600, retries=1, model=""):
+    model = (model or "").strip()
+    if provider not in PROVIDERS:
+        return {"status": "FAIL", "message": "請從清單選擇 AI", "next": "選「自動選擇」、Claude Code 或 Codex"}
+    for key, v in (("timeout", timeout), ("retries", retries)):
+        if not _int_in(v, key):
+            lo, hi = AI_LIMITS[key]
+            return {"status": "FAIL", "message": f"{'等待上限' if key == 'timeout' else '重試次數'}要在 {lo}～{hi} 之間",
+                    "next": "修改後再儲存"}
+    if not MODEL_NAME.fullmatch(model):
+        return {"status": "FAIL", "message": "模型名稱只能有英文字母、數字與 . _ - : [ ]", "next": "留空即使用該 AI 的預設模型"}
+    cfg = _config()
+    cfg["ai"] = {"provider": provider, "timeout": timeout, "retries": retries, "model": model}
+    save_json(_config_path(), cfg)
+    return {"status": "ok", "message": "已儲存 AI 設定", "settings": provider_settings()}
+
+
+def consented(agents):
+    """使用者是否同意過把圖片交給這些 Agent（送往它們的雲端服務）。"""
+    given = _config().get("image_consent")
+    return set(agents) <= set(given if isinstance(given, list) else [])
+
+
+def give_consent(agents):
+    cfg = _config()
+    given = cfg.get("image_consent")
+    cfg["image_consent"] = sorted(set(given if isinstance(given, list) else []) | set(agents))
+    save_json(_config_path(), cfg)
+
+
+# ---------- 解析快取（只存通過核心驗證的 Agent 解析結果） ----------
+
+PARTS_SCHEMA_VERSION = 1  # 與 analyzer 寫出的 parts.json "version" 相同
+
+
+def _cache_file(key):
+    return _config_path().parent / "analysis_cache" / f"{key}.json"
+
+
+def analysis_key(image, provider, model, prompt_version, settings=""):
+    """圖片內容 SHA-256＋寬高＋分析設定＋提示版本＋Provider＋模型＋parts.json 格式版本＋分析演算法版本（核心版本）。"""
+    data = Path(image).read_bytes()
+    with Image.open(image) as im:
+        size = list(im.size)
+    raw = json.dumps([hashlib.sha256(data).hexdigest(), size, settings, prompt_version, provider, model or "",
+                      PARTS_SCHEMA_VERSION, __version__], ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def cache_get(key):
+    try:
+        doc = load_json(_cache_file(key)).get("parts")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def cache_put(key, doc):
+    save_json(_cache_file(key), {"time": datetime.now().isoformat(timespec="seconds"), "parts": doc})
+
+
+# ---------- 給美術看的白話訊息 ----------
+
+UNEXPECTED = "發生未預期的問題，這次操作沒有完成"
+UNEXPECTED_NEXT = "再試一次；一直發生時，展開「進階紀錄」把內容提供給技術人員"
+NO_NETWORK = "無法連線到下載網站：請確認網路連線後，再按「下載並安裝 Viewer／Java」"
+STATUS_WORD = {"FAIL": "未通過", "BLOCKED": "需要處理", "NOT_TESTED": "這次沒有檢查", "PASS": "通過"}
+REGEN = "按「一鍵生成角色」重新產生"
+APPLY = "按「套用參數並同步 Viewer」"
+# 品質檢查項目 → (部位, 問題, 建議怎麼做)；建議只指向介面上有的按鈕與滑桿
+CHECK_TEXT = {
+    "bones": ("骨架", "骨架結構不完整", REGEN),
+    "slots": ("圖層", "有圖層沒有接到骨架上", REGEN),
+    "image_references": ("部件圖片", "有部件圖片遺失、尺寸不符或是空白", "在部件清單選取它後按「局部補圖」換一張，或" + REGEN),
+    "animations": ("動畫", "動畫長度不夠（例如 Happy 太短）", "把「動畫速度」調低後" + APPLY),
+    "setup_pose": ("整體", "預設姿勢和原圖對不齊", REGEN),
+    "manual_repairs": ("部件", "有部件需要人工補畫", "補畫好後，在部件清單選取它並按「局部補圖」換上"),
+    "visual_review": ("補圖", "AI 補的圖還沒有人確認過", "在 Viewer 看一下補圖是否自然；不自然時按「局部補圖」換掉"),
+    "exposure_scope": ("被遮住的地方", "動作改了以後，被遮住的地方露出來但還沒補好", APPLY + "重新計算"),
+    "layer_cleanliness": ("部件邊緣", "邊緣有零碎雜點或半透明殘邊", "在部件清單選取它後按「局部補圖」換上乾淨的圖"),
+    "absent_parts": ("部件", "畫面上看不到這些部位，它們不會動", "不需處理；要讓它動，補畫後按「局部補圖」"),
+    "animation_quality": ("動畫", "動作時出現破洞、縫隙或腳沉進地面", "把「動作幅度」調小後" + APPLY),
+    "seams": ("部件交界", "部件交界處有細縫", "把「動作幅度」調小後" + APPLY),
+    "spine_import": ("Spine 專案檔", "這台電腦的 Spine 無法自動匯入（例如試用版）", "不影響預覽與匯出；需要 .spine 檔時用 Spine 正式版開啟匯出的檔案"),
+    "spine_roundtrip": ("Spine 專案檔", "沒有 .spine 檔可以來回比對", "不影響預覽與匯出"),
+    "spine_editable": ("Spine 專案檔", "需要在 Spine 裡開啟確認可以編輯", "不影響預覽與匯出；交付前在 Spine 開啟看一次"),
+    "viewer.json_3_8": ("輸出檔", "輸出的不是 Spine 3.8 格式", REGEN),
+    "viewer.runtime_parse": ("輸出檔", "預覽程式讀不了輸出的檔案", REGEN),
+    "viewer.atlas": ("貼圖", "貼圖和部件對不上", APPLY + "重新輸出"),
+    "viewer.pages": ("貼圖", "貼圖檔損壞", APPLY + "重新輸出"),
+    "viewer.viewer": ("預覽程式", "找不到 Java 或 Skeleton Viewer", "按「環境設定」下載安裝"),
+}
+PART_WORDS = {"head": "頭", "hair": "頭髮", "bang": "瀏海", "face": "臉", "eye": "眼睛", "ear": "耳朵", "neck": "脖子",
+              "body": "身體", "torso": "身體", "chest": "胸口", "arm": "手臂", "hand": "手", "leg": "腿", "foot": "腳",
+              "shoe": "鞋子", "hat": "帽子", "tail": "尾巴", "wing": "翅膀", "skirt": "裙子", "coat": "外套",
+              "cape": "披風", "weapon": "武器", "staff": "法杖", "shadow": "影子"}
+_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\)[^\s：；，。（）「」'\"]*")  # shortcut: 路徑含空白時只截到空白前；遇到再改
+_EXC = re.compile(r"\b(?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception)\b:?\s*")
+
+
+def part_label(name):
+    """arm_l → 左手臂（arm_l）；認不出來的部件名稱原樣回傳。"""
+    words = name.lower().split("_")
+    base = next((PART_WORDS[w] for w in words if w in PART_WORDS), None)
+    side = {"l": "左", "r": "右"}.get(words[-1], "") if len(words) > 1 else ""
+    return f"{side}{base}（{name}）" if base else name
+
+
+def _code(code):
+    return re.compile(rf"(?<![A-Za-z0-9_.]){re.escape(code)}(?![A-Za-z0-9_.])")
+
+
+def plain(text):
+    """主畫面的最後一道防線：去掉含命令列指令或 Traceback 的子句，路徑只留檔名，去掉例外名稱，檢查代號換成白話。"""
+    clauses = re.split(r"(?<=[；。，\n])", str(text or ""))
+    text = "".join(c for c in clauses if "c2s " not in c and "Traceback" not in c).rstrip("；，、 \n")
+    text = _PATH.sub(lambda m: Path(m.group(0).rstrip("\\/")).name or m.group(0), text)
+    text = _EXC.sub("", text)
+    for code, (_where, problem, _do) in CHECK_TEXT.items():
+        text = _code(code).sub(problem, text)
+    for st, word in STATUS_WORD.items():
+        text = _code(st).sub(word, text)
+    return text
+
+
+def explain_checks(checks, parts=()):
+    """品質檢查中 FAIL／BLOCKED 的項目 → [{check, status, part, problem, action, text}]，text 是「哪個部位：什麼問題。建議：怎麼做」。"""
+    out = []
+    for c in checks:
+        if c.get("status") not in ("FAIL", "BLOCKED"):
+            continue
+        where, problem, action = CHECK_TEXT.get(c.get("name"), ("整體", "有一項檢查沒有通過", REGEN))
+        named = [p for p in parts if _code(p).search(str(c.get("detail", "")))]
+        part = "、".join(map(part_label, named)) or where
+        out.append({"check": c.get("name"), "status": c["status"], "part": part, "problem": problem, "action": action,
+                    "text": f"{part}：{problem}。建議：{action}"})
+    return out
