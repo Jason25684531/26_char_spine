@@ -79,6 +79,18 @@ def test_image_change_republishes_atlas_and_touches_json(wd):
     assert ((page[..., 0] == 255) & (page[..., 1] == 0) & (page[..., 2] == 255)).any()
 
 
+def test_animation_only_change_publishes_only_json_and_keeps_pages(wd):
+    """只改動畫：貼圖頁、Atlas、images 內容相同不重寫（修改時間不變），也不能被當成多出來的舊頁刪掉。"""
+    vb.sync(wd)
+    spine = wd / "spine"
+    keep = {p: os.stat(spine / p).st_mtime_ns for p in ("character.png", "character.atlas", "images/p0.png")}
+    (wd / "animations.json").write_text('{"idle": {}, "happy": {}}', encoding="utf-8")
+    r = vb.sync(wd)
+    assert r["status"] == "PASS" and r["published"] == ["character.json"], r
+    assert keep == {p: os.stat(spine / p).st_mtime_ns for p in keep}
+    assert vb.validate(wd)["status"] == "PASS"
+
+
 def test_validation_failure_publishes_nothing(wd, monkeypatch):
     vb.sync(wd)
     before = _digest(wd / "spine")
