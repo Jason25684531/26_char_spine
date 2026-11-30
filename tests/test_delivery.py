@@ -40,7 +40,7 @@ def test_package_from_real_outputs(built, tmp_path):
     with zipfile.ZipFile(out.parent / f"Character-to-Spine-v{__version__}.zip") as z:
         assert f"deliv/03_Characters/02_synth_b/validation_report.json" in z.namelist()
     assert list((char / "preview").glob("*_python_simulation_preview.gif")) and list((char / "layers").glob("*.png"))
-    assert list((out / "02_Skill").glob("character-to-spine-skill-v*.zip"))
+    assert list((out / "02_Skill").glob("character-to-spine-v*.zip"))
     assert (out / "05_Evidence" / "compare.md").read_text(encoding="utf-8") == "# 比較表\n"
 
     # 角色狀態：補圖的有效範圍、預覽是模擬；沒有 .spine 時不放替代檔

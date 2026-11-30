@@ -52,6 +52,12 @@ def _stop(p):
         pass
     p.kill()
     p.wait(30)
+    if sys.platform == "win32":  # 等持鎖行程真的結束：系統在那之後才放鎖，負載高時不是立刻
+        import ctypes
+        h = ctypes.windll.kernel32.OpenProcess(0x00100000, False, p.holder)  # SYNCHRONIZE
+        if h:
+            ctypes.windll.kernel32.WaitForSingleObject(h, 30000)
+            ctypes.windll.kernel32.CloseHandle(h)
 
 
 def test_assistant_holds_cli_write_is_blocked_and_writes_nothing(workcopy, tmp_path, monkeypatch, capsys):
