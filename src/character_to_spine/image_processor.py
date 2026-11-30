@@ -203,26 +203,38 @@ def _repair_risk(rgb, solid, hid, region, deep_above, repair, narrow=False):
     return holdout, float((edge & deep_above).sum() / max(1, edge.sum()))
 
 
-def _apply_override(path, entry, canvas_size):
-    """人工修好的圖層：可以是整張畫布大小（保留原座標），或與自動圖層相同大小。"""
+def _read_override(path, canvas_size):
+    """讀人工修好的圖層。讀不到、整張畫布大小卻全透明、或比畫布大（自動圖層在畫布內，不會比畫布大）的圖，
+    不論切圖結果如何都放不上去：prepare 在拆圖前就先用這裡判定，不用等完整拆圖跑完才失敗。"""
     try:
         img = Image.open(path).convert("RGBA")
     except OSError as e:  # 含 UnidentifiedImageError
         raise C2SError(f"{path} 不是可讀取的圖片：{e}") from e
+    arr = np.array(img)
     if img.size == tuple(canvas_size):
-        arr = np.array(img)
         if not (arr[..., 3] > ALPHA_MIN).any():
             raise C2SError(f"{path} 是全透明的")
+    elif img.size[0] > canvas_size[0] or img.size[1] > canvas_size[1]:
+        raise C2SError(f"{path} 尺寸 {img.size[0]}x{img.size[1]} 比畫布大，無法定位，需要 {canvas_size[0]}x{canvas_size[1]}（整張畫布）"
+                       "或與自動圖層相同的尺寸")
+    return arr
+
+
+def _apply_override(path, entry, canvas_size):
+    """人工修好的圖層：可以是整張畫布大小（保留原座標），或與自動圖層相同大小。"""
+    arr = _read_override(path, canvas_size)
+    size = (arr.shape[1], arr.shape[0])
+    if size == tuple(canvas_size):
         x, y, w, h = _bbox(arr[..., 3] > ALPHA_MIN)
         arr = arr[y:y + h, x:x + w]
         entry.update(x=x, y=y, w=w, h=h)
-    elif "w" in entry and img.size == (entry["w"], entry["h"]):
-        arr = np.array(img)
+    elif "w" in entry and size == (entry["w"], entry["h"]):
+        pass
     else:
         want = f"{canvas_size[0]}x{canvas_size[1]}（整張畫布）"
         if "w" in entry:
             want += f" 或 {entry['w']}x{entry['h']}（與自動圖層相同）"
-        raise C2SError(f"{path} 尺寸 {img.size[0]}x{img.size[1]} 無法定位，需要 {want}")
+        raise C2SError(f"{path} 尺寸 {size[0]}x{size[1]} 無法定位，需要 {want}")
     entry.update(status="replaced", reason=None)
     return arr
 
@@ -470,6 +482,12 @@ def prepare(workdir, only=None, replace=None, generated=None, reference=None, st
     wd = Path(workdir)
     if not (wd / "parts.json").exists():
         return _prepare(workdir, only, replace, generated, reference, strategy, engine, references)
+    if replace and (wd / "source_rgba.png").exists():  # 怎樣都放不上去的替換圖在拆圖前就失敗：不刪報告、不動露出圈狀態、不跑補圖
+        with Image.open(wd / "source_rgba.png") as src:
+            canvas = src.size
+        for png in map(Path, replace.values()):
+            if png.is_file():
+                _read_override(png, canvas)
     odir = overrides_dir(wd, load_json(wd / "parts.json"))
     with exclusive(odir.with_name(odir.name + ".lock"), "這張圖的 overrides（補圖紀錄）"):  # 放在旁邊：被拒絕的操作不建立資料夾
         if replace and (wd / "expose" / "state.json").exists():  # 已裁過露出圈的專案：局部替換只寫被替換的部件
