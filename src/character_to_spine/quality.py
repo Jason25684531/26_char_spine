@@ -22,13 +22,13 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from . import load_json, save_json
+from . import cleanliness, load_json, save_json
 from .animation_builder import build_animations, duration
-from .exposure import drafts, expose, scope_fingerprint
+from .exposure import MAX_SIDE, UNCOVERED_MAX, drafts, expose, rings, scope_fingerprint
 from .image_processor import write_reports
 from .preview import framing, render, warp_slots, world_matrices
 from .rig_builder import NON_BODY, PRESETS
-from .spine_exporter import DEFAULT_SPINE_VERSION, build_skeleton, export
+from .spine_exporter import build_skeleton, export
 
 FPS = 10
 MAX_ROUNDS = 3
@@ -275,11 +275,25 @@ def _seams(ctx, f):
     return {f"{a}+{b}": thin & _near(f, a) & _near(f, b) & covered[a] & covered[b] for a, b in ctx["pairs"]}
 
 
-def seams(workdir, out_dir=None):
+def _image_bbox(ctx, mask):
+    """畫面上的遮罩 → 原圖像素座標的外框 [x, y, 寬, 高]（畫面原點＝原圖的骨架原點）。"""
+    ys, xs = np.nonzero(mask)
+    if not len(xs):
+        return None
+    s, (ox, oy), (mx, my) = ctx["scale"], ctx["origin"], ctx["meta"]["origin"]
+    x0, y0 = (xs.min() - ox) / s + mx, (ys.min() - oy) / s + my
+    return [round(x0), round(y0), max(1, round((xs.max() + 1 - xs.min()) / s)), max(1, round((ys.max() + 1 - ys.min()) / s))]
+
+
+def seams(workdir, out_dir=None, motions=None, parts=None):
     """逐格量每一對部件之間新出現的細縫。值＝透出背景的量（每個像素以 1−不透明度加權）÷ 角色高度，
-    約等於「完全透明、1 px 寬的縫，長度是角色高度的幾倍」。回傳每一對、每段動畫最嚴重的一格（worst），
-    超過 SEAM_MAX 的列在 found；out_dir 有給時另存標出細縫的影格。"""
+    約等於「完全透明、1 px 寬的縫，長度是角色高度的幾倍」。回傳每一對、每段動畫最嚴重的一格（worst，含原圖座標 bbox），
+    超過 SEAM_MAX 的列在 found；out_dir 有給時另存標出細縫的影格。motions／parts：只量這些動畫、含這些部件的部件對。"""
     ctx, skel = _seam_context(workdir)
+    if motions:
+        skel["animations"] = {k: v for k, v in skel["animations"].items() if k in motions}
+    if parts:
+        ctx["pairs"] = [p for p in ctx["pairs"] if set(p) & set(parts)]
     worst = {f"{a}+{b}": {} for a, b in ctx["pairs"]}
     for anim, t in _times(skel):
         f = _frame(ctx, skel, anim, t)
@@ -287,12 +301,103 @@ def seams(workdir, out_dir=None):
         for pair, m in _seams(ctx, f).items():
             v = round(float(light[m].sum()) / ctx["height"], 4)
             if v > worst[pair].get(anim, {"value": -1.0})["value"]:
-                worst[pair][anim] = {"value": v, "t": t}
+                worst[pair][anim] = {"value": v, "t": t, "bbox": _image_bbox(ctx, m)}
     found = [{"kind": "seam", "subject": pair, "anim": anim, **w, "threshold": SEAM_MAX}
              for pair, by in worst.items() for anim, w in by.items() if w["value"] > SEAM_MAX]
     for a in found if out_dir else []:
         a["frame"] = _save_frame(ctx, skel, a, Path(out_dir))
     return {"max_side": SEAM_MAX_SIDE, "threshold": SEAM_MAX, "found": found, "worst": worst}
+
+
+FRAGMENT_FRAC = 0.05  # 沒連到主體、面積低於圖層這個比例的一塊算浮空碎片（DUST_PX 以下的碎屑切圖時已刪掉）
+RESIDUE_GAP = 4  # 半透明像素離不透明主體超過這麼多 px 才算殘影：正常的柔邊在 cleanliness 的 fringe_px 門檻 3.5 px 以內
+RESIDUE_ALPHA = 128
+
+
+def _components(mask, keep):
+    """mask 的 8 連通區塊中 keep(面積, 是否最大) 為真的那些：[(像素數, [x, y, 寬, 高])]。"""
+    n, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), 8)
+    big = int(stats[1:, 4].argmax()) + 1 if n > 1 else 0
+    return [(int(stats[i, 4]), [int(v) for v in stats[i, :4]]) for i in range(1, n) if keep(stats[i, 4], i == big)]
+
+
+def _layer_defects(wd, entries, names):
+    """圖層本身的缺陷（任何動畫都看得到）：浮空碎片與半透明殘影。座標為原圖像素。"""
+    out = []
+    for n in names:
+        e = entries[n]
+        alpha = np.array(Image.open(wd / e["file"]).convert("RGBA"))[..., 3]
+        opaque = alpha > 0
+        limit = FRAGMENT_FRAC * opaque.sum()
+        k = 2 * RESIDUE_GAP + 1
+        near = cv2.dilate((alpha >= RESIDUE_ALPHA).astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool)
+        found = [("fragment", c) for c in _components(opaque, lambda a, biggest: not biggest and a < limit)]
+        found += [("residue", c) for c in _components(opaque & (alpha < RESIDUE_ALPHA) & ~near, lambda a, _: a >= cleanliness.SMALL_MIN)]
+        out += [{"kind": kind, "part": n, "animation": None, "t": None, "px": px, "bbox": [e["x"] + x, e["y"] + y, w, h]}
+                for kind, (px, (x, y, w, h)) in found]
+    return out
+
+
+def _uncovered(wd, meta, entries, skel, names):
+    """動畫會露出、圖層卻沒有內容的地方（例如局部補圖沒有擴大時相鄰部件的露出圈），逐段動畫回報部件與位置。"""
+    canvas, origin, scale = framing(meta, MAX_SIDE)
+    layers = {n: np.array(Image.open(wd / e["file"]).convert("RGBA")) for n, e in entries.items()}
+    hidden = {}
+    for n in names:
+        region = wd / "masks" / f"{n}.repair.png"
+        if region.exists() and entries[n].get("role") != "ground":
+            e, lay = entries[n], layers[n]
+            hidden[n] = (np.array(Image.open(region)) > 0)[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]]
+            hidden[n] = np.pad(hidden[n], [(0, lay.shape[0] - hidden[n].shape[0]), (0, lay.shape[1] - hidden[n].shape[1])])
+    out = []
+    for anim in skel["animations"]:
+        one = {**skel, "animations": {anim: skel["animations"][anim]}}
+        raw = rings(one, layers, hidden, canvas, origin, scale, 0)[1]
+        for n, seen in raw.items():
+            opaque = layers[n][..., 3] > 0
+            bare = seen & ~opaque
+            if bare.sum() > UNCOVERED_MAX * opaque.sum():
+                ys, xs = np.nonzero(bare)
+                e = entries[n]
+                out.append({"kind": "uncovered", "part": n, "animation": anim, "t": None, "px": int(bare.sum()),
+                            "ratio": round(float(bare.sum() / max(1, opaque.sum())), 4),
+                            "bbox": [e["x"] + int(xs.min()), e["y"] + int(ys.min()), int(xs.max() - xs.min()) + 1,
+                                     int(ys.max() - ys.min()) + 1]})
+    return out
+
+
+def check(workdir, parts=None, motions=None, frames=None):
+    """唯讀品質檢查（設計 D5）：量測破洞、關節縫隙、接觸、穿插、遮擋、補圖露出、細縫、浮空碎片、半透明殘影與
+    「露出卻沒有內容」，不寫入工作目錄的任何檔案（frames：細縫影格另存的位置，給 refine 用）。
+    parts／motions 有給時是快速驗證：只看這些部件、與它們相接的部件和這些動畫，結果標示 mode="fast"，
+    不能當作交付驗收；都沒給時是完整驗收（mode="full"）。"""
+    wd = Path(workdir)
+    ctx, skel = _context(wd), build_skeleton(wd)
+    if motions:
+        skel["animations"] = {k: v for k, v in skel["animations"].items() if k in motions}
+    _prepare_context(ctx, skel)
+    names = sorted(ctx["parts"])
+    if parts:
+        f = _frame(ctx, skel, None, 0.0)
+        near = {o for p in parts if p in f["alphas"] for o in f["alphas"] if (_dilated(f, p) & _dilated(f, o)).any()}
+        names = sorted(set(parts) | near)
+        inside = lambda s: bool(set(s.split("+")) & set(names))
+        ctx["joints"] = [j for j in ctx["joints"] if j[0] in names or j[1] in names]
+        ctx["contacts"] = [c for c in ctx["contacts"] if inside("+".join(c))]
+        ctx["intrude_pairs"] = [c for c in ctx["intrude_pairs"] if inside("+".join(c))]
+        ctx["limbs"] = [p for p in ctx["limbs"] if p in names]
+        ctx["exposure_parts"] = [p for p in ctx["exposure_parts"] if p in names]
+    _, anomalies = assess(ctx, skel)
+    seam = seams(wd, frames, motions, names if parts else None)
+    defects = (_layer_defects(wd, ctx["parts"], [n for n in names if n not in ctx["ground"]])
+               + _uncovered(wd, ctx["meta"], ctx["parts"], skel, names))
+    bad = len(anomalies) + len(seam["found"]) + len(defects)
+    out = {"status": "FAIL" if bad else "PASS", "mode": "fast" if parts or motions else "full", "parts": names,
+           "motions": sorted(skel["animations"]), "anomalies": anomalies, "seams": seam, "defects": defects,
+           "message": f"發現 {bad} 個問題" if bad else "沒有發現問題"}
+    if out["mode"] == "fast":
+        out["note"] = "快速驗證：只含指定部件、相接的部件與指定動畫，不能當作交付驗收的結果"
+    return out
 
 
 def attribute(ctx, skel, a):
@@ -391,7 +496,7 @@ def _sync_exposure(wd):
         expose(wd)
 
 
-def refine(workdir, motion="happy", spine_version=None, spine_exe=None):
+def refine(workdir, motion="happy", spine_exe=None):
     """自我修正迴圈。結束時 export 一次（含 Spine CLI 匯入）並寫出 quality/quality_report.json。"""
     wd = Path(workdir)
     qdir = wd / "quality"
@@ -485,17 +590,18 @@ def refine(workdir, motion="happy", spine_version=None, spine_exe=None):
     save_json(wd / "metadata.json", meta)
     write_reports(wd)
 
-    export(wd, spine_version or DEFAULT_SPINE_VERSION, spine_exe)
+    export(wd, spine_exe=spine_exe)
     unresolved = [a for a in final if a["kind"] != "exposure"]
     # 縮小動作（為了別的異常）時被順帶藏起來的遮擋，仍以原設計幅度（第 0 輪）回報：修法是 z，不是動作變小
     seen = {(a["kind"], a["subject"]) for a in unresolved}
     unresolved += [a for a in rounds[0]["anomalies"] if a["kind"] == "occluded" and (a["kind"], a["subject"]) not in seen]
     watch = {e["name"]: e["exposure"] for e in meta["parts"]
              if e.get("exposure") and e["status"] == "auto_repaired"}  # 不可靠、門檻內但有露出：建議目視
+    final_check = check(wd, frames=qdir / "seams")  # 修正後的成品以唯讀檢查量一次（含細縫、碎片、殘影、露出卻沒有內容）
     report = {"fps": FPS, "thresholds": THRESHOLDS, "max_rounds": MAX_ROUNDS, "chosen_round": best["round"],
               "tuning": best["tuning"], "worst": best["worst"], "rounds": rounds, "regrow": regrow, "unresolved": unresolved,
               "downgraded_to_needs_manual": sorted(exposed), "unreliable_exposed_within_threshold": watch,
-              "seams": seams(wd, qdir / "seams")}
+              "seams": final_check.pop("seams"), "check": final_check}
     save_json(qdir / "quality_report.json", report)
     return {"status": "BLOCKED" if unresolved else "PASS", "rounds": len(rounds), "chosen_round": best["round"],
             "tuning": best["tuning"], "unresolved": [f"{a['kind']}:{a['subject']}" for a in unresolved],

@@ -3,7 +3,6 @@ import functools
 import hashlib
 import json
 import os
-import shutil
 import ssl
 import subprocess
 import tempfile
@@ -20,10 +19,12 @@ from PIL import Image
 from character_to_spine import (C2SError, NeedsInput, ProjectBusy, load_json, pipeline, project_lock, save_json, seethrough,
                                 spine38_runtime, viewer_bridge)
 from character_to_spine.animation_builder import MOTIONS, build_animations, duration
+from character_to_spine.deliver import deliver
 from character_to_spine.doctor import doctor, shared_runtime
 from character_to_spine.exposure import expose
 from character_to_spine.gen_repair import overrides_dir
 from character_to_spine.image_processor import composite, prepare
+from character_to_spine.quality import check as quality_check
 from character_to_spine.spine_exporter import export
 from character_to_spine.validator import HAPPY_MIN_SECONDS, validate
 
@@ -46,6 +47,10 @@ JRE_SHA256 = "739d8f2fd286dc2736d55cc8c9260980baefd275ad48cda242335bb0f08e0795"
 
 class _Busy(Exception):
     pass
+
+
+class _Cancelled(Exception):
+    """一鍵生成在這個階段開始前被取消。"""
 
 
 def _safe(fn):
@@ -466,21 +471,32 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
     if cancelled and cancelled():
         return {"status": "cancelled", "message": "已取消，尚未開始", "done": []}
     note = ""
-    with _lock(wd):
+    names = [n for n, _ in pipeline.STAGES]
+
+    def before_stage(name):  # 階段之間：回報進度、檢查取消
+        if cancelled and cancelled():
+            raise _Cancelled(name)
         if progress:
-            progress("analyze", 0.0, "產生中：分析、拆圖、骨架、動畫、輸出、驗證")
-        # shortcut: pipeline.run 是一次呼叫，取消只在開始前生效；要逐階段取消需 pipeline 提供階段回呼
-        snap, old_files = (_snapshot(wd), _published_files(wd)) if viewer else ({}, {})  # 見 _fix_history
+            progress(name, 0.95 * names.index(name) / len(names), f"產生中：{name}")
+    with _lock(wd):
+        snap, old_files = _snapshot(wd), _published_files(wd)  # 取消時還原；同步後修正 history（_fix_history）
         try:
-            r = pipeline.run(image, ",".join(motions), workdir=wd, resume=True, engine=engine, viewer=False)
-        except seethrough.ResourceShort as e:
-            if engine != "auto":
-                raise
-            # 核心 auto 遇到記憶體不足刻意不退回（不把暫時狀況當成做完）；Assistant 改用基本引擎並在訊息說明
-            note = f"（See-through 無法使用：{str(e)[:40]}…；這次使用基本拆圖引擎）"
-            if progress:
-                progress("analyze", 0.0, "See-through 記憶體不足，這次使用基本拆圖引擎")
-            r = pipeline.run(image, ",".join(motions), workdir=wd, resume=True, engine="legacy", viewer=False)
+            run = lambda eng: pipeline.run(image, ",".join(motions), workdir=wd, resume=True, engine=eng, viewer=False,
+                                           before_stage=before_stage)
+            try:
+                r = run(engine)
+            except seethrough.ResourceShort as e:
+                if engine != "auto":
+                    raise
+                # 核心 auto 遇到記憶體不足刻意不退回（不把暫時狀況當成做完）；Assistant 改用基本引擎並在訊息說明
+                note = f"（See-through 無法使用：{str(e)[:40]}…；這次使用基本拆圖引擎）"
+                if progress:
+                    progress("analyze", 0.0, "See-through 記憶體不足，這次使用基本拆圖引擎")
+                r = run("legacy")
+        except _Cancelled as e:
+            failed = _rollback(wd, snap)
+            return {"status": "FAIL" if failed else "cancelled", "done": names[:names.index(str(e))],
+                    "message": f"已取消：{e} 之前停下；" + (f"這些檔案沒有還原成功：{'、'.join(failed)}" if failed else ROLLED_BACK)}
         if r["status"] == "needs_input":
             return {**r, "message": r["message"], "next": "用「Agent 產生 parts.json」，或把 <圖片>.parts.json 放在圖片旁後重試"}
         if r["status"] == "unsupported":
@@ -551,26 +567,46 @@ def speed_note(workdir, motion, speed):
 
 
 @_safe
-def replace_part(workdir, part, png, progress=None, cancelled=None):
+def replace_part(workdir, part, png, progress=None, cancelled=None, expand=False):
+    """只改寫這個部件（設計 D4）；全部重算會改變的相鄰部件列在 affected，expand＝「一併更新相鄰部件」才改寫它們。"""
     wd = Path(workdir)
     with _lock(wd):
-        return _transaction(wd, [("prepare", f"替換部件 {part}", lambda: prepare(wd, replace={part: str(png)})),
-                                 ("expose", "重算露出範圍", lambda: expose(wd)),
-                                 ("export", "輸出 Spine 3.8", lambda: export(wd)),
-                                 ("viewer", "同步到 Viewer", lambda: _sync(wd))], f"已替換部件 {part}", progress, cancelled)
+        r = _transaction(wd, [("prepare", f"替換部件 {part}", lambda: prepare(wd, replace={part: str(png)})),
+                              ("expose", "重算露出範圍", lambda: pipeline.expose_part(wd, [part], expand)),
+                              ("export", "輸出 Spine 3.8", lambda: export(wd)),
+                              ("viewer", "同步到 Viewer", lambda: _sync(wd))], f"已替換部件 {part}", progress, cancelled)
+    ex = r.get("steps", {}).get("expose", {})
+    r["affected"] = ex.get("affected", [])
+    if r["status"] == "ok" and ex.get("status") == "BLOCKED":  # 不擴大會露出空白：不能回報成沒問題
+        r.update(status="warning", message=f"已替換部件 {part}，但{ex['message']}", next="勾選「一併更新相鄰部件」後再替換一次")
+    elif r["status"] == "ok" and r["affected"]:
+        r["message"] += f"（相鄰部件 {'、'.join(r['affected'])} 的補圖圈沒有更新，需要時勾選「一併更新相鄰部件」）"
+    return r
+
+
+def _where(item):
+    """品質檢查的一個問題 → 「部件、動畫、時間、位置」。"""
+    box = item.get("bbox")
+    return "、".join(filter(None, [item.get("part") or item.get("subject"), item.get("animation") or item.get("anim"),
+                                   item.get("t") is not None and f"{item['t']} 秒",
+                                   box and f"原圖位置 x={box[0]} y={box[1]}（{box[2]}×{box[3]} px）"]))
 
 
 @_safe
-def check(workdir):
+def check(workdir, parts=None, motions=None):
+    """唯讀：不寫入工作目錄任何檔案（validate 不存報告、quality.check、Viewer 驗證）。"""
     wd = Path(workdir)
-    v = validate(wd)
+    v = validate(wd, save=False)
+    q = quality_check(wd, parts, motions)
     vv = viewer_bridge.validate(wd)
     checks = [{"name": c["check"], "status": c["status"], "detail": c.get("detail", "")} for c in v.get("checks", [])]
+    checks += [{"name": f"{i.get('kind')}", "status": "FAIL", "detail": _where(i)}
+               for i in q["anomalies"] + q["seams"]["found"] + q["defects"]]
     checks += [{"name": f"viewer.{k}", "status": c["status"], "detail": c.get("detail", "")} for k, c in vv["checks"].items()]
     sts = [c["status"] for c in checks]
     status = "FAIL" if "FAIL" in sts else "BLOCKED" if "BLOCKED" in sts else "PASS"
     out = {"status": status, "message": {"PASS": "全部通過", "BLOCKED": "部分項目無法檢查", "FAIL": "有未通過的項目"}[status],
-           "checks": checks}
+           "checks": checks, "mode": q["mode"]}
     if status != "PASS":
         out["next"] = "；".join(f"{c['name']}：{c['detail']}" for c in checks if c["status"] != "PASS")
     return out
@@ -625,21 +661,10 @@ def _stale_layers(wd):
 @_safe
 def export_assets(workdir, dest):
     wd = Path(workdir)
-    spine = wd / "spine"
-    if not (spine / "character.json").exists():
+    if not (wd / "spine" / "character.json").exists():
         return {"status": "FAIL", "message": "還沒有輸出", "next": "先執行一鍵生成"}
-    out = Path(dest) / wd.name
-    out.mkdir(parents=True, exist_ok=True)
-    files = [spine / "character.json", spine / "character.atlas", *spine.glob("character*.png")]
-    for f in files:
-        shutil.copy2(f, out / f.name)
-    for sub, dst in ((spine / "images", out / "images"), (wd / "layers", out / "layers")):
-        if sub.is_dir():
-            shutil.copytree(sub, dst, dirs_exist_ok=True)
-    if (wd / "validation_report.json").exists():
-        shutil.copy2(wd / "validation_report.json", out / "validation_report.json")
-    names = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
-    return {"status": "ok", "message": f"已匯出到 {out}", "path": str(out), "files": names}
+    r = deliver(wd, Path(dest) / wd.name)  # 與 c2s export --to、c2s run 同一個交付匯出
+    return {"status": "ok", "message": f"已匯出到 {r['path']}", "path": r["path"], "files": r["files"]}
 
 
 # ---------- Viewer ----------

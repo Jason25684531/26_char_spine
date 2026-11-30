@@ -98,8 +98,8 @@ def test_export_assets_copies_delivery_only(workcopy, tmp_path):
     r = service.export_assets(wd, tmp_path / "out")
     assert r["status"] == "ok"
     files = set(r["files"])
-    assert {"character.json", "character.atlas", "validation_report.json"} <= files
-    assert any(f.startswith("images/") for f in files) and any(f.startswith("layers/") for f in files)
+    assert {"spine/character.json", "spine/character.atlas", "驗收摘要.md"} <= files
+    assert any(f.startswith("spine/images/") for f in files) and any(f.startswith("layers/") for f in files)
     assert not any("history" in f or "viewer_state" in f or ".staging" in f for f in files)
 
 
@@ -314,7 +314,7 @@ def test_generate_falls_back_to_legacy_when_seethrough_short_of_memory(monkeypat
     wd.mkdir()
     engines = []
 
-    def run(image, motions, workdir, resume, engine, viewer):
+    def run(image, motions, workdir, resume, engine, viewer, **k):
         engines.append(engine)
         if engine != "legacy":
             raise seethrough.ResourceShort("可用記憶體不足")

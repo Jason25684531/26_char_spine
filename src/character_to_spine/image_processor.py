@@ -8,6 +8,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
+from contextlib import contextmanager
+
 from . import C2SError, NeedsInput, cleanliness, exclusive, load_json, ownership, save_json
 from .analyzer import ALPHA_MIN
 from . import gen_repair
@@ -470,7 +472,41 @@ def prepare(workdir, only=None, replace=None, generated=None, reference=None, st
         return _prepare(workdir, only, replace, generated, reference, strategy, engine, references)
     odir = overrides_dir(wd, load_json(wd / "parts.json"))
     with exclusive(odir.with_name(odir.name + ".lock"), "這張圖的 overrides（補圖紀錄）"):  # 放在旁邊：被拒絕的操作不建立資料夾
+        if replace and (wd / "expose" / "state.json").exists():  # 已裁過露出圈的專案：局部替換只寫被替換的部件
+            with _only_these(wd, set(replace)):
+                return _prepare(workdir, only, replace, generated, reference, strategy, engine, references)
         return _prepare(workdir, only, replace, generated, reference, strategy, engine, references)
+
+
+@contextmanager
+def _only_these(wd, names):
+    """局部替換（設計 D4）：部件之間互相遮擋，切圖照樣全部重算，但其他部件的圖層、遮罩、補圖遮罩、生成輸入、
+    metadata 紀錄與露出圈狀態放回原樣（prepare 會把它們重寫成整個被遮區都補上的草稿）。"""
+    meta, state_path = load_json(wd / "metadata.json"), wd / "expose" / "state.json"
+    state = load_json(state_path)
+    others = [e["name"] for e in meta["parts"] if e["name"] not in names]
+
+    def files():
+        return [p for n in others for p in (wd / "layers" / f"{n}.png", wd / "repair_masks" / f"{n}.png",
+                                            *(wd / "masks").glob(f"{n}.*.png"), *(wd / "gen_inputs").glob(f"{n}.png"),
+                                            *(wd / "gen_inputs").glob(f"{n}_local.*")) if p.is_file()]
+    saved = {p: p.read_bytes() for p in files()}
+    try:
+        yield
+    finally:
+        for p in files():
+            if p not in saved:
+                p.unlink()
+        for p, data in saved.items():
+            if not p.is_file() or p.read_bytes() != data:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(data)
+        new, old = load_json(wd / "metadata.json"), {e["name"]: e for e in meta["parts"]}
+        new["parts"] = [old.get(e["name"], e) if e["name"] in others else e for e in new["parts"]]
+        if "exposure_scope" in meta:
+            new["exposure_scope"] = meta["exposure_scope"]
+        save_json(wd / "metadata.json", new)
+        save_json(state_path, {k: v for k, v in state.items() if k.rsplit(".", 1)[0] not in names})
 
 
 def _prepare(workdir, only=None, replace=None, generated=None, reference=None, strategy=None, engine="auto", references=()):

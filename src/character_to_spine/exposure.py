@@ -217,13 +217,14 @@ def drafts(wd):
     return out
 
 
-def expose(workdir):
+def expose(workdir, only=None):
     """算出露出圈並改寫圖層。可重複執行：每次都從 prepare 的草稿重算。
-    自動補的草稿與已採用的補圖候選（See-through、生成、參考圖）都只留露出圈；人工修補圖（replaced）原樣保留。"""
+    自動補的草稿與已採用的補圖候選（See-through、生成、參考圖）都只留露出圈；人工修補圖（replaced）原樣保留。
+    only：只改寫這些部件（局部補圖，設計 D4）。其他部件照算（遮擋互相影響）但不寫入，全部重算會讓它的圖層或露出圈改變時列在 affected。"""
     from .analyzer import ALPHA_MIN
     from .fusion import MARKER
     from .gen_repair import STATUS
-    from .image_processor import CONTOUR_HIDDEN_MAX, HOLDOUT_MAX, _repair_risk, write_reports
+    from .image_processor import CONTOUR_HIDDEN_MAX, HOLDOUT_MAX, _repair_risk, _same_png, write_reports
     wd = Path(workdir)
     meta = load_json(wd / "metadata.json")
     skel = build_skeleton(wd)
@@ -246,7 +247,8 @@ def expose(workdir):
             drafted.add(name)
         else:
             layers[name] = np.array(Image.open(wd / e["file"]).convert("RGBA"))
-            e.pop("exposed", None)
+            if only is None or name in only:
+                e.pop("exposed", None)
         region = wd / "masks" / f"{name}.repair.png"
         if name not in drafted and region.exists() and e.get("role") != "ground":
             # 人工修補圖與補圖候選的內容不會再變多：另外記下「這個部件被擋住的整個範圍」，用來量動畫露出、圖層卻沒有內容的地方
@@ -261,8 +263,12 @@ def expose(workdir):
     scope = scope_fingerprint(wd)
     (wd / "masks").mkdir(exist_ok=True)
     generation = []  # 本機來源都沒通過、可以交給 Agent 雲端生圖的部件
+    affected = []
     for name, hid in hidden.items():
         e, layer = entries[name], layers[name]
+        keep = only is not None and name not in only
+        if keep:
+            e = json.loads(json.dumps(e))  # 不寫的部件：紀錄也不動
         opaque = layer[..., 3] > 0
         if name not in ring:  # 沒有任何被擋住的範圍
             ring[name] = raw[name] = np.zeros(hid.shape, bool)
@@ -272,6 +278,8 @@ def expose(workdir):
             gap = {"uncovered_px": int(uncovered.sum()), "uncovered_ratio": round(float(uncovered.sum() / max(1, opaque.sum())), 4)}
             if e["status"] == "replaced":
                 e["exposed"] = {**gap, "animations": scope, "reliable": True}
+                if keep and e["exposed"] != entries[name].get("exposed"):
+                    affected.append(name)
                 continue  # 人工修補圖不裁切
             hid = hid & opaque
             ring[name], raw[name] = ring[name] & opaque, raw[name] & opaque
@@ -309,7 +317,7 @@ def expose(workdir):
                     record.update(reliable=True, source=trail[-1]["source"], px=int(ring[name].sum()),
                                   ratio=round(float(ring[name].sum() / max(1, opaque.sum())), 4), uncovered_px=int(bare.sum()),
                                   uncovered_ratio=round(float(bare.sum() / max(1, opaque.sum())), 4))
-                elif trail[-1]["result"] == "needs_agent":
+                elif trail[-1]["result"] == "needs_agent" and not keep:
                     generation.append({"part": name, "input": trail[-1]["input"]})
         if name in wanted:
             record.update(gap)
@@ -318,13 +326,19 @@ def expose(workdir):
             e.update(status="auto_repaired", reason=f"雲端生圖未通過；露出圈由本機來源（{record.get('source', 'edge')}）補上並通過判定")
         e["exposed"] = record
         layer[hid & ~ring[name]] = 0
+        full = np.zeros(source_alpha.shape, np.uint8)
+        full[box(e, layer)] = ring[name] * 255
+        if keep:
+            was = wd / "masks" / f"{name}.exposed.png"
+            same_ring = was.exists() and np.array_equal(np.array(Image.open(was)) > 0, full > 0)
+            if not (same_ring and _same_png(wd / e["file"], layer)):
+                affected.append(name)
+            continue
         Image.fromarray(layer).save(wd / e["file"])
         state[f"{name}.layer"] = _sha(wd / e["file"])
         if name in drafted:  # 品質檢查以這張遮罩量「不可靠的補圖在動畫中露出多少」
             Image.fromarray(ring[name].astype(np.uint8) * 255).save(wd / "repair_masks" / f"{name}.png")
             state[f"{name}.mask"] = _sha(wd / "repair_masks" / f"{name}.png")
-        full = np.zeros(source_alpha.shape, np.uint8)
-        full[box(e, layer)] = ring[name] * 255
         Image.fromarray(full).save(wd / "masks" / f"{name}.exposed.png")
         marked = wd / "gen_inputs" / f"{name}.png"
         if marked.exists() and full.any():
@@ -349,16 +363,21 @@ def expose(workdir):
         p = wd / "masks" / f"{name}.visible.png"
         seen[name] = np.array(Image.open(p)) > 0 if p.exists() else np.zeros(source_alpha.shape, bool)
     for name, e in entries.items():
+        if only is not None and name not in only:
+            continue
         behind = np.any([seen[o] for o, other in entries.items() if other["z"] < e["z"]] or [np.zeros(source_alpha.shape, bool)], axis=0)
         real = (source_alpha > ALPHA_MIN) & ~behind
         e["noise"] = cleanliness.measure(layers[name], e.get("bleed", 0.0), real[box(e, layers[name])])
-    meta["exposure_scope"] = scope
+    if not affected:  # 有部件沒照目前的動畫重算時，維持舊的適用範圍：validate 才會指出要重算
+        meta["exposure_scope"] = scope
     save_json(state_path, state)
     save_json(wd / "metadata.json", meta)
     write_reports(wd)
     out = {"margin_px": margin, "animations": sorted(scope),
            "parts": {n: {k: e["exposed"][k] for k in ("px", "ratio", "reliable", "uncovered_ratio", "source") if k in e["exposed"]}
                      for n, e in entries.items() if "exposed" in e}}
+    if only is not None:
+        out["affected"] = affected
     return {**out, "needs_generation": generation} if generation else out
 
 
