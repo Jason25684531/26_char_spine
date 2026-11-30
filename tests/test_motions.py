@@ -62,6 +62,70 @@ def test_walk_keeps_the_standing_foot_on_the_ground(workcopy):
         assert abs(hip["y"] + leg["y"]) < 0.002 * h and abs(hip["x"] + leg["x"]) < 0.002 * h, t
 
 
+def test_walk_shifts_weight_onto_the_standing_leg(workcopy):
+    """單腳支撐（另一隻腳抬到最高）時 hip 移向支撐腳、身體往支撐腳傾斜；兩腳著地時 hip 最低、回到中間、身體直立。"""
+    wd, _, anims = _anims(workcopy, "walk")
+    walk, rig = anims["walk"]["bones"], load_json(wd / "rig.json")
+    h = rig["height"]
+    x = {b["name"]: b["world"][0] for b in rig["bones"] if b["name"] in ("leg_l", "leg_r")}
+    hip = lambda t: _sample(walk["hip"]["translate"], "translate", t)  # noqa: E731
+    lean = lambda t: _sample(walk["body"]["rotate"], "rotate", t)["value"]  # noqa: E731
+    lift = lambda leg, t: _sample(walk[leg]["translate"], "translate", t)["y"] + hip(t)["y"]  # noqa: E731
+    for t in (0.0, 0.56, 1.12, 1.68):
+        stand = min(x, key=lambda leg: lift(leg, t))
+        toward = 1 if x[stand] > min(x.values()) else -1  # 支撐腳在畫面右（+1）或左（-1）
+        assert hip(t)["x"] * toward >= 0.008 * h, t
+        assert lean(t) * -toward >= 3, t  # 旋轉為正＝上身往畫面左倒
+    lowest = min(hip(i / 100)["y"] for i in range(225))
+    for t in (0.28, 0.84):
+        assert hip(t)["y"] == pytest.approx(lowest, abs=1e-6) and abs(hip(t)["x"]) < 0.002 * h and abs(lean(t)) < 0.5
+
+
+def test_walk_head_and_hair_follow_the_body_late(workcopy):
+    """畫面上：頭反向補償（傾斜比身體小）、比身體晚；頭髮擺得比頭大、比頭晚（follow-through）。"""
+    wd, _, anims = _anims(workcopy, "walk")
+    skel = _skel(wd, anims)
+    ts = np.arange(56) / 50  # 一個週期 1.12 秒
+    ang = {b: np.array([math.degrees(math.atan2(*world_matrices(skel, "walk", t)[b][[1, 0], 0])) for t in ts])
+           for b in ("body", "head", "hair_back")}
+
+    def late(follower, leader):  # 循環互相關：follower 晚幾格
+        a, b = ang[follower] - ang[follower].mean(), ang[leader] - ang[leader].mean()
+        return max(range(-14, 15), key=lambda k: float((np.roll(a, -k) * b).sum()))
+    assert np.ptp(ang["body"]) >= 6
+    assert np.ptp(ang["head"]) < np.ptp(ang["body"]) and late("head", "body") > 0
+    assert np.ptp(ang["hair_back"]) > np.ptp(ang["head"]) and late("hair_back", "head") > 0
+
+
+def test_walk_keeps_a_prop_held_in_one_hand_steady(workcopy):
+    """手擺得像鐘擺，但單手拿著的東西（synth_b 的旗子）相對身體的轉動不超過 2°（參考影片 ±1°）。"""
+    wd, _, anims = _anims(workcopy, "walk")
+    skel = _skel(wd, anims)
+    angle = lambda b, t: math.degrees(math.atan2(*world_matrices(skel, "walk", t)[b][[1, 0], 0]))  # noqa: E731
+    turn = [angle("flag", t) - angle("body", t) for t in np.arange(56) / 50]
+    assert np.ptp([angle("arm_l", t) - angle("body", t) for t in np.arange(56) / 50]) > 10  # 空著的手照樣擺
+    assert np.ptp(turn) <= 2.0
+
+
+# v1.5.0 walk 各 role、各 channel 的峰值（rotate 為度，translate 為角色高度的比例，scale 為偏離 1 的量）
+V150_WALK_PEAKS = {("hip", "x"): 0.0065, ("hip", "y"): 0.025, ("body", "scale"): 0.012, ("head", "rotate"): 2,
+                   ("arm", "rotate"): 3, ("leg", "rotate"): 12, ("hair", "rotate"): 8, ("skirt", "scale"): 0.02,
+                   ("prop", "rotate"): 1, ("accessory", "rotate"): 3, ("ground", "scale"): 0.03}
+
+
+def test_walk_peaks_are_not_lower_than_v1_5_0():
+    """規格「幅度沒有被壓低」：加上重心轉移後，每個部位原有的動作峰值都不低於 v1.5.0，抬腳也不低於 3%。"""
+    def peak(role, channel):
+        tl = "translate" if channel in "xy" else channel
+        vals = [f[1:] for s in (-1, 1) for f in ab.WALK[role][tl](s, 1, 1.0)]
+        if tl == "translate":
+            return max(abs(v["xy".index(channel)]) for v in vals)
+        return max(abs(v - (1 if tl == "scale" else 0)) for vs in vals for v in vs)
+    for (role, channel), before in V150_WALK_PEAKS.items():
+        assert peak(role, channel) >= before - 1e-9, (role, channel)
+    assert ab.WALK_LIFT >= 0.03
+
+
 def test_walk_keeps_what_is_carried_locked_to_the_body():
     peak = max(abs(v) for s in (-1, 1) for _, v in ab.WALK["prop"]["rotate"](s, 1, 1.0))
     assert peak <= 1.0  # 參考影片：捧著的東西 ±1°，不自己晃

@@ -4,6 +4,7 @@
 旋轉為角度，位移為角色高度的比例；s 是肢體在身體哪一側（畫面左 -1、右 +1，讓旋轉朝外），
 a 是第幾次循環的方向（+1／-1，讓左右交替）。實際幅度再乘上每根骨頭的 motion 係數。
 """
+import cmath
 import math
 from pathlib import Path
 
@@ -71,23 +72,56 @@ HAPPY = {  # 週期 1.2 秒，2 次（左右交替）：蹲 0.13s（H1）→ 起
 }
 
 # Walk：原地踏步循環。對照 bandicam（雙手捧花踏步，reference_analysis.md 第 1 節）：週期 1.12 秒＝左右各一步，
-# 每步身體沉一次 2.5%、左右擺 1.3%，頭 -1..+2°，頭髮約為頭的 4 倍且晚 0.08 秒，捧著的東西鎖在軀幹上（±1°）。
-# 腳的抬起另由 _walk_legs 產生（要和 hip 的下沉對消，腳才留在地上）。
+# 每步身體沉一次（參考 2.5%），頭髮約為頭的 4 倍且晚 0.08 秒，捧著的東西鎖在軀幹上（±1°）。
+# 腳的抬起另由 _walk_legs 產生（要和 hip 的下沉對消，腳才留在地上）：s=+1 的腳在週期頭尾抬到最高，s=-1 的在半個週期。
+# v1.5.1 重心轉移（審查：v1.5.0 的 walk 身體傾斜 0°、左右擺的極值落在兩腳著地，看起來是上下晃）：
+#   兩腳著地（0.28、0.84）：hip 最低、回到中間、身體直立、兩腿最開；
+#   單腳支撐（0、0.56，另一隻腳抬到最高）：hip 最高、移向支撐腳、身體往支撐腳傾斜 LEAN 度。
+#   頭、手、頭髮、裙擺、飾品是跟隨者：照「畫面上的角度」設計（相對身體幾倍、晚幾秒），再換算成自己的旋轉。
+WALK_PERIOD = 1.12
+_W = 2 * math.pi / WALK_PERIOD
+LEAN = 4.0  # 身體往支撐腳傾斜（度）。t=0 支撐的是畫面左的腳（s=-1），上身往左倒＝旋轉為正
+WALK_SWAY = 0.009  # hip 往支撐腳的側移（角色高度的比例；參考範圍：左右擺全幅 0.8～2%）
+WALK_BOB = 0.028  # 兩腳著地時 hip 下沉（參考範圍 2～3%）
+
+
+def _late(z, seconds):
+    """擺動 z 晚 seconds 秒。"""
+    return z * cmath.exp(-1j * _W * seconds)
+
+
+def _sway(z):
+    """一個 walk 週期左右各一次的擺動：數值 = Re(z·e^{iωt})，|z| 是幅度，z 的角度決定極值的時間。
+    關鍵格放在兩個極值與週期頭尾（首尾數值相同，可循環）。"""
+    peak = round(-cmath.phase(z) / _W % WALK_PERIOD, 3) % WALK_PERIOD
+    ext = {peak: abs(z), round((peak + WALK_PERIOD / 2) % WALK_PERIOD, 3): -abs(z)}
+    v0 = ext.get(0.0, z.real)
+    return sorted({**ext, 0.0: v0, WALK_PERIOD: v0}.items())
+
+
+_HEAD = _late(0.5 * LEAN, 0.08)  # 頭在畫面上只傾斜身體的一半（自己反向補償）、晚 0.08 秒
+_WALK_ARM = _late(-0.5 * LEAN, 0.1) - LEAN
+HOLD_SWING = 3.0  # 單手拿著道具的手在 walk 只擺 v1.5.0 的 ±3°：道具相對身體要鎖住（參考影片 ±1°，motion_compare 上限 2°）
 WALK = {
-    "hip": {"translate": lambda s, a, h: [(0, 0, 0), (0.28, 0.0065 * h, -0.025 * h), (0.56, 0, 0),
-                                          (0.84, -0.0065 * h, -0.025 * h), (1.12, 0, 0)]},
-    "body": {"scale": lambda s, a, h: [(0, 1, 1), (0.28, 1.012, 0.988), (0.56, 1, 1), (0.84, 1.012, 0.988), (1.12, 1, 1)]},
-    "head": {"rotate": lambda s, a, h: [(0, 0), (0.3, 2), (0.86, -1), (1.12, 0)]},
-    "arm": {"rotate": lambda s, a, h: [(0, 0), (0.28, 3 * s), (0.84, -3 * s), (1.12, 0)]},
+    "hip": {"translate": lambda s, a, h: [(0, -WALK_SWAY * h, 0), (0.28, 0, -WALK_BOB * h), (0.56, WALK_SWAY * h, 0),
+                                          (0.84, 0, -WALK_BOB * h), (1.12, -WALK_SWAY * h, 0)]},
+    "body": {"scale": lambda s, a, h: [(0, 1, 1), (0.28, 1.012, 0.988), (0.56, 1, 1), (0.84, 1.012, 0.988), (1.12, 1, 1)],
+             "rotate": lambda s, a, h: _sway(LEAN)},
+    "head": {"rotate": lambda s, a, h: _sway(_HEAD - LEAN)},
+    # 手像鐘擺：畫面上往身體傾斜的反方向擺一半、晚 0.1 秒（兩手同向，不乘 s）
+    "arm": {"rotate": lambda s, a, h: _sway(_WALK_ARM)},
     # 最開的時候是兩腳著地（身體最低），併攏時是另一隻腳抬到最高（身體最高）；左右腳相位相反
     "leg": {"rotate": lambda s, a, h: [(0, 0), (0.28, 12 * s), (0.56, 0), (0.84, -12 * s), (1.12, 0)]},
-    "hair": {"rotate": lambda s, a, h: [(0, 0), (0.38, 8), (0.94, -5), (1.12, 0)]},
-    "skirt": {"scale": lambda s, a, h: [(0, 1, 1), (0.36, 1.02, 0.985), (0.56, 1, 1), (0.92, 1.02, 0.985), (1.12, 1, 1)]},
+    "hair": {"rotate": lambda s, a, h: _sway(_late(5 * _HEAD, 0.08) - _HEAD)},
+    # 裙擺：下襬在畫面上擺向支撐腳 3°、晚 0.12 秒。數值是掛在身體下的裙子（身體傾斜會把下襬甩向另一邊，要先抵銷）；
+    # 掛在 hip 下的裙子沒有身體傾斜要抵銷，同一組數值讓下襬擺得更大（約 7°），腳被裙子蓋住時靠它看出步伐
+    "skirt": {"scale": lambda s, a, h: [(0, 1, 1), (0.36, 1.02, 0.985), (0.56, 1, 1), (0.92, 1.02, 0.985), (1.12, 1, 1)],
+              "rotate": lambda s, a, h: _sway(_late(-3, 0.12) - LEAN)},
     "prop": {"rotate": lambda s, a, h: [(0, 0), (0.28, 1 * s), (0.84, -1 * s), (1.12, 0)]},
-    "accessory": {"rotate": lambda s, a, h: [(0, 0), (0.38, 3), (0.94, -2), (1.12, 0)]},
+    "accessory": {"rotate": lambda s, a, h: _sway(_late(2.5 * _HEAD, 0.08) - _HEAD)},
     "ground": {"scale": lambda s, a, h: [(0, 1, 1), (0.28, 1.03, 1.03), (0.56, 1, 1), (0.84, 1.03, 1.03), (1.12, 1, 1)]},
 }
-WALK_LIFT = 0.03  # 抬腳高度（角色高度的比例）
+WALK_LIFT = 0.04  # 抬腳高度（角色高度的比例）
 
 # Shake：左右搖擺循環。對照 亡灵角色 的 sway 段（reference_analysis.md 第 2 節）：週期 1.0 秒，頭左右歪約 ±9.5°。
 # 上半身繞著腰傾斜，腳留在原地；手和抱著的東西跟著身體，不自己甩。
@@ -103,7 +137,7 @@ SHAKE = {
 }
 
 # 模板、週期秒數、循環次數
-TEMPLATES = {"idle": (IDLE, 1.3, 1), "happy": (HAPPY, 1.2, 2), "walk": (WALK, 1.12, 2), "shake": (SHAKE, 1.0, 2)}
+TEMPLATES = {"idle": (IDLE, 1.3, 1), "happy": (HAPPY, 1.2, 2), "walk": (WALK, WALK_PERIOD, 2), "shake": (SHAKE, 1.0, 2)}
 
 # 半身（humanoid-bust）：被畫面切斷的下緣不能往上露出來。跳躍改成同節奏往下彈（一半幅度：整段往下 11.5% 會把半個角色
 # 移出畫面），身體不旋轉（任何旋轉都會讓下緣一角翹起），沒有腿與地面影子。頭、手、頭髮、裙擺、道具的動作與全身相同。
@@ -264,6 +298,8 @@ def _animation(rig, motion, tuning=None, overrides=None):
         if role == "arm" and motion == "happy":
             # 拿著東西的手只舉起展示，不把道具甩過頭砸到臉
             reach = MIN_RAISE / ARM_PEAK if bone in holders else arm_reach(world[bone][2], s)
+        elif role == "arm" and motion == "walk" and bone in holders:
+            reach = HOLD_SWING / abs(_WALK_ARM)
         wish = rig["motion"].get(bone, 1.0) * reach * over.get("energy", 1.0) * over.get(rig["roles"].get(bone, role), 1.0)
         factor = min(wish, limits.get(bone, math.inf)) * tune.get(bone, 1.0)  # 加大動作也不能讓手離開道具
         if role not in template or factor == 0:
