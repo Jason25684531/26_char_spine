@@ -1,56 +1,74 @@
 # 使用者用一句話修改
 
-> 何時讀：使用者不是要跑完整流程，而是用一句話要求局部修改、加動作、調幅度、只要拆補圖或操作 Spine 專案時。
+> 何時讀：使用者不是要跑完整流程，而是用一句話要求局部修改、調參數、只修一個部件、檢查、還原或交出成果時。
 
-- 「只要拆補圖」：`c2s analyze` → 寫 parts.json → `c2s prepare` → 生成式補圖（僅在使用者主動要求時，見 `references/generative-repair.md`）→ 回報圖層，不建骨架與動畫。
-- 「重新補齊某個部件，其他保持不變」「修正右手的補圖」：只對那個部件做生成式補圖第 2～6 步（見 `references/generative-repair.md`；次數已用完時，使用者這句話就是重開的理由），再 `c2s run <圖片> --resume`。其他部件的圖層檔案不會改變。
-- 「加一段走路」「原地踏步」：`c2s run <圖片> --resume --motion happy,walk`。「左右搖」「搖擺」：`--motion happy,shake`。動作變多，露出範圍會變大，可能多出要補的部件，照實回報。
-- 「動作更活潑」「頭髮多擺一點」「Idle 小一點」：在 parts.json 寫 `motion_overrides`（見 `references/parts-format.md`），再 `c2s run`。回報調整前後的倍率；有破圖時照實說，不要自己把倍率改回去。
-- 「頭不要變形」「彈性再多一點」：`motion_overrides` 的 `squash`（頭部擠壓伸展的倍率，0 為關閉、約 1.5 更有彈性），再 `c2s run <圖片> --resume`。
-- 「輸出 Spine 動畫專案」：`c2s spine import`，會另存成 `spine/projects/character_vNNN.spine`，不覆蓋既有的版本。沒有完整版 Spine（試用版、找不到）時回報 BLOCKED，只交付 Spine JSON，不要把 JSON 或 GIF 稱為 Spine 原始專案。
-- 「開啟 Spine 預覽」：`c2s spine open`（開最新版本的專案）。沒有專案時說明原因，改給 `preview/*.gif`（Python Simulation Preview）。
-- 「只更新右手的圖」等只改圖片、尺寸不變的修改：改好圖層後 `c2s spine sync --part <部件>`，只替換該部件的 PNG（上一版保留在 `spine/history/`，`--restore` 可還原），Spine 會自動重新載入圖片。骨架或動畫的修改要重新 `c2s spine import` 產生新版本，使用者在舊版本手動改的關鍵影格需要人工搬過去，回報時要說明。
-- 「檢查環境」或任何指令因環境失敗：`c2s doctor`。
+以 `hero.png`、部件 `hair_back` 為例；實際部件名稱以 `parts.json` 為準。每一步都要檢查結束碼，非 0 就停下處理。結束碼 4（BLOCKED）＝專案正被 Assistant 或另一個 c2s 寫入：什麼都沒改，等它完成後重跑同一條指令。Viewer 指令的細節見 `references/viewer.md`。
 
-## 四類常見要求（完成後都要讓 Viewer 顯示最新結果）
+## 對照表
 
-以 `hero.png`、部件 `hair_back` 為例；實際部件名稱以 `parts.json` 為準。Viewer 指令的細節見 `references/viewer.md`。
+| 使用者說 | 你做 |
+|---|---|
+| 「把 hero.png 做成動畫並在 Viewer 顯示」 | (a) |
+| 「Happy 快一點、幅度大 20%、頭髮多擺一點，然後同步」 | (b) |
+| 「只修正後髮破圖，不要動其他部件」「用 fixed_hair.png 取代後髮」 | (c) |
+| 「檢查所有動畫有沒有白縫、破洞、錯位，修好後重新驗收」 | (d) |
+| 「回到上一版」「剛剛的改動不要了」 | (e) |
+| 「把成果交給我」「匯出給美術」 | (f) |
+| 「加一段走路」「原地踏步」 | `c2s run hero.png --resume --viewer --motion happy,walk`。動作變多，露出範圍會變大，可能多出要補的部件，照實回報 |
+| 「左右搖」「搖擺」 | `c2s run hero.png --resume --viewer --motion happy,shake` |
+| 「只要拆補圖」 | `c2s analyze hero.png` → 寫 parts.json → `c2s prepare` → 回報圖層，不建骨架與動畫 |
+| 「輸出 Spine 動畫專案（.spine）」「開啟 Spine」 | 見 `references/advanced.md` 的 Spine Editor 橋接；沒有完整版 Spine 時回報 BLOCKED，只交付 Spine JSON |
+| 「檢查環境」或任何指令因環境失敗 | `c2s doctor` |
 
-**(a)「將 hero.png 拆圖、補圖、建立骨架，生成 Idle 與 Happy，完成後直接在 Skeleton Viewer 顯示」**
+## (a) 生成新角色並顯示
 
 1. `c2s doctor`：Java／Skeleton Viewer 為 BLOCKED 時先執行 `install.ps1 -Viewer`（見 `references/viewer.md`）。
-2. `c2s analyze hero.png` → 照 SKILL.md 第 2 步寫 `hero.parts.json`。
-3. `c2s run hero.png --resume --viewer`（Idle 一律包含，預設加 Happy）。看結果的 `steps.viewer.status`。
-4. SKILL.md 第 4～8 步檢查、獨立驗收、回報。
+2. `c2s run hero.png --resume --viewer`。第一次結束碼 2：照 SKILL.md 第 2 步寫 `hero.parts.json`，再跑同一條指令。
+3. 看結果的 `steps.viewer.status` 與 `deliver.path`，照 SKILL.md 第 4～8 步檢查、獨立驗收、回報。
 
-**(b)「讓 Happy 的動作幅度增加 20%，保持原本角色外觀，並同步更新預覽」**
+## (b) 一次調整多個動畫參數後同步
 
-幅度由 `parts.json` 的 `motion_overrides` 決定（`tuning.json` 是 `c2s refine` 自動縮幅的結果，每次 refine 會重設，不要手改）。
+參數全部在圖片旁 `hero.parts.json` 的 `motion_overrides`（欄位見 `references/parts-format.md`）。`tuning.json` 是 `c2s refine` 自動縮幅的結果，不要手改。
 
-1. 在工作目錄的 `output/hero/parts.json` 與圖片旁的 `hero.parts.json` 都把 `motion_overrides.happy.energy` 乘上 1.2（原本沒有就寫 `1.2`；已有 1.3 就寫 `1.56`）。兩邊一致，下次 `run` 才不會蓋回去。
-2. `c2s animate --motion <原本全部動作，例如 happy>`（只重建 `animations.json`，不動圖片；`--motion` 要列出原本的全部動作，少列的會被移除）。
-3. `c2s export` → `c2s validate` → `c2s viewer sync`。
-4. 修改前後比對 `spine/images/*.png` 的 SHA-256 應完全相同。`validate` 的品質檢查項目會是 NOT_TESTED（animate 清掉了舊的品質報告），`exposure_scope` 會因動畫改變而 FAIL：照實回報「加大後露出範圍需要重算」；使用者同意重算時執行 `c2s run hero.png --resume --viewer`（只有露出圈的像素可能改變，原圖看得見的像素不變）。
-5. 回報調整前後的倍率；有破圖照實說，不要自己改回去。
-6. `c2s analyze hero.png`：把圖片旁改過的 `hero.parts.json` 同步回工作目錄。不做的話，下一次 `prepare`（例如接著做 (c)）會回結束碼 2，要求重跑 analyze。
+1. 把這次要改的**所有**值一次寫進 `motion_overrides`，例如「Happy 快一點、幅度大 20%、頭髮多擺一點」：`"happy": {"speed": 1.25, "energy": 1.2, "hair": 1.5}`。原本已有倍率時乘上去（1.3 再大 20% 寫 1.56）。一次寫完再執行，不要每改一個值就跑一次。
+2. `c2s run hero.png --resume --viewer`（角色原有的動作要寫在 `--motion`）。沒受影響的階段沿用，Viewer 只同步一次。
+3. 回報調整前後的倍率與動畫長度。加大後出現露出或穿插時照實說，不要自己把倍率改回去。速度只改時間，Happy 太短時品質檢查會判未通過，照實回報。
 
-每一步都要檢查結束碼，非 0 就停下處理，不可繼續 sync。
-
-**(c)「只修正後髮破圖，不要重新製作其他部件，完成後更新 Viewer」**
+## (c) 只修正一個部件
 
 1. 先記下 `spine/images/*.png` 的 SHA-256。
 2. 依破圖原因擇一，只動 `hair_back`：
-   - 範圍或 z 錯：改 `parts.json` 中 `hair_back` 那一筆，`c2s prepare --part hair_back`。
-   - 有人工修好的圖：`c2s prepare --replace hair_back=<修好的.png>`。
-   - 露出圈要重補：照 `references/generative-repair.md` 只對 `hair_back` 走一次（使用者同意雲端生圖時）。
-3. `c2s expose` → `c2s export` → `c2s validate` → `c2s viewer sync`。
-4. 再算一次 SHA-256：只有 `hair_back.png` 可以不同；其他部件變了要找原因並回報。
+   - 有修好的圖：`c2s prepare --replace hair_back=<修好的.png>`。只改寫 `hair_back`，接著重算它的露出圈並重新輸出。
+   - 範圍或 z 錯：改 `hero.parts.json` 中 `hair_back` 那一筆，`c2s run hero.png --resume --viewer`。
+   - 露出圈要用雲端生圖重補：照 `references/generative-repair.md` 只對 `hair_back` 走一次（使用者同意時）。
+3. 看結果：
+   - `affected` 是空的：只有 `hair_back` 變了。
+   - `affected` 列出相鄰部件、狀態 OK：替換已完成，那些部件的補圖圈沒更新。告訴使用者，需要時再跑一次並加 `--expand`。
+   - 結束碼 2、狀態 BLOCKED：不擴大的話動畫會露出沒有內容的區域（訊息寫了部件與動畫）。告訴使用者，同意後執行 `c2s prepare --replace hair_back=<修好的.png> --expand`。
+4. `c2s viewer sync`。
+5. 再算一次 SHA-256：只有 `hair_back.png`（加 `--expand` 時再加 `affected` 列的部件）可以不同；其他部件變了要找原因並回報。
 
-**(d)「檢查所有動畫是否有白縫、破洞、圖層錯位、跳動或異常，修正後重新驗收」**
+## (d) 自己檢查並修正
 
-1. `c2s refine --motion <原本全部動作>`（逐格檢查，結束時 export）→ `c2s validate` → `c2s viewer validate` → `python "<SKILL_DIR>/scripts/summary.py" output/hero`。
-2. 對照 `quality/quality_report.json` 的 `unresolved`、`validation_report.json` 的 `seams`（白縫）、`exposure_scope`／`needs_manual`（破洞）、`layer_cleanliness`，並親眼看 `report/visual_check.png`、`preview/*.gif` 與 Viewer 畫面。
-3. 能自行修的照 SKILL.md 第 5～6 步改（`z`、相鄰部件重疊、pivot、`--replace`），然後 `c2s run hero.png --resume --viewer`；不能自行修的列入人工清單。
-4. 重跑第 1 步重新驗收，再照 SKILL.md 第 7 步獨立驗收。回報每段動畫的狀態與無法自行解決的項目。
+1. `c2s check`：唯讀，不改任何檔案。看 `status` 與每一項問題（部件、動畫、時間）。
+2. 對照 `validation_report.json` 的 `seams`（白縫）、`exposure_scope`／`needs_manual`（破洞）、`layer_cleanliness`，並親眼看 `report/visual_check.png`、`preview/*.gif` 與 Viewer 畫面。
+3. 能自行修的照 SKILL.md 第 5～6 步改 parts.json（`z`、相鄰部件重疊、pivot），或用 (c) 換掉單一部件，然後 `c2s run hero.png --resume --viewer`；不能自行修的列入人工清單。
+4. 再 `c2s check` 確認，再照 SKILL.md 第 7 步獨立驗收。回報每段動畫的狀態與無法自行解決的項目。
 
-修改後同樣要照 SKILL.md 第 7～8 步彙整、獨立驗收再回報；Viewer 開著時最後一定 `c2s viewer sync`。
+## (e) 還原到上一版
+
+`c2s viewer sync --restore`：Viewer 與 `spine/` 的輸出回到上一個發佈版本。先在暫存區準備，失敗就維持原狀；還原前的檔案另存在 `spine/history/`。
+它只還原輸出，不改 `hero.parts.json`：要讓下一次 `c2s run` 也維持舊的樣子，把 `motion_overrides` 改回原值。
+
+## (f) 交出成果
+
+`c2s export --to <資料夾>`（`c2s run` 結束時已在 `<工作目錄>/deliver/` 產生一份）。資料夾裡只有：
+
+- `spine/`：`character.json`、`character.atlas`、全部貼圖頁、`images/`（Spine 3.8.99；Skeleton Viewer 直接開 `spine/character.json`）
+- `layers/`：分層 PNG
+- `preview/`：每段動畫一個預覽 GIF（Python Simulation Preview）
+- 原始角色圖、`visual_check.png`（視覺驗收總覽）、`驗收摘要.md`（白話的通過／未通過、需要人工補畫的部位、檔案清單）
+
+目的地不是空資料夾、也不是上一次的交付資料夾時會拒絕，請換一個。
+
+修改後同樣照 SKILL.md 第 7～8 步彙整、獨立驗收再回報；Viewer 開著時最後一定 `c2s viewer sync`。
