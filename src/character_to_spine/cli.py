@@ -272,6 +272,9 @@ def main(argv=None):
     except NeedsInput as e:
         print(json.dumps({"status": "needs_input", "workdir": str(wd), "message": str(e)}, ensure_ascii=False, indent=2))
         return 2
+    except pipeline.Blocked as e:  # 有必要缺陷、沒有發布：交給呼叫端的是缺陷清單與候選位置，不是錯誤紀錄
+        print(json.dumps(e.result, ensure_ascii=False, indent=2))
+        return 1
     except Exception as e:
         log = None if quiet else _write_log(wd, argv, traceback.format_exc())
         kind = "error" if isinstance(e, C2SError) else "unexpected_error"

@@ -75,6 +75,21 @@ def test_unexpected_error_logged(built, monkeypatch, capsys):
     (wd / "c2s_error.log").unlink()
 
 
+def test_blocked_publish_prints_defects_and_candidates_not_an_error_log(built, monkeypatch, capsys):
+    wd = built("synth_a")
+    found = {"status": "BLOCKED", "message": "arm_r 含有 guitar 的像素", "next": "換一張乾淨的圖",
+             "defects": [{"kind": "foreign", "part": "arm_r", "from": "guitar", "px": 120, "bbox": [1, 2, 3, 4]}],
+             "candidates": "candidates/20261201-1600"}
+
+    def blocked(_):
+        raise cli.pipeline.Blocked(found)
+    monkeypatch.setattr(cli, "validate", blocked)
+    assert cli.main(["validate", "-w", str(wd)]) == 1
+    out = capsys.readouterr()
+    assert json.loads(out.out) == found
+    assert not (wd / "c2s_error.log").exists()
+
+
 def test_skill_copies_identical():
     """正本在 skills/（進版控）；.claude/ 與 .codex/ 的複本不進版控，存在時必須與正本一致。"""
     canonical = (ROOT / "skills/character-to-spine/SKILL.md").read_text(encoding="utf-8")
