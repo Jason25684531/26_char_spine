@@ -64,8 +64,9 @@ def deliver(workdir, dest=None):
     names = sorted([rel for _, rel in plan] + [SUMMARY])
     (out / SUMMARY).write_text(_summary(wd, skel, validate(wd, save=False), names), encoding="utf-8")
     kept = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file() and p.relative_to(out).as_posix() not in names)
+    shown = "、".join(kept[:5]) + (f" 等 {len(kept)} 個" if len(kept) > 5 else "")  # 美術的 Spine 專案可能有數百張圖
     return {"status": "ok", "path": str(out), "files": names, "kept": kept,
-            **({"message": f"資料夾裡原本就有、不是交付產生的 {len(kept)} 個檔案沒有動：{'、'.join(kept)}"} if kept else {})}
+            **({"message": f"資料夾裡原本就有、不是交付產生的 {len(kept)} 個檔案沒有動：{shown}"} if kept else {})}
 
 
 def _summary(wd, skel, v, names):
