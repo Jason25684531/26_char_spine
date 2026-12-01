@@ -25,33 +25,42 @@ def _png(path, arr):
     Image.fromarray(arr).save(path)
 
 
-def make_wd(tmp_path, back_candidates=(), consent=None):
-    """96×96：back（z1，紅與深紅條紋，完整是 x10..70、y10..86 的長方形）被 front（z2，藍色，x40..86、y30..60）擋住一塊。
-    back_candidates：[(檔名後綴, RGBA)] 放進 seethrough_candidates/。"""
+def make_wd(tmp_path, back_candidates=(), consent=None, fronts=((30, 60, 40, 86),), back_before=None, extra=None,
+            back_status="ok"):
+    """96×96：back（z1，紅與深紅條紋，完整是 x10..70、y10..86 的長方形）被 front（z2，藍色，預設 x40..86、y30..60）擋住一塊。
+    back_candidates：[(檔名後綴, RGBA)] 放進 seethrough_candidates/。fronts：front 的長方形 (y0, y1, x0, x1)。
+    back_before：back 重建前已發布的圖層（畫布座標 RGBA），預設只有可見像素。
+    extra：(名稱, z, 可見遮罩, 顏色, 狀態, 圖層) 再加一個部件；圖層是畫布座標 RGBA，None 時只有可見像素。"""
     wd = tmp_path / "wd"
     rgba = np.zeros((96, 96, 4), np.uint8)
     full_back = np.zeros((96, 96), bool)
     full_back[10:86, 10:70] = True
     front = np.zeros((96, 96), bool)
-    front[30:60, 40:86] = True
+    for y0, y1, x0, x1 in fronts:
+        front[y0:y1, x0:x1] = True
     rgba[full_back, :3] = _stripes(96, 96, RED, DARK)[full_back]
     rgba[front, :3] = BLUE
     rgba[full_back | front, 3] = 255
+    specs = [("back", 1, full_back & ~front, full_back, back_status, back_before), ("front", 2, front, front, "ok", None)]
+    if extra:
+        name, z, v, colour, status, lay = extra
+        rgba[v, :3], rgba[v, 3] = colour, 255
+        specs.append((name, z, v, v, status, lay))
     _png(wd / "source_rgba.png", rgba)
-    vis_back, vis_front = full_back & ~front, front
-    for n, v, am in (("back", vis_back, full_back), ("front", vis_front, vis_front)):
+    for n, _, v, am, _, _ in specs:
         _png(wd / "masks" / f"{n}.visible.png", (v * 255).astype(np.uint8))
         _png(wd / "masks" / f"{n}.amodal.png", (am * 255).astype(np.uint8))
         _png(wd / "masks" / f"{n}.repair.png", ((am & ~v) * 255).astype(np.uint8))
     _png(wd / "masks" / "unknown.png", np.zeros((96, 96), np.uint8))
     parts = []
-    for n, z, v in (("back", 1, vis_back), ("front", 2, vis_front)):
-        ys, xs = np.nonzero(v)
+    for n, z, v, _, status, lay in specs:
+        if lay is None:
+            lay = np.zeros_like(rgba)
+            lay[v] = rgba[v]
+        ys, xs = np.nonzero(lay[..., 3])
         x, y, w, h = int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
-        lay = np.zeros_like(rgba)
-        lay[v] = rgba[v]
         _png(wd / "layers" / f"{n}.png", lay[y:y + h, x:x + w])
-        parts.append({"name": n, "z": z, "x": x, "y": y, "w": w, "h": h, "file": f"layers/{n}.png", "status": "ok", "role": None})
+        parts.append({"name": n, "z": z, "x": x, "y": y, "w": w, "h": h, "file": f"layers/{n}.png", "status": status, "role": None})
     for suffix, c in back_candidates:
         _png(wd / "seethrough_candidates" / f"back_{suffix}.png", c)
     (wd / "parts.json").write_text(json.dumps({"parts": [{"name": p["name"], "z": p["z"]} for p in parts]}), encoding="utf-8")
@@ -233,3 +242,174 @@ def test_own_texture_fills_the_hidden_area_without_occluder_colours(tmp_path, mo
     layer = np.array(Image.open(wd / e["file"]))
     hidden = (full_back & front)[e["y"]:e["y"] + e["h"], e["x"]:e["x"] + e["w"]]
     assert (layer[hidden, 3] == 255).all() and not (np.abs(layer[hidden, :3].astype(int) - BLUE).sum(-1) < 60).any()
+
+
+def _canvas(wd, name):
+    """已發布的圖層放回畫布座標。"""
+    meta = json.loads((wd / "metadata.json").read_text(encoding="utf-8"))
+    e = next(e for e in meta["parts"] if e["name"] == name)
+    out = np.zeros((96, 96, 4), np.uint8)
+    out[e["y"]:e["y"] + e["h"], e["x"]:e["x"] + e["w"]] = np.array(Image.open(wd / e["file"]).convert("RGBA"))
+    return out
+
+
+def _is_blue(px):
+    return (np.abs(px[..., :3].astype(int) - BLUE).sum(-1) < 30).any()
+
+
+TWO_FRONTS = ((20, 40, 50, 86), (55, 75, 50, 86))
+GAP1 = np.zeros((96, 96), bool)
+GAP1[20:40, 50:70] = True
+GAP2 = np.zeros((96, 96), bool)
+GAP2[55:75, 50:70] = True
+
+
+def test_empty_owner_does_not_stop_reconstruction_and_is_listed_unknown(tmp_path, no_migan):
+    """2.1：歸屬同時有空值（原圖背景、沒有部件認領的前景）與部件名稱時，High 重建跑完；沒人認領的前景列為未知，部件不以通過發布。"""
+    low = np.zeros((96, 96), bool)
+    low[86:94, 10:40] = True
+    old = _clean_back()
+    old[84:92, 10:40] = old[80, 10:40]   # 已發布的人工修補圖越過輪廓：蓋到 low 的可見區
+    old[70:80, 72:80] = (*RED, 255)      # 原圖背景
+    old[88:94, 60:70] = (*RED, 255)      # 沒有部件認領的前景
+    wd, rgba, *_ = make_wd(tmp_path, back_status="replaced", back_before=old,
+                           extra=("low", 0, low, (30, 160, 60), "ok", None))
+    rgba[88:94, 60:70] = (128, 128, 128, 255)
+    _png(wd / "source_rgba.png", rgba)
+    r = hq.reconstruct(wd)
+    back = r["parts"]["back"]
+    assert any(d["kind"] == "unknown" and d["px"] == 60 for d in back["audit"])
+    assert back["status"] != "pass"
+
+
+def test_two_gaps_take_different_candidates_and_visible_pixels_stay(tmp_path, no_migan):
+    """4.1：同一部件的兩個缺口各自只有不同的候選通過：各取其一，紀錄列出每個區域的來源；原圖可見像素逐像素不變。"""
+    c1, c2 = _clean_back(), _clean_back()
+    c1[GAP2, :3] = BLUE  # 第一個候選在第二個缺口抄了遮擋物
+    c2[GAP1, :3] = BLUE
+    wd, rgba, full_back, front = make_wd(tmp_path, [("seethrough_seed1", c1), ("seethrough_seed2", c2)], fronts=TWO_FRONTS)
+    r = hq.reconstruct(wd)
+    gaps = {tuple(g["bbox"]): g for g in r["parts"]["back"]["gaps"]}
+    assert gaps[(50, 20, 20, 20)]["candidate"] == "seethrough seed 1"
+    assert gaps[(50, 55, 20, 20)]["candidate"] == "seethrough seed 2"
+    layer = _canvas(wd, "back")
+    assert (layer[GAP1 | GAP2, 3] == 255).all() and not _is_blue(layer[GAP1 | GAP2])
+    vis = full_back & ~front
+    assert (layer[vis] == rgba[vis]).all()
+
+
+def test_a_gap_where_every_candidate_fails_keeps_its_before_content_and_others_are_kept(tmp_path, no_migan):
+    """4.1：某個缺口所有候選都不通過：那一區維持重建前（這裡是透明）並列入人工補畫，另一個缺口照樣採用通過的候選。"""
+    c1 = _clean_back()
+    c1[GAP2, :3] = BLUE
+    wd, rgba, full_back, front = make_wd(tmp_path, [("seethrough_seed1", c1)], fronts=TWO_FRONTS)
+    r = hq.reconstruct(wd)
+    gaps = {tuple(g["bbox"]): g for g in r["parts"]["back"]["gaps"]}
+    assert gaps[(50, 20, 20, 20)]["candidate"] == "seethrough seed 1"
+    assert gaps[(50, 55, 20, 20)]["result"] == "failed" and "back" in r["manual"]
+    layer = _canvas(wd, "back")
+    assert (layer[GAP1, 3] == 255).all() and not _is_blue(layer[GAP1])
+    assert (layer[GAP2, 3] == 0).all()
+
+
+def test_candidate_no_better_than_before_keeps_the_before_content(tmp_path, no_migan):
+    """4.1：缺口重建前已有乾淨的內容，候選雖過了門檻卻帶一小塊遮擋物的藍（比重建前差）：維持重建前，逐像素相同。"""
+    before = _clean_back()
+    cand = _clean_back()
+    cand[FULL_BACK & FRONT, :3] = np.roll(before, 1, axis=0)[FULL_BACK & FRONT, :3]
+    cand[44:48, 50:55, :3] = BLUE  # 20 px，低於單塊污染門檻
+    wd, rgba, full_back, front = make_wd(tmp_path, [("seethrough_seed1", cand)], back_before=before)
+    r = hq.reconstruct(wd)
+    assert [g["source"] for g in r["parts"]["back"]["gaps"]] == ["before"]
+    layer = _canvas(wd, "back")
+    hidden = full_back & front
+    assert (layer[hidden] == before[hidden]).all()
+
+
+def test_moved_pixels_republish_parts_without_an_adopted_gap(tmp_path, no_migan):
+    """歸屬精修把 front 裡一小塊 back 材質的碎塊移給 back，兩個部件都沒有缺口採用候選：重建照樣跑完，
+    碎塊從 front 的圖層移到 back 的圖層（與原圖相同），back 失敗的缺口維持重建前並列入人工補畫。"""
+    wd, rgba, full_back, front = make_wd(tmp_path)
+    blob = np.zeros((96, 96), bool)
+    blob[70:73, 20:25] = True  # 15 px，在 back 裡、卻被判給 front
+    _png(wd / "masks" / "front.visible.png", ((front | blob) * 255).astype(np.uint8))
+    _png(wd / "masks" / "back.visible.png", ((full_back & ~front & ~blob) * 255).astype(np.uint8))
+    r = hq.reconstruct(wd)
+    assert any(m["part"] == "front" and m["to"] == "back" for m in r["ownership_moves"])
+    assert not _canvas(wd, "front")[blob, 3].any()
+    assert (_canvas(wd, "back")[blob] == rgba[blob]).all()
+    assert "back" in r["manual"]
+
+
+def test_gap_not_touching_the_part_is_not_filled(tmp_path, no_migan):
+    """完整輪廓裡有一塊被擋住、卻和部件看得見的像素不相連的缺口：補上會變成漂浮碎塊（c2s check 的 fragment），比重建前差。
+    那一塊維持重建前（這裡是透明）並記為 detached；相連的缺口照常採用通過的候選。"""
+    island = np.zeros((96, 96), bool)
+    island[88:94, 76:92] = True
+    cand = _clean_back()
+    cand[island, :3], cand[island, 3] = _stripes(96, 96, RED, DARK)[island], 255
+    wd, rgba, full_back, front = make_wd(tmp_path, [("seethrough_seed1", cand)], fronts=((30, 60, 40, 86), (86, 96, 72, 96)))
+    _png(wd / "masks" / "back.amodal.png", ((full_back | island) * 255).astype(np.uint8))
+    r = hq.reconstruct(wd)
+    gaps = {g["result"]: g for g in r["parts"]["back"]["gaps"]}
+    assert set(gaps) == {"adopted", "detached"} and gaps["detached"]["bbox"] == [76, 88, 16, 6]
+    layer = _canvas(wd, "back")
+    assert not layer[island, 3].any() and (layer[full_back & front, 3] == 255).all()
+
+
+def test_gap_touching_only_a_speck_of_the_part_is_not_filled(tmp_path, no_migan):
+    """缺口只碰到部件看得見的一小點（4 px 的碎屑），沒碰到主體：補上仍是漂浮碎塊，記為 detached、維持重建前。"""
+    island = np.zeros((96, 96), bool)
+    island[89:94, 78:92] = True
+    speck = np.zeros((96, 96), bool)
+    speck[90:92, 76:78] = True
+    cand = _clean_back()
+    cand[island, :3], cand[island, 3] = RED, 255
+    wd, rgba, full_back, front = make_wd(tmp_path, [("seethrough_seed1", cand)], fronts=((30, 60, 40, 86), (88, 96, 78, 96)))
+    rgba[speck, :3], rgba[speck, 3] = RED, 255
+    _png(wd / "source_rgba.png", rgba)
+    _png(wd / "masks" / "back.visible.png", ((full_back & ~front | speck) * 255).astype(np.uint8))
+    _png(wd / "masks" / "back.amodal.png", ((full_back | island | speck) * 255).astype(np.uint8))
+    r = hq.reconstruct(wd)
+    gaps = {tuple(g["bbox"]): g["result"] for g in r["parts"]["back"]["gaps"]}
+    assert gaps[(78, 89, 14, 5)] == "detached"
+    assert not _canvas(wd, "back")[island, 3].any()
+
+
+@pytest.mark.parametrize("role, adopted", [("head", False), ("body", False), ("hair", True), ("prop", True)])
+def test_texture_synthesis_is_not_used_for_head_or_body_roles(tmp_path, monkeypatch, role, adopted):
+    """部件角色（parts／rig 模板的 role）是 head 或 body 時，缺口不用自身紋理合成（上一輪兩位審查者判定：head／body 用紋理合成的
+    8 個部件全數變差）；只有紋理合成可用時維持重建前並列入人工補畫。其他角色照常採用。"""
+    def unavailable(*a):
+        raise hq.Unavailable("測試：沒有 MI-GAN")
+    monkeypatch.setattr(hq, "_migan", unavailable)
+    wd, rgba, full_back, front = make_wd(tmp_path)
+    meta = json.loads((wd / "metadata.json").read_text(encoding="utf-8"))
+    next(e for e in meta["parts"] if e["name"] == "back")["role"] = role
+    (wd / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+    r = hq.reconstruct(wd)
+    back = r["parts"]["back"]
+    if adopted:
+        assert back["adopted"]["source"] == "texture"
+    else:
+        assert [g["result"] for g in back["gaps"]] == ["failed"] and "back" in r["manual"] and back["repaired"]["bbox"]
+        assert not _canvas(wd, "back")[full_back & front, 3].any()  # 維持重建前（透明）
+
+
+def test_moved_pixels_that_would_float_in_the_receiver_stay_with_their_owner(tmp_path, no_migan, monkeypatch):
+    """歸屬精修把零星像素搬給別的部件、在那裡和主體不相連（碎點）：搬移撤回，像素留在原本的部件，兩邊都不多出碎點。"""
+    wd, rgba, full_back, front = make_wd(tmp_path)
+    speck = np.zeros((96, 96), bool)
+    speck[75:77, 20] = True  # back 裡的 2 px，離 front 很遠
+    real = hq.refine_owner
+
+    def refine(rgba_, vis, z, st):
+        new, moves, review = real(rgba_, vis, z, st)
+        new["back"] = new["back"] & ~speck
+        new["front"] = new["front"] | speck
+        return new, moves + [{"part": "back", "to": "front", "basis": ["test"], "px": 2, "bbox": [20, 75, 1, 2]}], review
+    monkeypatch.setattr(hq, "refine_owner", refine)
+    r = hq.reconstruct(wd)
+    assert not _canvas(wd, "front")[speck, 3].any()
+    assert (_canvas(wd, "back")[speck] == rgba[speck]).all()
+    assert r["reverted_moves"] == {"front": 2}

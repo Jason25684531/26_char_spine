@@ -20,6 +20,7 @@ from .analyzer import ALPHA_MIN
 from .fusion import SEAM_BAND, SEAM_DELTA_MAX, fuse, judge
 from .ownership import GAP, MATCH, _touching
 from .providers import REPAIR_PROVIDERS
+from .rig_builder import default_role
 
 QUALITIES = ("standard", "high")
 COPY_TOL = 0.06        # 候選與原圖（遮擋者）幾乎相同的色差（與 fusion 判定照抄的門檻相同）
@@ -32,6 +33,9 @@ FLAT_MIN = 4.0        # 看得見的像素本身梯度低於這個值（純色�
 NEAR = 48             # 「旁邊」：離補圖區這個距離內（px）
 REVIEW_PX = 50         # 只有一個來源判定是別的部件的像素超過這個數：部件待複核
 CLOUD_PURPOSE = "image_generation"
+# 上一輪兩位審查者的判定：head／body 角色用自身紋理合成補的 8 個部件全數變差（拼貼，量不到）；這些角色的缺口不用這一階
+NO_TEXTURE_ROLES = ("head", "body")
+NO_TEXTURE_BASIS = "v1.5.1 審查（review_A_after／review_B_after）：head／body 角色用自身紋理合成的 8 個部件全數判變差"
 
 
 class Unavailable(Exception):
@@ -111,13 +115,13 @@ def refine_owner(rgba, vis, z, st):
                 continue
             blob = lab == c
             # 第二個來源：顏色不是自己的材質，或自己的 See-through 圖層沒有畫到這塊（胸口的花瓣顏色和紅袖子一樣，只能靠分割）
-            basis = [b for b, hit in (("material", material.foreign(rgb, blob, pal[p]).mean() > 0.5),
+            basis = [b for b, hit in (("material", material.foreign(rgb, blob, pal[p])[blob].mean() > 0.5),
                                       ("seethrough", has_st[p] and not (says[p] & blob).any())) if hit]
             if not basis:  # 自己的材質、自己的圖層也畫了：可能是自己的鏤空或髮梢，不動
                 continue
             ring = cv2.dilate(blob.astype(np.uint8), k).astype(bool) & ~blob
             near = [(int((ring & new[q]).sum()), q) for q in names if q != p and pal[q] is not None]
-            near = [(t, q) for t, q in near if t and material.foreign(rgb, blob, pal[q]).mean() <= 0.5]
+            near = [(t, q) for t, q in near if t and material.foreign(rgb, blob, pal[q])[blob].mean() <= 0.5]
             if not near:
                 review[p] = review.get(p, 0) + int(blob.sum())
                 continue
@@ -126,6 +130,27 @@ def refine_owner(rgba, vis, z, st):
             new[q] |= blob
             moves.append({"part": p, "to": q, "basis": ["fragment", *basis], "px": int(blob.sum()), "bbox": _bbox(blob)})
     return new, moves, {n: px for n, px in review.items() if px}
+
+
+def _keep_floating_moves(before, after):
+    """歸屬精修搬進來的像素在新部件裡自成一塊、又小於主體的 FRAGMENT_FRAC（零星碎點）：撤回，留在原本的部件。
+    實測人物 拷贝：搬移留下的 1～5 px 碎點是 c2s check 多出的 fragment 的主要來源。回傳 (新 vis, {部件: 撤回 px})。"""
+    out = {n: m.copy() for n, m in after.items()}
+    reverted = {}
+    for q, m in after.items():
+        n, lab, stats, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=8)
+        if n <= 2:
+            continue
+        main = stats[1:, cv2.CC_STAT_AREA].max()
+        for c in range(1, n):
+            blob = lab == c
+            if stats[c, cv2.CC_STAT_AREA] >= FRAGMENT_FRAC * main or (blob & before[q]).any():
+                continue
+            out[q] &= ~blob
+            for p, b in before.items():
+                out[p] |= blob & b
+            reverted[q] = reverted.get(q, 0) + int(blob.sum())
+    return out, reverted
 
 
 def regions(fg, vis, amodal, repair, unknown, zown, z):
@@ -143,8 +168,9 @@ def regions(fg, vis, amodal, repair, unknown, zown, z):
 
 def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals, own_pixels_only=False):
     """候選的對位後檢查：覆蓋、純度（照抄遮擋者、或像遮擋者的材質）、接縫。回傳 (配色後的 RGB, 缺陷清單, 量測值)。
-    own_pixels_only：候選的每個像素都是從這個部件自己看得見的像素搬來的（紋理合成），來源本身證明沒有別的部件，
-    不查顏色像不像遮擋物（實測自己少見的顏色碰巧和吉他同色，33～111 px 的誤判）。
+    own_pixels_only：候選的每個像素都是從這個部件自己看得見的像素搬來的（紋理合成），不查顏色像不像遮擋物
+    （實測自己少見的顏色碰巧和吉他同色，33～111 px 的誤判；v1.5.2 人物 拷贝 實測拿掉這個例外，後髮與裙子被審查判 BETTER 的補圖
+    全被擋下，頭頂的拼貼卻仍通過：拼貼不是顏色污染，這道檢查量不到）。
     缺陷格式與 quality.check 相同：kind、part、from、basis、px、bbox。"""
     src = rgba[..., :3].astype(np.float32)
     op = cand[..., 3] > 128
@@ -156,8 +182,8 @@ def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals, own_pixels_only=
         defects.append({"kind": "uncovered", "part": part, "px": int((fill & ~op).sum()), "bbox": _bbox(fill & ~op)})
     at = fill & op
     copied = at & (np.abs(rgb.astype(np.float32) - src).mean(-1) / 255 < COPY_TOL) & material.foreign(rgb, at, pal_own)
-    for q in () if own_pixels_only else np.unique(owner_of[at]):
-        if q is None or q == part:
+    for q in () if own_pixels_only else _owners(owner_of[at]):
+        if q == part:
             continue
         here = at & (owner_of == q)
         like = here & material.foreign(rgb, here, pal_own) & ~material.foreign(rgb, here, pals.get(q)) if pals.get(q) is not None \
@@ -183,6 +209,11 @@ def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals, own_pixels_only=
 
 
 MIGAN_BAND = 24  # 每次只補離已知像素這個距離內的一圈，由外往內：整個被遮區一次開洞時，模型在洞中央畫出不相干的臉、琴弦（實測後髮）
+
+
+def _owners(owner):
+    """歸屬陣列裡出現的部件名稱（排序）。沒有部件認領的像素是 None：另外處理，不和名稱一起排序。"""
+    return sorted({q for q in owner.tolist() if q is not None})
 
 
 def _blobs(mask, min_px):
@@ -242,10 +273,11 @@ def _texture(rgba, vis, fill):
     return cand
 
 
-def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, imports, cand_dir=None):
-    """候選階梯（D8-3）：看得見的部分一律是原圖像素；被遮區依序試 See-through → MI-GAN → 自己的紋理合成 → 本機生成式
-    → 匯入的外部候選（人工提供）。
-    第一個通過的採用，之後的不啟動。回傳 (採用的 {source, candidate, rgb} 或 None, 嘗試紀錄)。"""
+def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, imports, before, cand_dir=None, texture_ok=True):
+    """逐區域的候選階梯（D4）：fill 的每個連通區域（缺口）各自選來源。重建前的內容是每個缺口的基準：
+    它在該區通過檢查就保留（候選不可能嚴格更好）；否則依序試 See-through → MI-GAN → 自己的紋理合成 → 本機生成式
+    → 匯入的外部候選（人工提供），該區採用第一個通過的。全部不通過的缺口維持重建前並列入人工補畫，不影響其他缺口。
+    每個缺口都定了，之後的來源不啟動。回傳 (缺口清單, 嘗試紀錄)；缺口：{mask, px, bbox, result, source, candidate, id, rgb, alpha}。"""
     def see():
         if not st:
             raise Unavailable("See-through 沒有這個部件的候選")
@@ -256,6 +288,8 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
         yield "MI-GAN", _migan(rgba, vis, fill)
 
     def texture():
+        if not texture_ok:
+            raise Unavailable(f"部件角色是 {'／'.join(NO_TEXTURE_ROLES)}，不用自身紋理合成（{NO_TEXTURE_BASIS}）")
         yield "自己看得見的紋理合成", _texture(rgba, vis, fill)
 
     def generative():
@@ -266,9 +300,6 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
         if not imports:
             raise Unavailable("沒有匯入的外部候選（hq/import/<部件>*.png）")
         for path in imports:
-            if isinstance(path, np.ndarray):  # 已發布的人工修補圖（畫布座標）：只取它在補圖區的內容
-                yield "已發布的人工修補圖（人工提供）", path
-                continue
             gen = np.array(Image.open(path).convert("RGBA"))
             fused, m = fuse(rgba, contour | fill, front, gen)  # 自動對位（縮放＋位移）與配色，只取補圖區
             reasons = judge(m, precomposite_check=False)
@@ -277,9 +308,26 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
                 continue
             yield f"{Path(path).name}（人工提供）", fused
 
+    n, lab = cv2.connectedComponents(fill.astype(np.uint8), connectivity=8)
+    nv, lv, sv, _ = cv2.connectedComponentsWithStats(vis.astype(np.uint8), connectivity=8)
+    body = np.isin(lv, [i for i in range(1, nv) if sv[i, cv2.CC_STAT_AREA] >= FRAGMENT_FRAC * sv[1:, cv2.CC_STAT_AREA].max()])
+    touch = cv2.dilate(body.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)  # 主體（不算碎屑）旁邊
+    gaps = []
+    for i in range(1, n):
+        m = lab == i
+        if not (m & touch).any():  # 和部件主體不相連：補上只會多一塊漂浮碎塊（fragment），維持重建前
+            gaps.append({"mask": m, "px": int(m.sum()), "bbox": _bbox(m), "baseline": [], "result": "detached",
+                         "source": "before", "candidate": "重建前的內容", "id": None})
+            continue
+        base = check(rgba, before, part, m, vis, owner_of, pal_own, pals)[1]
+        gaps.append({"mask": m, "px": int(m.sum()), "bbox": _bbox(m), "baseline": [d["kind"] for d in base],
+                     "result": "failed" if base else "kept", "source": "before", "candidate": "重建前的內容", "id": None})
     trail = []
     for source, produce in (("seethrough", see), ("migan", migan), ("texture", texture), ("local_generative", generative),
                             ("imported", imported)):
+        todo = [g for g in gaps if g["result"] == "failed"]
+        if not todo:
+            break
         try:
             for i, (label, cand) in enumerate(produce()):
                 if isinstance(cand, Exception):
@@ -288,17 +336,24 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
                 if cand_dir is not None:
                     cand_dir.mkdir(parents=True, exist_ok=True)
                     Image.fromarray(cand).save(cand_dir / f"{part}_{source}_{i}.png")
-                rgb, defects, m = check(rgba, cand, part, fill, vis, owner_of, pal_own, pals, own_pixels_only=source == "texture")
-                trail.append({"source": source, "candidate": label, "id": f"{source}_{i}", "metrics": m,
-                              "result": "reject" if defects else "pass", "defects": defects})
-                if not defects:
-                    return {"source": source, "candidate": label, "id": f"{source}_{i}", "rgb": rgb,
-                            "alpha": cand[..., 3]}, trail
+                entry = {"source": source, "candidate": label, "id": f"{source}_{i}", "result": "reject", "defects": [], "metrics": []}
+                for g in todo:
+                    rgb, defects, m = check(rgba, cand, part, g["mask"], vis, owner_of, pal_own, pals,
+                                            own_pixels_only=source == "texture")
+                    entry["defects"] += defects
+                    entry["metrics"].append({"bbox": g["bbox"], **m})
+                    if not defects:
+                        g.update(result="adopted", source=source, candidate=label, id=f"{source}_{i}", rgb=rgb, alpha=cand[..., 3])
+                        entry["result"] = "pass"
+                trail.append(entry)
+                todo = [g for g in todo if g["result"] == "failed"]
+                if not todo:
+                    break
         except Unavailable as e:
             trail.append({"source": source, "result": "unavailable", "reason": str(e)})
         except C2SError as e:  # 來源執行失敗（模型壞了）：換下一個
             trail.append({"source": source, "result": "error", "reason": str(e)[:300]})
-    return None, trail
+    return gaps, trail
 
 
 def audit(rgba, layer, part, vis, front, owner_of, pal_own, pals):
@@ -309,7 +364,10 @@ def audit(rgba, layer, part, vis, front, owner_of, pal_own, pals):
     defects = [d for d in check(rgba, layer, part, behind, vis, owner_of, pal_own, pals)[1] if d["kind"] == "foreign"]         if behind.any() else []
     out = op & ~front & ~vis
     same = np.abs(layer[..., :3].astype(np.int16) - rgba[..., :3]).mean(-1) / 255 < COPY_TOL
-    for q in [None] + [q for q in np.unique(owner_of[out]) if q is not None]:
+    unowned = out & (owner_of == None) & (rgba[..., 3] > ALPHA_MIN)  # noqa: E711 — 物件陣列逐元素比較
+    if unowned.sum() > FOREIGN_PX:  # 沒有部件認領的前景：來源無法確認，列為未知（待複核），不當透明也不算通過
+        defects.append({"kind": "unknown", "part": part, "basis": ["no_owner"], "px": int(unowned.sum()), "bbox": _bbox(unowned)})
+    for q in [None] + _owners(owner_of[out]):
         here = out & (owner_of == q) if q is not None else out & (rgba[..., 3] <= ALPHA_MIN)
         if here.sum() <= FOREIGN_PX:
             continue
@@ -374,7 +432,9 @@ def reconstruct(workdir, imports=None):
     unknown = _read_mask(masks / "unknown.png")
     unknown = unknown if unknown is not None else np.zeros(fg.shape, bool)
     st = seethrough_candidates(wd, names)
+    vis0 = vis
     vis, moves, review = refine_owner(rgba, vis, z, st)
+    vis, reverted = _keep_floating_moves(vis0, vis)
     owner_of = np.full(fg.shape, None, object)
     zown = np.full(fg.shape, -10 ** 9, np.int64)
     for n in names:
@@ -389,7 +449,8 @@ def reconstruct(workdir, imports=None):
             imports.setdefault(n, []).append(p)
     cand_root = wd / "hq" / "candidates"
     shutil.rmtree(cand_root, ignore_errors=True)
-    report = {"quality": "high", "cloud": cloud_gate(prov), "ownership_moves": moves, "parts": {}}
+    report = {"quality": "high", "cloud": cloud_gate(prov), "ownership_moves": moves, "reverted_moves": reverted, "parts": {},
+              "no_texture_roles": {"roles": list(NO_TEXTURE_ROLES), "basis": NO_TEXTURE_BASIS}}
     out_layers, contours, fills = {}, {}, {}
     for n in names:
         e = entries[n]
@@ -402,50 +463,54 @@ def reconstruct(workdir, imports=None):
         fill = r["required"] | r["speculative"]
         rec = {"regions": {k: int(r[k].sum()) for k in ("visible", "required", "speculative", "legal_transparent")},
                "full_contour": am is not None, "review_px": review.get(n, 0)}
-        part_imports = list(imports.get(n, []))
-        if e["status"] == "replaced":  # 人工修補圖：通過純度就原樣保留；不通過時只把它當最後一個候選，不照舊發布
-            old = np.zeros_like(rgba)
+        before = np.zeros_like(rgba)  # 重建前已發布的圖層（畫布座標）：每個缺口的基準
+        if (wd / e["file"]).exists():
             lay = np.array(Image.open(wd / e["file"]).convert("RGBA"))
-            old[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]] = lay
-            rec["audit"] = audit(rgba, old, n, vis[n], r["front"], owner_of, pals[n], pals)
+            before[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]] = lay
+        if e["status"] == "replaced":  # 人工修補圖：通過純度就原樣保留；不通過時它仍是各缺口的基準
+            rec["audit"] = audit(rgba, before, n, vis[n], r["front"], owner_of, pals[n], pals)
             if not rec["audit"]:
                 rec.update(status="pass", adopted={"source": "replaced", "candidate": "已發布的人工修補圖", "id": None})
                 report["parts"][n] = rec
                 continue
-            part_imports.append(old)
-        layer = np.zeros_like(rgba)
-        layer[vis[n]] = rgba[vis[n]]
-        adopted = None
+        gaps = []
         if fill.any():
-            adopted, rec["attempts"] = ladder(rgba, n, fill, vis[n], vis[n] | (am if am is not None else False) | fill, r["front"],
-                                              owner_of, pals[n], pals, st[n], part_imports, cand_root)
-        if adopted:
-            got = fill & (adopted["alpha"] > 128)
-            layer[got, :3] = adopted["rgb"][got]
-            layer[got, 3] = 255
-            gap = fill & ~got  # 候選沒蓋到的小縫：由已確定的像素往內延伸
-            if gap.any():
-                layer[..., :3] = np.where(gap[..., None], cv2.inpaint(np.ascontiguousarray(layer[..., :3]), gap.astype(np.uint8) * 255, 3,
-                                                                      cv2.INPAINT_TELEA), layer[..., :3])
-                layer[gap, 3] = 255
-            rec.update(status="review" if r["speculative"].any() or rec["review_px"] > REVIEW_PX else "pass",
-                       adopted={k: adopted[k] for k in ("source", "candidate", "id")})
-        elif fill.any():
-            # 全部候選未通過：已發布的圖層不動、不以通過發布，部件列入人工補畫；各候選留在 hq/candidates/ 供比較
-            rec.update(status="failed", adopted=None, repaired={"px": int(fill.sum()), "bbox": _bbox(fill), "source": None,
-                                                                 "candidate": None})
-            report["parts"][n] = rec
-            continue
-        else:
-            rec.update(status="review" if rec["review_px"] > REVIEW_PX else "pass", adopted=None)
-        front = r["front"]
-        layer[..., :3] = cleanliness.debleed(layer[..., :3], vis[n], front & ~fill)
-        if fill.any():
+            gaps, rec["attempts"] = ladder(rgba, n, fill, vis[n], vis[n] | (am if am is not None else False) | fill, r["front"],
+                                           owner_of, pals[n], pals, st[n], list(imports.get(n, [])), before, cand_root,
+                                           texture_ok=(e.get("role") or default_role(n)) not in NO_TEXTURE_ROLES)
+        rec["gaps"] = [{k: g[k] for k in ("px", "bbox", "result", "source", "candidate", "id", "baseline")} for g in gaps]
+        won = [g for g in gaps if g["result"] == "adopted"]
+        failed = any(g["result"] == "failed" for g in gaps)
+        doubt = r["speculative"].any() or rec["review_px"] > REVIEW_PX or bool(rec.get("audit"))
+        rec["status"] = "failed" if failed else "review" if doubt else "pass"
+        kinds = {(g["source"], g["candidate"], g["id"]) for g in won}
+        rec["adopted"] = (dict(zip(("source", "candidate", "id"), next(iter(kinds)))) if len(kinds) == 1 else None if not won
+                          else {"source": "mixed", "candidate": "、".join(sorted({g["candidate"] for g in won})), "id": None})
+        if won:
             rec["speculative"] = {"px": int(r["speculative"].sum()), "bbox": _bbox(r["speculative"])} if r["speculative"].any() else None
             rec["repaired"] = {"px": int(fill.sum()), "bbox": _bbox(fill), "source": rec["adopted"]["source"],
                                "candidate": rec["adopted"]["id"]}
-        out_layers[n], contours[n], fills[n] = cleanliness.drop_dust(layer), vis[n] | fill, (r["required"], r["speculative"])
+        elif failed:
+            rec["repaired"] = {"px": int(fill.sum()), "bbox": _bbox(fill), "source": None, "candidate": None}
         report["parts"][n] = rec
+        if not won and not any(n in (m["part"], m["to"]) for m in moves):
+            continue  # 沒有缺口採用新內容、歸屬也沒變：已發布的圖層不動（失敗的缺口列入人工補畫，候選留在 hq/candidates/）
+        layer = before.copy()  # 沒有採用候選的缺口維持重建前的內容
+        holes = np.zeros(fill.shape, bool)
+        for g in won:
+            got = g["mask"] & (g["alpha"] > 128)
+            layer[got, :3] = g["rgb"][got]
+            layer[got, 3] = 255
+            holes |= g["mask"] & ~got
+        if holes.any():  # 候選沒蓋到的小縫：由已確定的像素往內延伸
+            layer[..., :3] = np.where(holes[..., None], cv2.inpaint(np.ascontiguousarray(layer[..., :3]), holes.astype(np.uint8) * 255,
+                                                                    3, cv2.INPAINT_TELEA), layer[..., :3])
+            layer[holes, 3] = 255
+        out = vis[n] | fill
+        layer[~out] = 0  # 圖層＝kept＋各缺口的結果；範圍外的舊內容（含歸屬精修移走的像素）不留
+        layer[vis[n]] = rgba[vis[n]]  # kept：原圖可見且歸屬正確的像素逐像素等於原圖（含移進來的）
+        layer = np.where(vis[n][..., None], layer, cleanliness.drop_dust(layer))  # 碎屑只清補圖與舊內容，不動 kept
+        out_layers[n], contours[n], fills[n] = layer, out, (r["required"], r["speculative"])
     report["manual"] = [n for n, r in report["parts"].items() if r["status"] == "failed"]
     report["review"] = [n for n, r in report["parts"].items() if r["status"] == "review"]
     report["resized"] = _publish(wd, meta, entries, rgba, out_layers, contours, fills, vis, report)
@@ -479,7 +544,7 @@ def _publish(wd, meta, entries, rgba, out_layers, contours, fills, vis, report):
     for n, rec in report["parts"].items():
         if rec["status"] == "failed":
             entries[n].update(status="needs_manual", quality="high", hq=rec,
-                              reason="High Quality 的候選全部未通過純度或接縫檢查（hq/report.json），已發布的圖層未更動，需要人工補畫")
+                              reason="High Quality 有缺口的候選全部未通過檢查，那些缺口維持重建前的內容（hq/report.json 的 gaps），需要人工補畫或外部候選")
     meta["quality"] = "high"
     meta.pop("exposure_scope", None)
     for e in meta["parts"]:

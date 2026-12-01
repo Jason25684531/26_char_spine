@@ -510,7 +510,7 @@ PURITY_MIN_PX = 30  # 一個部件、一種缺陷、一個來源部件合計少�
 PURITY_CONTRAST = 48  # 原圖那裡的顏色與部件自己附近的顏色差不到這麼多：補圖本來就可能補成這樣，「與原圖相同」不算複製的證據
 PURITY_SIGMA = 12  # 部件自己附近的顏色：看得見的像素以這個半徑（px）加權平均
 PURITY_KINDS = ("foreign", "overfill", "review")
-BLOCKING = ("uncovered", *PURITY_KINDS)  # 有這些缺陷的圖層不得發布
+BLOCKING = ("uncovered", "protected", "intrudes", *PURITY_KINDS)  # 有這些缺陷的圖層不得發布：露出空白、改到原圖看得見的像素、蓋到別的部件、不純
 
 
 def _png(path, mode=None):
