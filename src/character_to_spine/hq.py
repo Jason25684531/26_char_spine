@@ -197,7 +197,10 @@ def _migan(rgba, vis, fill):
 def _texture(rgba, vis, fill):
     """只用這個部件自己看得見的像素逐塊合成：顏色都來自自己，不會帶進別的部件。實測 MI-GAN 在身體、裙子的大片被遮區
     補出橘色色塊與方格雜點，被純度檢查擋下後由這一層接手。"""
-    rgb = material.resynthesize(rgba[..., :3], fill, vis & (rgba[..., 3] > 200))
+    solid = vis & (rgba[..., 3] > 200)
+    inner = cv2.erode(solid.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    # 只取內部的像素當紋理：邊緣是和相鄰部件的混色（實測裙子貼著吉他的那圈被抄進被遮區，判成像吉他）
+    rgb = material.resynthesize(rgba[..., :3], fill, inner if inner.sum() >= 200 else solid)
     if rgb is None:
         raise Unavailable("看得見的像素太少，無法合成紋理")
     cand = np.zeros_like(rgba)
