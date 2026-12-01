@@ -141,10 +141,11 @@ def regions(fg, vis, amodal, repair, unknown, zown, z):
             "front": front}
 
 
-def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals):
+def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals, own_pixels_only=False):
     """候選的對位後檢查：覆蓋、純度（照抄遮擋者、或像遮擋者的材質）、接縫。回傳 (配色後的 RGB, 缺陷清單, 量測值)。
-    紋理合成也查：它只搬自己看得見的像素，但看得見的範圍裡混了歸屬錯誤的別的部件（花瓣、花束、琴弦）時會把它複製進被遮區
-    （上一輪頭與身體的拼貼，審查判 WORSE）。逐缺口判定，誤判只讓那個缺口維持重建前。
+    own_pixels_only：候選的每個像素都是從這個部件自己看得見的像素搬來的（紋理合成），不查顏色像不像遮擋物
+    （實測自己少見的顏色碰巧和吉他同色，33～111 px 的誤判；v1.5.2 人物 拷贝 實測拿掉這個例外，後髮與裙子被審查判 BETTER 的補圖
+    全被擋下，頭頂的拼貼卻仍通過：拼貼不是顏色污染，這道檢查量不到）。
     缺陷格式與 quality.check 相同：kind、part、from、basis、px、bbox。"""
     src = rgba[..., :3].astype(np.float32)
     op = cand[..., 3] > 128
@@ -156,7 +157,7 @@ def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals):
         defects.append({"kind": "uncovered", "part": part, "px": int((fill & ~op).sum()), "bbox": _bbox(fill & ~op)})
     at = fill & op
     copied = at & (np.abs(rgb.astype(np.float32) - src).mean(-1) / 255 < COPY_TOL) & material.foreign(rgb, at, pal_own)
-    for q in _owners(owner_of[at]):
+    for q in () if own_pixels_only else _owners(owner_of[at]):
         if q == part:
             continue
         here = at & (owner_of == q)
@@ -308,7 +309,8 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
                     Image.fromarray(cand).save(cand_dir / f"{part}_{source}_{i}.png")
                 entry = {"source": source, "candidate": label, "id": f"{source}_{i}", "result": "reject", "defects": [], "metrics": []}
                 for g in todo:
-                    rgb, defects, m = check(rgba, cand, part, g["mask"], vis, owner_of, pal_own, pals)
+                    rgb, defects, m = check(rgba, cand, part, g["mask"], vis, owner_of, pal_own, pals,
+                                            own_pixels_only=source == "texture")
                     entry["defects"] += defects
                     entry["metrics"].append({"bbox": g["bbox"], **m})
                     if not defects:

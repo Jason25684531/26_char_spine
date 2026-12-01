@@ -341,25 +341,6 @@ def test_moved_pixels_republish_parts_without_an_adopted_gap(tmp_path, no_migan)
     assert "back" in r["manual"]
 
 
-def test_texture_fill_that_repeats_another_parts_colour_is_rejected(tmp_path, monkeypatch):
-    """紋理合成只取自己看得見的像素，但看得見的範圍裡混了別的部件（歸屬錯誤的花瓣、琴弦）時會把它複製進被遮區：
-    照樣做純度檢查，帶進遮擋物顏色的合成結果不採用，該缺口維持重建前並列入人工補畫。"""
-    def unavailable(*a):
-        raise hq.Unavailable("測試：沒有 MI-GAN")
-    monkeypatch.setattr(hq, "_migan", unavailable)
-    wd, rgba, full_back, front = make_wd(tmp_path)
-
-    def texture(rgba_, vis, fill):
-        c = _clean_back()
-        c[44:52, 44:52, :3] = BLUE  # 合成時複製進來的一塊遮擋物顏色（64 px）
-        return c
-    monkeypatch.setattr(hq, "_texture", texture)
-    r = hq.reconstruct(wd)
-    back = r["parts"]["back"]
-    assert [g["result"] for g in back["gaps"]] == ["failed"] and "back" in r["manual"]
-    assert any(d["kind"] == "foreign" for a in back["attempts"] if a["source"] == "texture" for d in a["defects"])
-
-
 def test_gap_not_touching_the_part_is_not_filled(tmp_path, no_migan):
     """完整輪廓裡有一塊被擋住、卻和部件看得見的像素不相連的缺口：補上會變成漂浮碎塊（c2s check 的 fragment），比重建前差。
     那一塊維持重建前（這裡是透明）並記為 detached；相連的缺口照常採用通過的候選。"""
