@@ -73,7 +73,7 @@ HAPPY = {  # 週期 1.2 秒，2 次（左右交替）：蹲 0.13s（H1）→ 起
 
 # Walk：原地踏步循環。對照 bandicam（雙手捧花踏步，reference_analysis.md 第 1 節）：週期 1.12 秒＝左右各一步，
 # 每步身體沉一次（參考 2.5%），頭髮約為頭的 4 倍且晚 0.08 秒，捧著的東西鎖在軀幹上（±1°）。
-# 腳的抬起另由 _walk_legs 產生（要和 hip 的下沉對消，腳才留在地上）：s=+1 的腳在週期頭尾抬到最高，s=-1 的在半個週期。
+# 腿的步態另由 _walk_legs 產生（見 WALK_STRIDE 上方的說明）：s=+1 的腳在週期頭尾抬到最高，s=-1 的在半個週期。
 # v1.5.1 重心轉移（審查：v1.5.0 的 walk 身體傾斜 0°、左右擺的極值落在兩腳著地，看起來是上下晃）：
 #   兩腳著地（0.28、0.84）：hip 最低、回到中間、身體直立、兩腿最開；
 #   單腳支撐（0、0.56，另一隻腳抬到最高）：hip 最高、移向支撐腳、身體往支撐腳傾斜 LEAN 度。
@@ -110,7 +110,7 @@ WALK = {
     "head": {"rotate": lambda s, a, h: _sway(_HEAD - LEAN)},
     # 手像鐘擺：畫面上往身體傾斜的反方向擺一半、晚 0.1 秒（兩手同向，不乘 s）
     "arm": {"rotate": lambda s, a, h: _sway(_WALK_ARM)},
-    # 最開的時候是兩腳著地（身體最低），併攏時是另一隻腳抬到最高（身體最高）；左右腳相位相反
+    # 腿的步態由 _walk_legs 產生，這裡的峰值是它偏離垂直的最小幅度（v1.5.0 的 ±12°，不得更小）
     "leg": {"rotate": lambda s, a, h: [(0, 0), (0.28, 12 * s), (0.56, 0), (0.84, -12 * s), (1.12, 0)]},
     "hair": {"rotate": lambda s, a, h: _sway(_late(5 * _HEAD, 0.08) - _HEAD)},
     # 裙擺：下襬在畫面上擺向支撐腳 3°、晚 0.12 秒。數值是掛在身體下的裙子（身體傾斜會把下襬甩向另一邊，要先抵銷）；
@@ -121,7 +121,17 @@ WALK = {
     "accessory": {"rotate": lambda s, a, h: _sway(_late(2.5 * _HEAD, 0.08) - _HEAD)},
     "ground": {"scale": lambda s, a, h: [(0, 1, 1), (0.28, 1.03, 1.03), (0.56, 1, 1), (0.84, 1.03, 1.03), (1.12, 1, 1)]},
 }
-WALK_LIFT = 0.04  # 抬腳高度（角色高度的比例）
+WALK_LIFT = 0.04  # 擺動腳抬起的高度（角色高度的比例）
+# v1.5.1 步態（審查：腳停在原圖姿勢、同一隻腳永遠在前、只有身體上下晃）。每隻腿是一張繞髖關節轉的剛性圖層（沒有膝蓋），
+# 原圖常常已是跨步姿勢，所以擺動以「垂直」為中心：兩腳輪流在前、在後，在身體下交叉。
+#   支撐期（WALK_DUTY）：最低點貼在地面上，從最前面等速往後滑到最後面（原地走＝腳下的地面往後跑）。
+#   擺動期：抬起 WALK_LIFT、平滑地送回最前面。落地與 hip 最低、身體直立的時刻相同；單腳支撐的中段 hip 最高、重心移向支撐腳。
+# 接地：腿轉開後垂直投影變短。關節留在原位（不往下拉，FO 10.4 撤回的版本拉了 1.5%，validator 量到腳沉 1.5%），
+# 改沿著骨頭方向伸長剛好補上；比原圖還長時（原圖是跨步）改把關節抬起。地面＝這隻腳在原圖裡的最低點（rig 的 soles）。
+WALK_STRIDE = 0.07  # 支撐腳底從關節正下方往前、往後各走多遠（角色高度的比例）
+WALK_SWING_MAX = 28  # 腿偏離垂直最多幾度：剛性的腿轉更多，腳掌會翹起、腿根補圖的切邊會露出裙外
+WALK_DUTY = 0.56  # 一隻腳著地的時間占週期的比例；> 0.5，交接時兩腳短暫同時著地
+WALK_CONTACT = 0.28  # s=+1 的腳落地的時刻（秒），s=-1 晚半個週期
 
 # Shake：左右搖擺循環。對照 亡灵角色 的 sway 段（reference_analysis.md 第 2 節）：週期 1.0 秒，頭左右歪約 ±9.5°。
 # 上半身繞著腰傾斜，腳留在原地；手和抱著的東西跟著身體，不自己甩。
@@ -289,6 +299,7 @@ def _animation(rig, motion, tuning=None, overrides=None):
     bones = {}
     holders = {parent_of[b] for b, r in rig["roles"].items() if r == "prop"}  # 單手拿著道具的手（道具掛在手下）
     rotations = {}  # 骨頭: (rotate 影格, 幅度係數)
+    factors = {}  # 骨頭: 幅度係數（walk 的腿用它決定步幅）
     hip_legs = sorted((b for b, r in rig["roles"].items() if r == "leg" and parent_of[b] == "hip"), key=lambda b: world[b][0])
     # 踏步要兩腳交替：側身的角色兩隻腳可能都在身體同一側，改依兩腳的左右順序分配相位
     stride = dict(zip(hip_legs, (-1, 1))) if motion == "walk" and len(hip_legs) == 2 else {}
@@ -302,6 +313,7 @@ def _animation(rig, motion, tuning=None, overrides=None):
             reach = HOLD_SWING / abs(_WALK_ARM)
         wish = rig["motion"].get(bone, 1.0) * reach * over.get("energy", 1.0) * over.get(rig["roles"].get(bone, role), 1.0)
         factor = min(wish, limits.get(bone, math.inf)) * tune.get(bone, 1.0)  # 加大動作也不能讓手離開道具
+        factors[bone] = factor
         if role not in template or factor == 0:
             continue
         tls = {}
@@ -324,8 +336,8 @@ def _animation(rig, motion, tuning=None, overrides=None):
         bones[bone] = tls
     hip = bones.get("hip", {}).get("translate", [])
     if stride and hip:
-        for bone, s in stride.items():
-            bones.setdefault(bone, {})["translate"] = _walk_legs(hip, s, rig["height"] * rig["motion"].get(bone, 1.0), period, count)
+        for bone, tls in _walk_legs(rig, hip, stride, factors, period, count).items():
+            bones.setdefault(bone, {}).update(tls)
     elif any(k.get("y", 0) < 0 for k in hip):
         for bone in hip_legs:
             # 蹲下、落地時 hip 往下，腿是 hip 的子骨頭會一起沉進地面；hip 在地面以下的每一段取鏡像，腳留在地上
@@ -349,18 +361,65 @@ def _animation(rig, motion, tuning=None, overrides=None):
     return {"bones": bones}
 
 
-def _walk_legs(hip_keys, s, h, period, count, steps=16):
-    """踏步時一隻腳的 translate：抵銷 hip 的位移（腳留在原地），再加上輪到它時的抬腳。
-    hip 的曲線取樣成密集的關鍵格再對消，腳才不會在兩個關鍵格之間陷進地面或滑動。s：-1 的腳在每個週期的中段抬起。"""
+def _foot(rig, bone):
+    """腿的關節世界座標 (x, y, 角度) 與腳底下凸包（骨頭本地座標）。舊的 rig.json 沒有 soles 時用圖層外框的下緣兩角。"""
+    x, y, rot = next(b["world"] for b in rig["bones"] if b["name"] == bone)
+    pts = rig.get("soles", {}).get(bone)
+    if not pts:
+        a = rig["attachments"][bone]
+        r = math.radians(a["rotation"])
+        pts = [(a["x"] + u * math.cos(r) - v * math.sin(r), a["y"] + u * math.sin(r) + v * math.cos(r))
+               for u, v in ((-a["width"] / 2, -a["height"] / 2), (a["width"] / 2, -a["height"] / 2))]
+    return x, y, rot, pts
+
+
+def _walk_legs(rig, hip_keys, stride, factors, period, count, steps=32):
+    """兩隻腿的步態（rotate、scale、translate），見 WALK_STRIDE 上方的說明。
+    走向：原圖裡較低的腳在前。φ＝腳底相對關節偏離垂直的角度（往畫面右為正），rotate 關鍵格＝φ − 原圖的 φ。
+    每格解出沿骨頭的伸長 k（scaleX）或關節的抬高，讓腳的最低點剛好在地面；translate 另外抵銷 hip 的位移（腳留在原地），
+    擺動期再抬起。hip 的曲線取樣成密集的關鍵格再對消。s：-1 的腳比 s=+1 的晚半個週期落地。"""
     from .preview import _sample
-    frames = []
-    for i in range(steps * count + 1):
-        t = round(i * period / steps, 4)
-        at = _sample(hip_keys, "translate", t)
-        phase = (t / period + (0.5 if s < 0 else 0.0)) % 1.0  # 抬到最高的時刻：s=-1 在半個週期，s=+1 在週期的頭尾
-        lift = WALK_LIFT * h * 0.5 * (1 + math.cos(4 * math.pi * phase)) if (phase < 0.25 or phase > 0.75) else 0.0
-        frames.append((t, -at["x"], -at["y"] + lift))
-    return _keys(frames, CHANNELS["translate"])
+    h = rig["height"]
+    floor = max(abs(v) for _, v in WALK["leg"]["rotate"](1, 1, h))
+    geo = {}
+    for bone in stride:
+        x, y, rot, pts = _foot(rig, bone)
+        c, s = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+        world = [(x + u * c - v * s, y + u * s + v * c) for u, v in pts]
+        ground = min(wy for _, wy in world)
+        sole = [wx for wx, wy in world if wy <= ground + 0.01 * h]
+        geo[bone] = (x, y, rot, pts, ground, sum(sole) / len(sole) - x, ground - y)
+    low, high = sorted(stride, key=lambda b: geo[b][4])
+    fwd = 1 if geo[low][0] + geo[low][5] >= geo[high][0] + geo[high][5] else -1
+    out = {}
+    for bone, s in stride.items():
+        _, jy, rot0, pts, ground, dx, dy = geo[bone]
+        length, phi0 = math.hypot(dx, dy), math.atan2(dx, -dy)
+        f = factors.get(bone, 1.0)
+        amp = max(math.radians(floor * f), min(math.radians(WALK_SWING_MAX), math.asin(min(1.0, WALK_STRIDE * h * f / length))))
+        lift_h = WALK_LIFT * h * rig["motion"].get(bone, 1.0)  # 與 v1.5.0 相同的抬腳高度
+        contact = WALK_CONTACT + (0 if s > 0 else period / 2)
+        rot, sc, tr = [], [], []
+        for i in range(steps * count + 1):
+            t = round(i * period / steps, 4)
+            p = ((t - contact) / period) % 1.0
+            if p < WALK_DUTY:  # 支撐：腳底等速往後
+                phi, lift = fwd * amp * (1 - 2 * p / WALK_DUTY), 0.0
+            else:  # 擺動：抬起、送回前面
+                q = (p - WALK_DUTY) / (1 - WALK_DUTY)
+                phi, lift = -fwd * amp * math.cos(math.pi * q), lift_h * math.sin(math.pi * q)
+            th = math.radians(rot0) + phi - phi0
+            # 腳底點 (u, v) 伸長 k 後的高度＝jy + k·u·sinθ + v·cosθ；取讓最低點落在地面的 k，短了伸長、長了抬關節
+            need = [(jy + v * math.cos(th) - ground) / (-u * math.sin(th)) for u, v in pts if -u * math.sin(th) > 1e-9]
+            k = max(1.0, min(need, default=1.0))
+            raise_ = max(0.0, ground - min(jy + u * math.sin(th) + v * math.cos(th) for u, v in pts))
+            at = _sample(hip_keys, "translate", t)
+            rot.append((t, math.degrees(phi - phi0)))
+            sc.append((t, k, 1.0))
+            tr.append((t, -at["x"], raise_ - at["y"] + lift))
+        out[bone] = {"rotate": _keys(rot, CHANNELS["rotate"]), "scale": _keys(sc, CHANNELS["scale"]),
+                     "translate": _keys(tr, CHANNELS["translate"])}
+    return out
 
 
 def _ground_lock(hip_keys):

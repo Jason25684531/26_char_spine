@@ -43,8 +43,9 @@ def test_walk_is_a_loop_with_alternating_feet(workcopy):
     wd, _, anims = _anims(workcopy, "walk")
     walk = anims["walk"]["bones"]
     assert _loops(anims["walk"])
+    # 兩腳著地（0.28）時一前一後：腿相對原圖姿勢的轉向相反（支撐期比擺動期長，兩隻腳此時不在同一個相位上，幅度不必相等）
     left, right = (_sample(walk[leg]["rotate"], "rotate", 0.28)["value"] for leg in ("leg_l", "leg_r"))
-    assert left * right < 0 and abs(left) == pytest.approx(abs(right))
+    assert left * right < 0
     # 抬腳也是輪流：一隻腳抬到最高時，另一隻沒有抬
     h = load_json(wd / "rig.json")["height"]
     lift = lambda leg, t: _sample(walk[leg]["translate"], "translate", t)["y"] + _sample(walk["hip"]["translate"], "translate", t)["y"]
@@ -53,13 +54,14 @@ def test_walk_is_a_loop_with_alternating_feet(workcopy):
 
 
 def test_walk_keeps_the_standing_foot_on_the_ground(workcopy):
-    """沒輪到的那隻腳：hip 下沉多少，腳就往上抵銷多少，整段都不離開原位（角色高度的 0.2% 以內）。"""
+    """沒輪到的那隻腳：hip 下沉多少，腳就往上抵銷多少，不跟著 hip 左右滑、關節不低於原位（角色高度的 0.2% 以內）。
+    腿轉開時關節可以略為抬起，讓腳的最低點剛好在地面（量腳底：test_walk_gait.py::check_contact）。"""
     wd, _, anims = _anims(workcopy, "walk")
     walk, h = anims["walk"]["bones"], load_json(wd / "rig.json")["height"]
     for i in range(0, 105):  # leg_r 在每個週期的頭尾抬起，0.30～0.82 秒之間是站著的
         t = 0.30 + i * 0.005
         hip, leg = _sample(walk["hip"]["translate"], "translate", t), _sample(walk["leg_r"]["translate"], "translate", t)
-        assert abs(hip["y"] + leg["y"]) < 0.002 * h and abs(hip["x"] + leg["x"]) < 0.002 * h, t
+        assert hip["y"] + leg["y"] > -0.002 * h and abs(hip["x"] + leg["x"]) < 0.002 * h, t
 
 
 def test_walk_shifts_weight_onto_the_standing_leg(workcopy):
