@@ -467,3 +467,27 @@ def test_speck_left_behind_by_a_move_takes_the_move_back(tmp_path, no_migan, mon
     monkeypatch.setattr(hq, "refine_owner", refine)
     hq.reconstruct(wd)
     assert (_canvas(wd, "back")[40:46, 30:40] == rgba[40:46, 30:40]).all()
+
+
+def test_part_whose_moves_were_all_taken_back_is_not_rewritten(tmp_path, no_migan, monkeypatch):
+    """搬移全部撤回、歸屬沒有淨變動的部件，已發布的圖層不得重寫：人工在可見範圍內擦掉的像素不能被原圖蓋回來
+    （v1.5.2 審查：兩個角色的右手臂因此多出花環碎片）。"""
+    wd, rgba, full_back, front = make_wd(tmp_path)
+    meta = json.loads((wd / "metadata.json").read_text(encoding="utf-8"))
+    f = wd / next(e for e in meta["parts"] if e["name"] == "front")["file"]
+    lay = np.array(Image.open(f).convert("RGBA"))
+    lay[:3, :3] = 0  # 人工擦掉一角
+    Image.fromarray(lay).save(f)
+    published = f.read_bytes()
+    edge = np.zeros((96, 96), bool)
+    edge[30:60, 38:40] = True
+    real = hq.refine_owner
+
+    def refine(rgba_, vis, z, st):
+        new, moves, review = real(rgba_, vis, z, st)
+        new["back"], new["front"] = new["back"] & ~edge, new["front"] | edge
+        return new, moves + [{"part": "back", "to": "front", "basis": ["test"], "px": 60, "bbox": [38, 30, 2, 30]}], review
+    monkeypatch.setattr(hq, "refine_owner", refine)
+    r = hq.reconstruct(wd)
+    assert r["reverted_moves"]["front"] == 60
+    assert f.read_bytes() == published

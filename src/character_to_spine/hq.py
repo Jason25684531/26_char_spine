@@ -535,7 +535,7 @@ def reconstruct(workdir, imports=None):
         elif failed:
             rec["repaired"] = {"px": int(fill.sum()), "bbox": _bbox(fill), "source": None, "candidate": None}
         report["parts"][n] = rec
-        if not won and not any(n in (m["part"], m["to"]) for m in moves):
+        if not won and np.array_equal(vis[n], vis0[n]):  # 看撤回後的歸屬：搬移全被撤回的部件也不重寫（否則人工擦掉的像素會被原圖蓋回）
             continue  # 沒有缺口採用新內容、歸屬也沒變：已發布的圖層不動（失敗的缺口列入人工補畫，候選留在 hq/candidates/）
         layer = before.copy()  # 沒有採用候選的缺口維持重建前的內容
         holes = np.zeros(fill.shape, bool)
