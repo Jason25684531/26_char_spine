@@ -814,7 +814,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnGenerate = QtWidgets.QPushButton("一鍵生成角色", objectName="btnGenerate")
         lay.addWidget(self.btnGenerate)
         self.btnGenerate.clicked.connect(self.generate)
-        self.btnViewer.clicked.connect(lambda: self._start("viewer", lambda p, c: service.viewer_open(self.workdir)))
+        self.btnViewer.clicked.connect(lambda: self._start("viewer", lambda p, c: service.viewer_open(
+            self.workdir, desktop=SELFTEST_DESKTOP if self.automated else None)))
         self.btnReanalyze.clicked.connect(self.reanalyze)
         self.btnCheck.clicked.connect(lambda: self._start("check", lambda p, c: service.check(self.workdir), after=self._after_check))
         self.btnRestore.clicked.connect(lambda: self._start("restore", lambda p, c: service.restore(self.workdir),
@@ -1758,6 +1759,9 @@ def _needs_setup(env):
     return any(i.get("name") in ESSENTIAL | {"環境檢查"} and i.get("status") != "PASS" for i in env)
 
 
+SELFTEST_DESKTOP = "c2s_selftest"  # 自動化（win.automated）開的 Viewer 只在這個隔離桌面，不搶使用者前景
+
+
 def selftest(win, workdir, out):
     """驗收用：走 UI 的同一條路徑（按鈕、滑桿、工作佇列）開啟專案→開 Viewer→Happy 幅度 130%→還原→匯出，逐步寫 JSON。"""
     app = QtWidgets.QApplication.instance()
@@ -1809,7 +1813,8 @@ def selftest(win, workdir, out):
         st = service.viewer_status(workdir)
         rec["viewer_pid"] = st["pid"]
         parent = parent_of(st["pid"]) if st["pid"] else None
-        return {"result": "PASS" if st["running"] and parent == os.getpid() else "FAIL", "label": label, "viewer_pid": st["pid"],
+        ok = st["desktop"] == SELFTEST_DESKTOP and parent == os.getpid()
+        return {"result": "PASS" if ok else "FAIL", "label": label, "viewer_pid": st["pid"], "viewer_desktop": st["desktop"],
                 "viewer_parent_pid": parent, "app_pid": os.getpid()}
 
     def s_energy():
@@ -1856,9 +1861,12 @@ def selftest(win, workdir, out):
                      ("版本還原", s_restore), ("匯出", s_export)):
         step(name, fn)
     win.grab().save(str(out / "selftest.png"))
-    alive = service.viewer_status(workdir)["running"]
+    st = service.viewer_status(workdir)
     rec["viewer_pid_unchanged"] = all(s.get("viewer_pid") in (None, rec.get("viewer_pid")) for s in rec["steps"])
-    rec["viewer_close"] = service.viewer_close(workdir).get("status") if alive else "not_running"
+    if st["desktop"]:  # viewer_close 只結束使用者桌面上的 Viewer：隔離桌面上自己開的由自己結束
+        subprocess.run(["taskkill", "/PID", str(st["pid"]), "/F"], capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    rec["viewer_close"] = service.viewer_close(workdir).get("status") if st["pid"] else "not_running"
     rec["result"] = "PASS" if all(s["result"] == "PASS" for s in rec["steps"]) and rec["viewer_pid_unchanged"] else "FAIL"
     rec["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
     save()
@@ -1891,7 +1899,6 @@ def main(argv=None):
             win.setWindowState(Qt.WindowMinimized)
     win.show()
     if args.selftest:
-        os.environ.setdefault("C2S_VIEWER_BACKGROUND", "1")
         code = selftest(win, Path(args.selftest).resolve(), args.out or ".")
         win.close()
         return code

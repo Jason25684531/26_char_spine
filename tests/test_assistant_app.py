@@ -601,7 +601,7 @@ def _service_results(monkeypatch, tmp_path):
     out.append(fail_with(service.C2SError("idle/arm_l/rotate 在 t=0.1000～0.2000s 細分 6 層仍無法以 3.8 曲線表示（差 0.0100，門檻 0.005）")))
     out.append(fail_with(service.NeedsInput(
         r"C:\pics\a.parts.json 比工作目錄內的複本新（改過了），請重新執行 c2s analyze 或 c2s run，修改才會生效")))
-    monkeypatch.setattr(service, "_open_viewer", lambda wd: {"status": "FAIL", "detail": (
+    monkeypatch.setattr(service, "_open_viewer", lambda wd, desktop=None: {"status": "FAIL", "detail": (
         r"C:\tools\skeletonViewer-3.8.99.jar 的 SHA-256 不是官方 Skeleton Viewer 3.8.99，請重新執行 install.ps1 -Viewer")})
     out.append(service.viewer_open(wd))
     return out
@@ -798,7 +798,7 @@ def test_every_non_ai_feature_works_without_any_agent(win, calls, monkeypatch, t
         monkeypatch.setattr(agent, name, lambda *a, **k: pytest.fail("不需要 AI 的功能呼叫了 Agent"))
     ran = []
     for name in ("viewer_open", "check", "restore"):
-        monkeypatch.setattr(service, name, lambda wd, n=name: ran.append(n) or {"status": "ok", "message": "ok", "checks": []})
+        monkeypatch.setattr(service, name, lambda wd, n=name, **k: ran.append(n) or {"status": "ok", "message": "ok", "checks": []})
     monkeypatch.setattr(service, "export_assets", lambda wd, dest: ran.append("export") or {"status": "ok", "message": "ok", "path": str(tmp_path)})
     monkeypatch.setattr(service, "generate", lambda *a, **k: ran.append("generate") or {"status": "PASS", "message": "生成完成"})
     monkeypatch.setattr(QtWidgets.QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(tmp_path)))
@@ -1272,3 +1272,16 @@ def test_manual_candidate_blocked_on_apply_is_marked_with_reason(win, monkeypatc
     assert wait(lambda: win.job is None)
     win.listCandidates.setCurrentRow(0)
     assert "武器" in win.labelCandidate.text() and not win.btnApplyCandidate.isEnabled()
+
+
+def test_selftest_opens_viewer_on_isolated_desktop_but_user_click_opens_normally(win, monkeypatch, tmp_path):
+    """自我測試（automated）按「開啟 Viewer」只開在隔離桌面、不搶使用者前景；使用者自己按時一般開啟。"""
+    desks = []
+    monkeypatch.setattr(service.viewer_bridge, "open_viewer",
+                        lambda wd, desktop=None, job=None: desks.append(desktop) or {"status": "PASS"})
+    win.workdir = str(tmp_path)
+    for automated in (True, False):
+        win.automated = automated
+        win.btnViewer.click()
+        assert wait(lambda: win.job is None and len(desks) == [True, False].index(automated) + 1)
+    assert desks[0] and desks[1] is None, desks
