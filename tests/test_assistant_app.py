@@ -668,6 +668,8 @@ def test_provider_dialog_saves_choice_and_shows_status(calls, qapp):
     dlg.editModel.setText("bad & model")
     dlg.accept()
     assert dlg.result() != QtWidgets.QDialog.Accepted and "模型名稱" in dlg.labelSaveError.text()
+    dlg.editModel.setText("gpt-5")  # 改了就不再顯示舊的錯誤
+    assert dlg.labelSaveError.text() == ""
 
 
 def _needs_parts(monkeypatch, calls):

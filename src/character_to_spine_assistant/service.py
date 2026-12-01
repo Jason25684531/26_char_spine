@@ -979,7 +979,8 @@ CHECK_TEXT = {
 PART_WORDS = {"head": "頭", "hair": "頭髮", "bang": "瀏海", "face": "臉", "eye": "眼睛", "ear": "耳朵", "neck": "脖子",
               "body": "身體", "torso": "身體", "chest": "胸口", "arm": "手臂", "hand": "手", "leg": "腿", "foot": "腳",
               "shoe": "鞋子", "hat": "帽子", "tail": "尾巴", "wing": "翅膀", "skirt": "裙子", "coat": "外套",
-              "cape": "披風", "weapon": "武器", "staff": "法杖", "shadow": "影子"}
+              "cape": "披風", "weapon": "武器", "staff": "法杖", "shadow": "影子", "card": "卡片", "petals": "花瓣",
+              "loose_petals": "飄落的花瓣"}
 _PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\)[^\s：；，。（）「」'\"]*")  # shortcut: 路徑含空白時只截到空白前；遇到再改
 _EXC = re.compile(r"\b(?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception)\b:?\s*")
 # 主畫面不放的工程資訊：命令列指令、安裝腳本、環境變數（C2S_…）、行程編號、鎖檔、Traceback、原始量測值（=0.1977、t=1.08s）
@@ -996,7 +997,7 @@ def _busy(m):
 def part_label(name):
     """arm_l → 左手臂（arm_l）；認不出來的部件名稱原樣回傳。"""
     words = name.lower().split("_")
-    base = next((PART_WORDS[w] for w in words if w in PART_WORDS), None)
+    base = next((PART_WORDS[w] for w in (name.lower(), *words) if w in PART_WORDS), None)  # 整個名稱優先（loose_petals）
     side = {"l": "左", "r": "右"}.get(words[-1], "") if len(words) > 1 else ""
     return f"{side}{base}（{name}）" if base else name
 

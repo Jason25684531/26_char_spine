@@ -264,6 +264,11 @@ def test_environment_missing_viewer_row_has_a_plain_description(monkeypatch, tmp
         assert "「下載並安裝 Viewer／Java」" in rows[name]["fix"]
 
 
+def test_part_label_names_card_and_petals():
+    assert [service.part_label(n) for n in ("card", "petals", "loose_petals")] == [
+        "卡片（card）", "花瓣（petals）", "飄落的花瓣（loose_petals）"]
+
+
 def test_agent_adjust_motion_names_selected_motion(workcopy, monkeypatch):
     wd = workcopy("synth_a")
     monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.exe")

@@ -366,6 +366,7 @@ class ProviderDialog(QtWidgets.QDialog):
         lay.addLayout(row)
         self.labelSaveError = _label("", "labelError", wrap=True)
         lay.addWidget(self.labelSaveError)
+        self.editModel.textChanged.connect(lambda _t: self.labelSaveError.clear())
         box = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel)
         box.button(QtWidgets.QDialogButtonBox.Save).setText("儲存")
         box.button(QtWidgets.QDialogButtonBox.Cancel).setText("取消")
