@@ -24,7 +24,7 @@ from PIL import Image, ImageDraw
 
 from . import cleanliness, load_json, save_json
 from .animation_builder import build_animations, duration
-from .exposure import MAX_SIDE, UNCOVERED_MAX, drafts, expose, rings, scope_fingerprint
+from .exposure import MAX_SIDE, UNCOVERED_MAX, allowed_transparency, drafts, expose, rings, scope_fingerprint
 from .image_processor import write_reports
 from .preview import framing, image_to_canvas, render, slot_frames, world_matrices
 from .rig_builder import NON_BODY, PRESETS
@@ -434,8 +434,43 @@ def _layer_defects(wd, entries, names):
     return out
 
 
+def _setup_defects(wd, entries, names):
+    """初始姿勢的局部比對：圖層照原位疊起來（layers/，依 z）與原圖比，只看一個部件的範圍。validate 的 setup_pose 是整張圖的
+    平均，一個部件的小範圍改動會被稀釋。像素在部件之間搬移、疊起來與原圖相同時不算。差異＝白底上的顏色差與 alpha 差取大者，
+    門檻沿用 validator.SETUP_POSE_MAX_MAE（範圍內平均）。
+    - protected（Protected Mask）：這個部件在原圖看得見的像素（masks/<部件>.visible.png）疊出來和原圖不同
+    - intrudes：這個部件是最上層不透明圖層、原圖卻顯示為別的部件的像素，疊出來和原圖不同（補圖蓋到別的部件）"""
+    from .analyzer import ALPHA_MIN
+    from .image_processor import composite
+    from .validator import SETUP_POSE_MAX_MAE
+    src = np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))
+    h, w = src.shape[:2]
+    order = sorted((e for e in entries.values() if (wd / e["file"]).exists()), key=lambda e: e["z"])
+    lays = {e["name"]: np.array(Image.open(wd / e["file"]).convert("RGBA")) for e in order}
+    got, ref = composite([(lays[e["name"]], e["x"], e["y"]) for e in order], (w, h)), composite([(src, 0, 0)], (w, h))
+    diff = np.maximum(np.abs(got[0] - ref[0]).mean(axis=2) / 255, np.abs(got[1] - ref[1]))
+    vis = {n: np.array(Image.open(p)) > 0 for n in lays if (p := wd / "masks" / f"{n}.visible.png").exists()}
+    top = np.full((h, w), "", object)  # 每個像素最上層的不透明圖層
+    for e in order:
+        lay = lays[e["name"]][:h - e["y"], :w - e["x"]]
+        top[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]][lay[..., 3] > 127] = e["name"]
+    out = []
+    for n in names:
+        if n not in vis:
+            continue
+        others = np.any([m for o, m in vis.items() if o != n], axis=0) if len(vis) > 1 else np.zeros((h, w), bool)
+        for kind, region in (("protected", vis[n] & (src[..., 3] > ALPHA_MIN)), ("intrudes", (top == n) & others & (src[..., 3] == 255))):
+            if region.any() and diff[region].mean() > SETUP_POSE_MAX_MAE:
+                ys, xs = np.nonzero(region & (diff > 0))
+                out.append({"kind": kind, "part": n, "animation": None, "t": None, "px": int(len(xs)),
+                            "value": round(float(diff[region].mean()), 4), "threshold": SETUP_POSE_MAX_MAE,
+                            "bbox": [int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1]})
+    return out
+
+
 def _uncovered(wd, meta, entries, skel, names):
-    """動畫會露出、圖層卻沒有內容的地方（例如局部補圖沒有擴大時相鄰部件的露出圈），逐段動畫回報部件與位置。"""
+    """動畫會露出、圖層卻沒有內容的地方（例如局部補圖沒有擴大時相鄰部件的露出圈），逐段動畫回報部件與位置。
+    透明是正確外形的像素（exposure.allowed_transparency：新外形的外側、髮絲間隙、原圖背景）不算。"""
     canvas, origin, scale = framing(meta, MAX_SIDE)
     layers = {n: np.array(Image.open(wd / e["file"]).convert("RGBA")) for n, e in entries.items()}
     hidden = {}
@@ -445,13 +480,14 @@ def _uncovered(wd, meta, entries, skel, names):
             e, lay = entries[n], layers[n]
             hidden[n] = (np.array(Image.open(region)) > 0)[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]]
             hidden[n] = np.pad(hidden[n], [(0, lay.shape[0] - hidden[n].shape[0]), (0, lay.shape[1] - hidden[n].shape[1])])
+    allowed = {n: allowed_transparency(wd, meta, entries[n], layers[n][..., 3]) for n in hidden}
     out = []
     for anim in skel["animations"]:
         one = {**skel, "animations": {anim: skel["animations"][anim]}}
         raw = rings(one, layers, hidden, canvas, origin, scale, 0)[1]
         for n, seen in raw.items():
             opaque = layers[n][..., 3] > 0
-            bare = seen & ~opaque
+            bare = seen & ~opaque & ~allowed[n]
             if bare.sum() > UNCOVERED_MAX * opaque.sum():
                 ys, xs = np.nonzero(bare)
                 e = entries[n]
@@ -463,8 +499,9 @@ def _uncovered(wd, meta, entries, skel, names):
 
 
 def check(workdir, parts=None, motions=None, frames=None):
-    """唯讀品質檢查（設計 D5）：量測破洞、關節縫隙、接觸、穿插、遮擋、補圖露出、細縫、浮空碎片、半透明殘影與
-    「露出卻沒有內容」，不寫入工作目錄的任何檔案（frames：細縫影格另存的位置，給 refine 用）。
+    """唯讀品質檢查（設計 D5）：量測破洞、關節縫隙、接觸、穿插、遮擋、補圖露出、細縫、浮空碎片、半透明殘影、
+    原圖看得見的像素被改（protected）、補圖蓋到別的部件（intrudes）與「露出卻沒有內容」，
+    不寫入工作目錄的任何檔案（frames：細縫影格另存的位置，給 refine 用）。
     parts／motions 有給時是快速驗證：只看這些部件、與它們相接的部件和這些動畫，結果標示 mode="fast"，
     不能當作交付驗收；都沒給時是完整驗收（mode="full"）。"""
     wd = Path(workdir)
@@ -485,7 +522,8 @@ def check(workdir, parts=None, motions=None, frames=None):
         ctx["exposure_parts"] = [p for p in ctx["exposure_parts"] if p in names]
     _, anomalies = assess(ctx, skel)
     seam = seams(wd, frames, motions, names if parts else None)
-    defects = (_layer_defects(wd, ctx["parts"], [n for n in names if n not in ctx["ground"]])
+    body = [n for n in names if n not in ctx["ground"]]
+    defects = (_layer_defects(wd, ctx["parts"], body) + _setup_defects(wd, ctx["parts"], body)
                + _uncovered(wd, ctx["meta"], ctx["parts"], skel, names))
     bad = len(anomalies) + len(seam["found"]) + len(defects)
     out = {"status": "FAIL" if bad else "PASS", "mode": "fast" if parts or motions else "full", "parts": names,
