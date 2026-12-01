@@ -92,6 +92,10 @@ def validate(workdir, save=True):
             if np.array(img)[..., 3].max() == 0:
                 p.append(f"{img_path.name} 是全透明的")
     add("image_references", p, "所有附件圖片存在、尺寸相符且不是空白")
+    meshes = [n for atts in skin.values() for n, a in atts.items() if a.get("type") == "mesh"]
+    if meshes and not p:
+        from . import mesh
+        add("mesh", mesh.check(wd, skel), f"{len(meshes)} 個 mesh 附件：拓樸、UV、權重、初始姿勢與 region 相同、動畫中不翻面")
 
     anims = skel.get("animations", {})
     p = [] if "idle" in anims else ["缺少動畫 idle"]
@@ -129,7 +133,13 @@ def validate(workdir, save=True):
     if not any(c["status"] == "FAIL" for c in checks):
         source = np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))
         h, w = source.shape[:2]
-        mae = masked_mae(render_setup_pose(wd), composite([(source, 0, 0)], (w, h)))
+        if meshes:  # mesh 的初始姿勢與 region 相同（mesh 檢查已驗）：以 region 算圖比對原圖
+            from . import mesh
+            from .preview import render
+            setup = render(mesh.region_skeleton(skel, load_json(wd / "rig.json")), wd / "spine" / "images", meta["canvas"], meta["origin"])
+        else:
+            setup = render_setup_pose(wd)
+        mae = masked_mae(setup, composite([(source, 0, 0)], (w, h)))
         add("setup_pose", [f"骨架初始姿勢與原圖差異 {mae:.4f} 超過 {SETUP_POSE_MAX_MAE}"] if mae > SETUP_POSE_MAX_MAE else [],
             f"骨架初始姿勢與原圖差異 {mae:.4f}")
     else:
