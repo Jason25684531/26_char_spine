@@ -745,3 +745,73 @@ def test_viewer_status_reports_the_isolated_desktop_viewer(tmp_path, monkeypatch
     monkeypatch.setattr(service.viewer_bridge, "_ours", lambda state: True)
     st = service.viewer_status(tmp_path)
     assert (st["running"], st["pid"], st["desktop"]) == (False, 4321, "c2s_selftest")
+
+
+# ---------- 5.8 網格設定與動畫參數同一個交易 ----------
+
+def _fake_mesh(monkeypatch, wd, seen, fail=False):
+    import threading
+    from types import SimpleNamespace
+
+    def configure(workdir, enabled, target=2000, mode="adaptive", per_part=None):
+        busy = []  # 交易持有專案鎖：別的執行緒拿不到
+        t = threading.Thread(target=lambda: busy.append(_try_lock(workdir)))
+        t.start()
+        t.join()
+        seen.append({"energy": service.get_params(workdir)["happy"]["energy"], "locked": busy == [False],
+                     "args": (enabled, target, mode, per_part)})
+        if fail:
+            raise service.C2SError("網格產生失敗")
+        return {"status": "ok"}
+    status = {"status": "ok", "enabled": True, "target": 500, "triangles": 480, "vertices": 300, "parts": {}, "warnings": []}
+    monkeypatch.setattr(service, "_mesh", SimpleNamespace(configure=configure, status=lambda w: dict(status),
+                                                          preview=lambda w: {}))
+
+
+def _try_lock(wd):
+    try:
+        with project_lock(wd, "test"):
+            return True
+    except service.ProjectBusy:
+        return False
+
+
+def test_apply_params_runs_mesh_and_params_in_one_transaction(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+    calls, seen = [], []
+    _fake_sync(monkeypatch, calls)
+    _fake_mesh(monkeypatch, wd, seen)
+    r = service.apply_params(wd, changes={"happy": {"energy": 1.5}},
+                             mesh={"enabled": True, "target": 500, "mode": "uniform", "per_part": {}})
+    assert r["status"] == "ok", r
+    assert seen == [{"energy": 1.5, "locked": True, "args": (True, 500, "uniform", {})}]  # 參數先寫入、在同一把鎖裡
+    assert calls == ["sync"] and r["mesh"]["triangles"] == 480
+
+
+def test_mesh_failure_rolls_back_params_too(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+    calls, seen = [], []
+    _fake_sync(monkeypatch, calls)
+    _fake_mesh(monkeypatch, wd, seen, fail=True)
+    parts = (wd / "parts.json").read_bytes()
+    r = service.apply_params(wd, changes={"happy": {"energy": 1.5}}, mesh={"enabled": True, "target": 500})
+    assert r["status"] == "FAIL" and "已還原到操作前" in r["message"], r
+    assert (wd / "parts.json").read_bytes() == parts and calls == []
+
+
+def test_mesh_target_out_of_range_is_refused_before_any_work(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+    seen = []
+    _fake_mesh(monkeypatch, wd, seen)
+    for bad in (99, 10001):
+        r = service.apply_params(wd, mesh={"enabled": True, "target": bad})
+        assert r["status"] == "needs_input" and "100" in r["message"] and "10,000" in r["message"], r
+    assert seen == []
+
+
+def test_without_mesh_core_status_says_unavailable_and_apply_refuses(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+    monkeypatch.setattr(service, "_mesh", None)
+    assert service.mesh_status(wd)["status"] == "unavailable" and service.mesh_preview(wd) == {}
+    r = service.apply_params(wd, mesh={"enabled": True, "target": 500})
+    assert r["status"] == "needs_input" and r["message"] == service.NO_MESH

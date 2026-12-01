@@ -39,6 +39,7 @@ KIND_PLAIN = {"viewer": "正在開啟預覽", "check": "正在檢查畫面", "re
               "reanalyze": "正在分析角色", "prompt": "正在理解需求"}
 PARAM_STATE = {"pending": ("尚未套用", "#ffb74d"), "processing": ("處理中", "#c9d1de"), "applied": ("已套用", "#8fd18f"),
                "failed": ("失敗", "#ff8a80"), "cancelled": ("已取消", "#9a9a9a")}
+MESH_DEFAULTS = {"enabled": False, "target": 2000, "mode": "adaptive", "per_part": {}}  # mesh.configure 的參數與預設
 REPAIR_SOURCES = {"local": "本機", "ai": "進階 AI", "manual": "人工替換"}
 STATUS_TEXT = {"ok": "成功", "PASS": "成功", "unchanged": "成功（沒有變更）", "FAIL": "失敗", "BLOCKED": "無法執行",
                "needs_input": "需要補資料", "cancelled": "已取消", "warning": "完成，但有提醒"}
@@ -51,10 +52,11 @@ QLabel#title { font-size: 13pt; font-weight: 600; }
 QLabel#section { font-weight: 600; color: #d6d6d6; }
 QLabel#hint, QLabel#muted { color: #9a9a9a; }
 QLabel#labelError { color: #ff8a80; }
-QPushButton, QToolButton, QComboBox, QLineEdit {
+QPushButton, QToolButton, QComboBox, QLineEdit, QSpinBox {
   background: #262626; border: 1px solid #3a3a3a; border-radius: 6px; padding: 5px 10px; }
-QPushButton:hover, QToolButton:hover, QComboBox:hover { border-color: #5a6b85; }
-QPushButton:disabled, QToolButton:disabled, QLineEdit:disabled, QComboBox:disabled { color: #6a6a6a; border-color: #303030; }
+QPushButton:hover, QToolButton:hover, QComboBox:hover, QSpinBox:hover { border-color: #5a6b85; }
+QPushButton:disabled, QToolButton:disabled, QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { color: #6a6a6a; border-color: #303030; }
+QCheckBox:disabled { color: #6a6a6a; }
 QPushButton#btnGenerate { background: #2f3d52; border: 1px solid #3f5170; font-size: 11pt; font-weight: 600; padding: 10px; }
 QPushButton#btnGenerate:hover { background: #374863; }
 QPushButton#btnGenerate:disabled { background: #283039; color: #7d8794; }
@@ -148,18 +150,19 @@ class PreviewLabel(QtWidgets.QLabel):
     def __init__(self, name="labelPreview"):
         super().__init__(objectName=name)
         self._pix = QtGui.QPixmap()
-        self.bg, self.zoom, self.boxes = "dark", 0, []
+        self.bg, self.zoom, self.boxes, self.lines = "dark", 0, [], []
         self.setAlignment(Qt.AlignCenter)
         self.setMinimumSize(140, 140)
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored)
         self.setStyleSheet("background:#151515; border-radius:8px; color:#8a8a8a;")
 
-    def set_image(self, image, empty_text, boxes=()):
+    def set_image(self, image, empty_text, boxes=(), lines=()):
         if isinstance(image, QtGui.QImage):
             self._pix = QtGui.QPixmap.fromImage(image)
         else:
             self._pix = QtGui.QPixmap(str(image)) if image else QtGui.QPixmap()
         self.boxes = [b for b in boxes if b and len(b) == 4]
+        self.lines = list(lines)  # 網格線：[((x1, y1), (x2, y2))]，圖片像素座標
         if self._pix.isNull():
             self.clear()
             self.setMinimumSize(140, 140)
@@ -192,6 +195,8 @@ class PreviewLabel(QtWidgets.QLabel):
         p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, not self.zoom)  # 放大檢視看得到單一像素
         p.drawPixmap(canvas.rect(), self._pix)
         k = size.width() / self._pix.width()
+        p.setPen(QtGui.QPen(QtGui.QColor(0, 229, 255, 170), 1))
+        p.drawLines([QtCore.QLineF(x1 * k, y1 * k, x2 * k, y2 * k) for (x1, y1), (x2, y2) in self.lines])
         p.setPen(QtGui.QPen(QtGui.QColor("#ff3d71"), 2))
         for x, y, w, h in self.boxes:
             p.drawRect(QtCore.QRectF(x * k, y * k, max(w * k, 3), max(h * k, 3)))
@@ -475,6 +480,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._ai_repair = (False, "請先開啟專案")
         self.debounce = QtCore.QTimer(self, singleShot=True, interval=AUTO_SYNC_MS)  # 自動同步的停手計時
         self.debounce.timeout.connect(self._auto_fire)
+        self.mesh = {}  # service.mesh_status：已套用的網格設定與實際面數
+        self.mesh_pending = {}  # enabled／target／mode／per_part -> 值：網格設定改了但還沒套用
+        self._mesh_loading = False  # 把已套用的值放回控制項時，不算使用者修改
         self._build()
         self._refresh_recent()
         self._set_project(None)
@@ -757,6 +765,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.state_labels[key] = st
         lay.addLayout(grid)
         lay.addWidget(self.labelSpeedNote)
+        lay.addWidget(self._build_mesh())
         apply_row = QtWidgets.QHBoxLayout()
         self.btnApply = QtWidgets.QPushButton("套用參數並同步 Viewer", objectName="btnApply")
         self.btnApply.setToolTip("把所有尚未套用的修改一次重算並更新 Viewer")
@@ -793,6 +802,95 @@ class MainWindow(QtWidgets.QMainWindow):
         self.labelPromptHint.setStyleSheet("color:#9a9a9a;")
         lay.addWidget(self.labelPromptHint)
         return panel
+
+    def _build_mesh(self):
+        """進階網格設定（預設收合）：改動只記成待套用，與動畫參數一起由「套用參數並同步 Viewer」一次執行。"""
+        box = QtWidgets.QWidget()
+        outer = QtWidgets.QVBoxLayout(box)
+        outer.setContentsMargins(0, 4, 0, 0)
+        self.btnMeshToggle = QtWidgets.QToolButton(text="進階網格設定 ▸", objectName="btnMeshToggle", checkable=True)
+        self.btnMeshToggle.setToolTip("讓部件跟著骨骼彎曲變形（Mesh）；預設不使用")
+        outer.addWidget(self.btnMeshToggle)
+        self.boxMesh = QtWidgets.QWidget(objectName="boxMesh")
+        self.boxMesh.hide()
+        self.btnMeshToggle.toggled.connect(lambda on: (self.boxMesh.setVisible(on),
+                                                       self.btnMeshToggle.setText(f"進階網格設定 {'▾' if on else '▸'}")))
+        outer.addWidget(self.boxMesh)
+        lay = QtWidgets.QVBoxLayout(self.boxMesh)
+        lay.setContentsMargins(8, 0, 0, 0)
+        self.labelMeshNote = _label("", "labelMeshNote", wrap=True)
+        self.labelMeshNote.setStyleSheet("color:#ffb74d;")
+        self.labelMeshNote.hide()
+        lay.addWidget(self.labelMeshNote)
+        self.checkMeshEnabled = QtWidgets.QCheckBox("使用網格變形（關閉＝部件整片移動）", objectName="checkMeshEnabled")
+        self.checkMeshEnabled.toggled.connect(lambda on: self._set_mesh("enabled", on))
+        lay.addWidget(self.checkMeshEnabled)
+        row = QtWidgets.QHBoxLayout()
+        lo, hi = service.MESH_RANGE
+        self.sliderMeshTarget = QtWidgets.QSlider(Qt.Horizontal, objectName="sliderMeshTarget")
+        self.sliderMeshTarget.setRange(lo, hi)
+        self.sliderMeshTarget.setSingleStep(100)
+        self.sliderMeshTarget.setPageStep(500)
+        self.spinMeshTarget = QtWidgets.QSpinBox(objectName="spinMeshTarget", minimum=lo, maximum=hi, singleStep=100)
+        self.spinMeshTarget.setGroupSeparatorShown(True)
+        self.spinMeshTarget.setSuffix(" 面")
+        self.spinMeshTarget.setToolTip("整個角色的三角面數目標，100～10,000；越多越細緻，但檔案越大、播放越吃效能")
+        self.sliderMeshTarget.valueChanged.connect(self.spinMeshTarget.setValue)
+        self.spinMeshTarget.valueChanged.connect(self.sliderMeshTarget.setValue)
+        self.spinMeshTarget.valueChanged.connect(lambda v: self._set_mesh("target", v))
+        self.sliderMeshTarget.sliderPressed.connect(self.debounce.stop)
+        self.sliderMeshTarget.sliderReleased.connect(self._schedule_auto)
+        row.addWidget(_label("目標面數", "muted"))
+        row.addWidget(self.sliderMeshTarget, 1)
+        row.addWidget(self.spinMeshTarget)
+        lay.addLayout(row)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(_label("快速選擇", "muted"))
+        for n in (100, 500, 2000, 5000, 10000):
+            b = QtWidgets.QPushButton(f"{n:,}", objectName=f"btnMeshPreset{n}")
+            b.clicked.connect(lambda _=False, n=n: self.spinMeshTarget.setValue(n))
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        row = QtWidgets.QHBoxLayout()
+        self.comboMeshMode = QtWidgets.QComboBox(objectName="comboMeshMode")
+        self.comboMeshMode.addItem("自適應（關節與輪廓較密）", "adaptive")
+        self.comboMeshMode.addItem("均勻", "uniform")
+        self.comboMeshMode.currentIndexChanged.connect(lambda *_: self._set_mesh("mode", self.comboMeshMode.currentData()))
+        self.checkMeshLines = QtWidgets.QCheckBox("在預覽上顯示網格線", objectName="checkMeshLines")
+        self.checkMeshLines.setToolTip("顯示目前已套用的網格；調整後要按套用才會更新")
+        self.checkMeshLines.toggled.connect(lambda *_: self._refresh_preview())
+        row.addWidget(_label("分佈", "muted"))
+        row.addWidget(self.comboMeshMode)
+        row.addWidget(self.checkMeshLines)
+        row.addStretch(1)
+        lay.addLayout(row)
+        row = QtWidgets.QHBoxLayout()
+        self.checkMeshPart = QtWidgets.QCheckBox("選取的部件使用網格", objectName="checkMeshPart")
+        self.checkMeshPart.toggled.connect(lambda on: self._set_mesh_part("enabled", on))
+        self.spinMeshDensity = QtWidgets.QSpinBox(objectName="spinMeshDensity", minimum=25, maximum=400, singleStep=25)
+        self.spinMeshDensity.setSuffix("%")
+        self.spinMeshDensity.setToolTip("這個部件分到的面數倍率；100%＝依面積與變形程度自動分配")
+        self.spinMeshDensity.valueChanged.connect(lambda v: self._set_mesh_part("density", v / 100))
+        row.addWidget(self.checkMeshPart)
+        row.addWidget(_label("密度", "muted"))
+        row.addWidget(self.spinMeshDensity)
+        row.addStretch(1)
+        lay.addLayout(row)
+        row = QtWidgets.QHBoxLayout()
+        self.btnMeshRegen = QtWidgets.QPushButton("重新產生網格", objectName="btnMeshRegen")
+        self.btnMeshRegen.setToolTip("用目前的設定重新產生網格並同步 Viewer（尚未套用的動畫參數一起套用）")
+        self.btnMeshRegen.clicked.connect(self.regen_mesh)
+        self.btnMeshRestore = QtWidgets.QPushButton("還原上一版網格", objectName="btnMeshRestore")
+        self.btnMeshRestore.setToolTip("網格與參數回到上一個發佈版本（同下方「版本還原」）")
+        self.btnMeshRestore.clicked.connect(lambda: self.btnRestore.click())  # 版本還原按鈕在後面才建立
+        row.addWidget(self.btnMeshRegen)
+        row.addWidget(self.btnMeshRestore)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.labelMeshStats = _label("", "labelMeshStats", wrap=True)
+        lay.addWidget(self.labelMeshStats)
+        return box
 
     def _build_actions(self):
         panel, lay = _panel()
@@ -943,6 +1041,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.pending.clear()
             self.inflight.clear()
             self.param_state.clear()
+            self.mesh_pending.clear()
             self._retry = None
             self.btnRetry.hide()
             self.candidates.clear()
@@ -986,6 +1085,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.comboAnim.setCurrentIndex(max(idx, 0))
         self.comboAnim.blockSignals(False)
         self._load_params()
+        self.mesh = service.mesh_status(self.workdir) if has else {}
+        self._load_mesh()
         self._refresh_stages(info.get("stages"))
         self._refresh_preview()
         self._show_viewer(info.get("viewer") or {})
@@ -1013,12 +1114,13 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.btnShowPart.isChecked():
             img, (x, y) = service.part_image(self.workdir, part) if part else (None, (0, 0))
             self.preview.set_image(_qimage(img), "這個部件沒有圖層" if part else "先在部件清單選一個部件",
-                                   [(bx - x, by - y, w, h) for bx, by, w, h in boxes])  # 缺陷框是原圖座標：換成部件圖層座標
+                                   [(bx - x, by - y, w, h) for bx, by, w, h in boxes],  # 缺陷框是原圖座標：換成部件圖層座標
+                                   self._mesh_lines(part, (x, y)) if part else [])
         elif self.btnShowLayers.isChecked():
             img = service.layer_preview(self.workdir, hidden=tuple(self.hidden_parts), highlight=part)
-            self.preview.set_image(_qimage(img), "還沒有分層結果\n按「一鍵生成角色」產生", boxes)
+            self.preview.set_image(_qimage(img), "還沒有分層結果\n按「一鍵生成角色」產生", boxes, self._mesh_lines())
         else:
-            self.preview.set_image(self.image, "找不到原圖", boxes)
+            self.preview.set_image(self.image, "找不到原圖", boxes, self._mesh_lines())
 
     def _show_viewer(self, info):
         running = info.get("running")
@@ -1076,26 +1178,29 @@ class MainWindow(QtWidgets.QMainWindow):
             text, color = PARAM_STATE.get(self.param_state.get((motion, key)), ("", "#9a9a9a"))
             lab.setText(text)
             lab.setStyleSheet(f"color:{color};")
-        n = len(self.pending)
+        n = len(self.pending) + len(self.mesh_pending)
         self.labelPending.setText(f"{n} 項修改尚未套用" + ("（停手 1.5 秒後自動套用）" if self.checkAuto.isChecked() else "")
                                   if n else "")
         self._update_param_buttons()
 
     def _update_param_buttons(self):
         has = self.workdir is not None and self.comboAnim.currentData() is not None
-        self.btnApply.setEnabled(has and bool(self.pending) and self.job is None)
-        self.btnDiscard.setEnabled(bool(self.pending))
+        self.btnApply.setEnabled(has and self._has_pending() and self.job is None)
+        self.btnDiscard.setEnabled(self._has_pending())
         self.btnDefaults.setEnabled(has)
 
+    def _has_pending(self):
+        return bool(self.pending or self.mesh_pending)
+
     def _dragging(self):
-        return any(s.isSliderDown() for s in self.sliders.values())
+        return any(s.isSliderDown() for s in (*self.sliders.values(), self.sliderMeshTarget))
 
     def _schedule_auto(self):
-        if self.checkAuto.isChecked() and self.pending and not self._dragging():
+        if self.checkAuto.isChecked() and self._has_pending() and not self._dragging():
             self.debounce.start()
 
     def _auto_fire(self):
-        if not self.pending or self._dragging():
+        if not self._has_pending() or self._dragging():
             return  # 放開時會重新計時
         if self.job is not None:
             self.followup = True  # 只記一個：結束後用最新的值再跑一次
@@ -1116,20 +1221,25 @@ class MainWindow(QtWidgets.QMainWindow):
         for key in list(self.pending):
             self.pending.pop(key)
             self._settle(key)
+        self.mesh_pending.clear()
         self._load_params()
+        self._load_mesh()
 
     def reset_defaults(self):
         for key, s in self.sliders.items():
             s.setValue(round(service.PARAMS[key]["default"] * 100))
 
     def apply_pending(self):
-        if not self.pending or self.workdir is None or self.job is not None:
+        if not self._has_pending() or self.workdir is None or self.job is not None:
             return
         self.debounce.stop()
         if not self._resolve_external():
             return
         batch, self.inflight = dict(self.pending), dict(self.pending)
         self.pending.clear()
+        mesh_batch = dict(self.mesh_pending)
+        mesh = {"mesh": {k: self._mesh_value(k) for k in MESH_DEFAULTS}} if mesh_batch else {}  # 只有改了網格才帶
+        self.mesh_pending.clear()
         changes = {}
         for (motion, key), v in batch.items():  # 預設值＝移除覆寫
             changes.setdefault(motion, {})[key] = None if abs(v - service.PARAMS[key]["default"]) < 1e-6 else v
@@ -1137,8 +1247,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.param_state[key] = "processing"
         wd = self.workdir
 
-        self._start("animate", lambda p, c: service.apply_params(wd, progress=p, cancelled=c, changes=changes),
-                    after=lambda r: self._after_apply(r, batch))
+        self._start("animate", lambda p, c: service.apply_params(wd, progress=p, cancelled=c, changes=changes, **mesh),
+                    after=lambda r: self._after_apply(r, batch, mesh_batch))
         self._show_param_states()
 
     def _resolve_external(self):
@@ -1156,9 +1266,9 @@ class MainWindow(QtWidgets.QMainWindow):
                     self.pending.pop(key)
                     self._settle(key)
         self._load_params()
-        return bool(self.pending)
+        return self._has_pending()
 
-    def _after_apply(self, result, batch):
+    def _after_apply(self, result, batch, mesh_batch=None):
         """service 回的 params 是操作後的參數：這批值已寫進去＝已套用（缺 Viewer 時也是）。取消：滑桿回到還原後的值。
         失敗：這批值放回尚未套用，可以重試。處理中又改過的維持尚未套用。"""
         self.inflight = {}
@@ -1179,15 +1289,116 @@ class MainWindow(QtWidgets.QMainWindow):
             if not applied and not cancelled:
                 self.pending[(motion, key)] = v  # 保留可重試
             self.param_state[(motion, key)] = "applied" if applied else "cancelled" if cancelled else "failed"
+        if "mesh" in result:
+            self.mesh = result["mesh"]
+        failed = result.get("status") in ("FAIL", "needs_input")
+        for key, v in (mesh_batch or {}).items():  # 沒寫進去的網格設定放回尚未套用（處理中又改過的以新值為準）
+            if not cancelled and (failed or self.mesh.get(key, v) != v):
+                self.mesh_pending.setdefault(key, v)
         self._load_params()
+        self._load_mesh()
 
     def apply_now(self):
         """「建立基礎動畫」：有尚未套用的修改就一起套用，沒有就以目前參數重算一次。"""
-        if self.pending:
+        if self._has_pending():
             self.apply_pending()
         else:
             wd = self.workdir
             self._start("animate", lambda p, c: service.apply_params(wd, progress=p, cancelled=c), after=lambda r: self._reload())
+
+    # ---------- 網格：控制項只改暫存值，與動畫參數一起套用 ----------
+    def _mesh_value(self, key):
+        return self.mesh_pending.get(key, self.mesh.get(key, MESH_DEFAULTS[key]))
+
+    def _set_mesh(self, key, value):
+        if self._mesh_loading or self.workdir is None:
+            return
+        if value == self.mesh.get(key, MESH_DEFAULTS[key]):
+            self.mesh_pending.pop(key, None)
+        else:
+            self.mesh_pending[key] = value
+        self._show_param_states()
+        self._show_mesh_stats()
+        self._schedule_auto()
+
+    def _set_mesh_part(self, field, value):
+        part = self._selected_part()
+        if part is None or self._mesh_loading:
+            return
+        per_part = {k: dict(v) for k, v in self._mesh_value("per_part").items()}
+        per_part.setdefault(part, {})[field] = value
+        self._set_mesh("per_part", per_part)
+
+    def _load_mesh(self):
+        """控制項顯示＝已套用的網格設定，再蓋上尚未套用的值；核心沒有網格功能時整區停用並說明。"""
+        self._mesh_loading = True
+        self.checkMeshEnabled.setChecked(bool(self._mesh_value("enabled")))
+        self.spinMeshTarget.setValue(int(self._mesh_value("target")))
+        self.comboMeshMode.setCurrentIndex(max(0, self.comboMeshMode.findData(self._mesh_value("mode"))))
+        part = self._selected_part()
+        cfg = self._mesh_value("per_part").get(part, {}) if part else {}
+        self.checkMeshPart.setChecked(bool(cfg.get("enabled", self.mesh.get("parts", {}).get(part, {}).get("type") == "mesh")))
+        self.spinMeshDensity.setValue(round(cfg.get("density", 1.0) * 100))
+        self._mesh_loading = False
+        unavailable = self.mesh.get("status") == "unavailable"
+        self.labelMeshNote.setText(f"{service.NO_MESH}，網格設定暫時不能使用；動畫參數與其他功能照常可用。" if unavailable else "")
+        self.labelMeshNote.setVisible(unavailable)
+        self._show_mesh_stats()
+        self._update_mesh_enabled()
+
+    def _update_mesh_enabled(self):
+        usable = self.workdir is not None and self.mesh.get("status") != "unavailable"
+        why = "" if usable else service.NO_MESH if self.workdir else "請先開啟專案"
+        part_why = why or ("" if self._selected_part() else "先在左側部件清單選一個部件")
+        idle = self.job is None
+        presets = [b for b in self.boxMesh.findChildren(QtWidgets.QPushButton) if b.objectName().startswith("btnMeshPreset")]
+        for w, ok, tip in ((self.checkMeshEnabled, usable, why), (self.sliderMeshTarget, usable, why),
+                           (self.spinMeshTarget, usable, why), (self.comboMeshMode, usable, why),
+                           (self.checkMeshLines, usable, why), (self.checkMeshPart, not part_why, part_why),
+                           (self.spinMeshDensity, not part_why, part_why), (self.btnMeshRegen, usable and idle, why),
+                           (self.btnMeshRestore, usable and idle, why), *((b, usable, why) for b in presets)):
+            w.setEnabled(ok)
+            if not ok and tip:
+                w.setToolTip(tip)
+
+    def _show_mesh_stats(self):
+        """目標與實際面數、頂點數、使用網格的部件與相容性警告（美術看得懂的字）。"""
+        m = self.mesh
+        if not self.workdir or m.get("status") == "unavailable":
+            text = ""
+        elif "triangles" not in m:
+            text = f"目前無法讀取網格狀態：{service.plain(m.get('message', ''))}"
+        elif not m.get("enabled"):
+            text = "目前沒有使用網格（部件整片移動）。"
+        else:
+            used = [service.part_label(p) for p, v in (m.get("parts") or {}).items() if v.get("type") == "mesh"]
+            text = (f"目標 {m.get('target', 0):,} 面｜實際 {m['triangles']:,} 面、{m.get('vertices', 0):,} 個頂點\n"
+                    f"使用網格的部件（{len(used)} 個）：{'、'.join(used) or '沒有'}")
+            if m.get("warnings"):
+                text += "\n提醒：" + "；".join(service.plain(str(w)) for w in m["warnings"])
+        if self.mesh_pending:
+            text += ("\n" if text else "") + "網格設定已修改，按「套用參數並同步 Viewer」後生效。"
+        self.labelMeshStats.setText(text)
+
+    def regen_mesh(self):
+        """用目前的設定重新產生網格：與尚未套用的動畫參數一起，一次套用。"""
+        self.mesh_pending.setdefault("target", self._mesh_value("target"))
+        self.apply_pending()
+
+    def _mesh_lines(self, part=None, offset=(0, 0)):
+        """預覽上的網格線（已套用的網格，原圖座標換成目前檢視的座標）：[((x1, y1), (x2, y2))]。"""
+        if not (self.workdir and self.checkMeshLines.isChecked() and self.checkMeshLines.isEnabled()):
+            return []
+        ox, oy = offset
+        lines = []
+        for name, m in service.mesh_preview(self.workdir).items():
+            if not isinstance(m, dict) or name in self.hidden_parts or (part and name != part):
+                continue
+            v, t = m.get("vertices", []), m.get("triangles", [])
+            for i in range(0, len(t) - 2, 3):
+                a, b, c = ((v[j][0] - ox, v[j][1] - oy) for j in t[i:i + 3])
+                lines += [(a, b), (b, c), (c, a)]
+        return lines
 
     # ---------- 工作 ----------
     def _update_enabled(self):
@@ -1216,6 +1427,7 @@ class MainWindow(QtWidgets.QMainWindow):
         c = self._candidate()
         self.btnApplyCandidate.setEnabled(bool(part and not busy and c and c["ok"] and c.get("png")))
         self._update_param_buttons()
+        self._update_mesh_enabled()
 
     def _start(self, kind, fn, after=None):
         """同一時間只跑一個工作；進行中再觸發一律不啟動。after(result) 在結束後於 UI 執行緒呼叫。"""
@@ -1332,7 +1544,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._retry is None:
             return
         kind, fn, after = self._retry
-        if kind == "animate" and self.pending:  # 暫存值保留著：照原本的流程再套用一次
+        if kind == "animate" and self._has_pending():  # 暫存值保留著：照原本的流程再套用一次
             self.apply_pending()
         else:
             self._start(kind, fn, after)
@@ -1491,9 +1703,10 @@ class MainWindow(QtWidgets.QMainWindow):
         bare = status == "BLOCKED" and found and all(d.get("kind") == "uncovered" for d in found)
         if (status not in OK | {"warning"} and not bare) or not affected:  # 不擴大會露出空白，正是要問的時候
             return
-        names = "、".join(service.part_label(a) for a in affected)
-        if self._ask("相鄰部件", f"已更新「{service.part_label(part)}」。\n\n旁邊的 {names} 被它遮住的地方可能也需要重新補圖，"
-                     "這次沒有更動它們。要一併更新嗎？", "一併更新相鄰部件", "先不用"):
+        names, label = "、".join(service.part_label(a) for a in affected), service.part_label(part)
+        text = (f"「{label}」沒有套用，Viewer 與部件維持上一版：只更新它會讓旁邊的 {names} 露出空白。\n\n要連同相鄰部件一起再做一次嗎？"
+                if bare else f"已更新「{label}」。\n\n旁邊的 {names} 被它遮住的地方可能也需要重新補圖，這次沒有更動它們。要一併更新嗎？")
+        if self._ask("相鄰部件", text, "一併更新相鄰部件", "先不用"):
             self._start("part", run(True), after=lambda r: self._part_changed())
 
     def _after_check(self, result):
@@ -1645,6 +1858,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_part_selected(self):
         self._show_part_info()
+        self._load_mesh()
         if self.btnShowSource.isChecked():
             self.btnShowLayers.setChecked(True)  # 標示部件只在合成或單一部件裡有意義
         else:
