@@ -39,4 +39,16 @@ a.binaries = [b for b in a.binaries
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Character-to-Spine-Assistant", console=False,
           upx=False, debug=False, strip=False)
-coll = COLLECT(exe, a.binaries, a.datas, upx=False, name="Character-to-Spine-Assistant")
+
+# c2s.exe：console CLI，與 APP 共用同一份（可能已編譯的）核心。D 線的 Skill 經它完成檢查操作。
+# 兩個 Analysis 收到的相同第三方二進位在 COLLECT 時以目的檔名去重，不會重複佔空間。
+cli_a = Analysis([str(ROOT / "packaging" / "c2s_launch.py")], pathex=PATHEX,
+                 datas=collect_data_files("character_to_spine", includes=["tools/spine38-sampler.jar"]),
+                 hiddenimports=collect_submodules("character_to_spine"), excludes=EXCLUDES, noarchive=False)
+cli_a.binaries = [b for b in cli_a.binaries
+                  if not Path(b[0]).name.startswith(("opencv_videoio_ffmpeg", "_avif", "libssl-3-x64", "libcrypto-3-x64"))]
+cli_exe = EXE(PYZ(cli_a.pure), cli_a.scripts, [], exclude_binaries=True, name="c2s", console=True,
+              upx=False, debug=False, strip=False)
+
+coll = COLLECT(exe, cli_exe, a.binaries, a.datas, cli_a.binaries, cli_a.datas, upx=False,
+               name="Character-to-Spine-Assistant")
