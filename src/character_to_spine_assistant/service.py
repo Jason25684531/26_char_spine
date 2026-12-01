@@ -378,8 +378,8 @@ def _mark_published(wd, history=None):
     save_json(hist, h)
 
 
-def _open_viewer(wd):
-    r = viewer_bridge.open_viewer(wd)
+def _open_viewer(wd, desktop=None):
+    r = viewer_bridge.open_viewer(wd, desktop=desktop)
     if r.get("status") == "PASS" and Path(wd).is_dir():  # 開啟時發佈的就是目前參數：第一次同步後的還原才回得去
         _mark_published(wd)
     return r
@@ -722,10 +722,11 @@ def export_assets(workdir, dest):
 # ---------- Viewer ----------
 
 @_safe
-def viewer_open(workdir):
-    """開啟時會發佈 spine/、寫 Viewer 與參數紀錄：拿專案鎖，CLI／Agent 正在更新時不會發佈一半的輸出。"""
+def viewer_open(workdir, desktop=None):
+    """開啟時會發佈 spine/、寫 Viewer 與參數紀錄：拿專案鎖，CLI／Agent 正在更新時不會發佈一半的輸出。
+    desktop：自我測試用的隔離桌面名稱（不搶使用者前景）；None＝使用者要求的一般開啟。"""
     with _lock(Path(workdir)):
-        r = _open_viewer(Path(workdir))
+        r = _open_viewer(Path(workdir), desktop)
     if r["status"] == "BLOCKED":  # 缺 Java／Viewer（核心的安裝指令留在 detail，進階紀錄看得到）
         return {**r, "message": f"{NO_TOOLS}，無法開啟 Viewer", "next": TOOLS_NEXT}
     if r["status"] == "FAIL" and "SHA-256" in r.get("detail", ""):  # Viewer 檔案損壞或不是官方版：重新安裝
@@ -743,7 +744,8 @@ def viewer_close(workdir):
 def viewer_status(workdir):
     state = viewer_bridge._state(Path(workdir))
     running = viewer_bridge._running(state)
-    return {"status": "ok", "running": running, "pid": state.get("pid") if running else None,
+    desktop = state.get("desktop") if viewer_bridge._ours(state) else None  # 隔離桌面的 Viewer 不算開著，但回報在哪
+    return {"status": "ok", "running": running, "pid": state.get("pid") if running or desktop else None, "desktop": desktop,
             "last_sync": state.get("published", {}).get("time"), "reload": "hot" if running else "none"}
 
 

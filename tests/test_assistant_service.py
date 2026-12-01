@@ -85,7 +85,7 @@ def test_viewer_open_and_close_wait_for_the_project_lock(workcopy, monkeypatch):
     wd = workcopy("synth_a")
     import threading
     touched = []
-    monkeypatch.setattr(service.viewer_bridge, "open_viewer", lambda wd: touched.append("open") or {"status": "PASS"})
+    monkeypatch.setattr(service.viewer_bridge, "open_viewer", lambda wd, **k: touched.append("open") or {"status": "PASS"})
     monkeypatch.setattr(service.viewer_bridge, "close", lambda wd: touched.append("close") or {"status": "ok", "detail": "x"})
     out = []
     with project_lock(wd, "c2s update"):
@@ -434,7 +434,7 @@ def test_speed_note_uses_validator_minimum(workcopy):
 def test_viewer_open_records_published_params_so_first_restore_reverts(workcopy, monkeypatch):
     wd = workcopy("synth_a")
     service._write_overrides(wd, {"happy": {"energy": 1.1}})
-    monkeypatch.setattr(service.viewer_bridge, "open_viewer", lambda wd: {"status": "PASS"})
+    monkeypatch.setattr(service.viewer_bridge, "open_viewer", lambda wd, **k: {"status": "PASS"})
     assert service.viewer_open(wd)["status"] == "PASS"
     assert load_json(wd / service.HISTORY)["published"] == {"happy": {"energy": 1.1}}
 
@@ -737,3 +737,11 @@ def test_part_blocked_by_purity_rolls_back_and_explains_plainly(workcopy, monkey
     assert "身體" in r["message"] and "foreign" not in r["message"] and "fill_range" not in r["message"]
     assert r["candidate"].endswith("arm_l.png") and Path(r["candidate"]).is_file()
     assert {k: v for k, v in _tree(wd).items() if not k.startswith("candidates/")} == before  # 已發布的版本不變
+
+
+def test_viewer_status_reports_the_isolated_desktop_viewer(tmp_path, monkeypatch):
+    """隔離桌面（自我測試）的 Viewer 使用者看不到、不算開著，但回報所在桌面與 PID，自我測試才找得到並結束它。"""
+    monkeypatch.setattr(service.viewer_bridge, "_state", lambda wd: {"pid": 4321, "desktop": "c2s_selftest", "managed": True})
+    monkeypatch.setattr(service.viewer_bridge, "_ours", lambda state: True)
+    st = service.viewer_status(tmp_path)
+    assert (st["running"], st["pid"], st["desktop"]) == (False, 4321, "c2s_selftest")
