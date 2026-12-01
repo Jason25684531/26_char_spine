@@ -29,7 +29,7 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
 | 使用者要的 | 你執行 |
 |---|---|
 | 生成新角色並顯示 | `c2s run <圖片> --resume --viewer`。第一次結束碼 2：照「流程」第 2 步寫 parts.json 後，同一條指令再跑一次 |
-| 一次調整多個動畫參數（速度、幅度、頭髮擺動、彈性）後同步 | 把要改的值**一次全部**寫進圖片旁 `<圖名>.parts.json` 的 `motion_overrides`（`references/parts-format.md`），再 `c2s update --viewer`：只重做受影響的階段（只改速度約 1 秒），Viewer 只同步一次。結束碼 2 是工作目錄有正式檔沒寫的參數（例如在 Assistant 調的）：把訊息給使用者看，照使用者選的加 `--keep-workdir` 或 `--from-source` 再跑。交付前再 `c2s run <圖片> --resume --viewer` 補做品質修正與驗收 |
+| 一次調整多個動畫參數（速度、幅度、頭髮擺動、彈性）後同步 | 把要改的值**一次全部**寫進圖片旁 `<圖名>.parts.json` 的 `motion_overrides`（`references/parts-format.md`），再 `c2s update --viewer`：只重做受影響的階段（只改速度約 1 秒），Viewer 只同步一次。結束碼 2 是工作目錄有跟正式檔不同或正式檔沒寫的參數（例如在 Assistant 調的）：把訊息給使用者看，照使用者選的加 `--keep-workdir` 或 `--from-source` 再跑。交付前再 `c2s run <圖片> --resume --viewer` 補做品質修正與驗收 |
 | 只修正一個部件 | `c2s prepare --replace <部件>=<修好的.png>`：只改寫這個部件並重新輸出。結果的 `affected` 列出相鄰部件、或結束碼 2 要求擴大時，告訴使用者，同意後加 `--expand` 再跑一次 |
 | 自己檢查美術問題並修正 | `c2s check`（唯讀，不改任何檔案）→ 照結果改 parts.json → `c2s run <圖片> --resume --viewer` → 再 `c2s check` |
 | 還原到上一版 | `c2s viewer sync --restore` |

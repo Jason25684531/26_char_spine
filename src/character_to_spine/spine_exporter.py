@@ -247,6 +247,11 @@ def import_to_spine(json_path, spine_path, exe=None):
 
 def export(workdir, spine_version=DEFAULT_SPINE_VERSION, spine_exe=None):
     wd = Path(workdir)
+    try:  # 改寫 spine/ 之前存下 Viewer 顯示的那一版，之後 --restore 才回得去。Viewer 是選用元件，載入失敗不擋輸出
+        from . import viewer_bridge
+        viewer_bridge.remember(wd)
+    except Exception:  # noqa: BLE001
+        pass
     conv = {}
     data = build_skeleton(wd, spine_version, conv)
     out = wd / "spine"

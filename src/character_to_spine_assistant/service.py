@@ -193,7 +193,6 @@ def _keep_workdir(wd, snap, keep):
 def _transaction(wd, plan, ok_msg, progress, cancelled):
     """依序執行 plan；任何階段失敗或取消，就把工作目錄還原到開始前，回傳 FAIL／cancelled。
     Viewer 同步成功時，把這次改到的工作目錄檔案舊版存進這次的 history（_keep_workdir）。"""
-    viewer_bridge.remember(wd)  # export 改寫 spine/ 之前：history 才存得到操作前已發佈的那一版
     snap = _snapshot(wd)
     try:
         steps, stop = _steps(plan, progress, cancelled)
@@ -501,7 +500,6 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
         if progress:
             progress(name, 0.95 * names.index(name) / len(names), f"產生中：{name}")
     with _lock(wd):
-        viewer_bridge.remember(wd)
         snap = _snapshot(wd)  # 取消時還原；同步後把改到的工作目錄檔案舊版存進 history（_keep_workdir）
         try:
             run = lambda eng: pipeline.run(image, ",".join(motions), workdir=wd, resume=True, engine=eng, viewer=False,
