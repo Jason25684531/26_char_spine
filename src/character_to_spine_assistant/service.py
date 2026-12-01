@@ -635,9 +635,10 @@ def export_assets(workdir, dest):
     if not (wd / "spine" / "character.json").exists():
         return {"status": "FAIL", "message": "還沒有輸出", "next": "先執行一鍵生成"}
     r = deliver(wd, Path(dest) / wd.name)  # 與 c2s export --to、c2s run 同一個交付匯出
-    note = r.get("message", "")  # 交付資料夾裡美術自己放、沒被動的檔案
+    kept = r.get("kept") or []  # 交付資料夾裡美術自己放、沒被動的檔案（較舊的核心沒有這個鍵）
+    note = r.get("message") or (f"資料夾裡原本就有、不是交付產生的 {len(kept)} 個檔案沒有動：{'、'.join(kept)}" if kept else "")
     return {"status": "ok", "message": f"已匯出到 {r['path']}" + (f"；{note}" if note else ""), "path": r["path"],
-            "files": r["files"], "kept": r["kept"], "note": note}
+            "files": r["files"], "kept": kept, "note": note}
 
 
 # ---------- Viewer ----------
