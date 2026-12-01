@@ -145,6 +145,7 @@
   - 待補：0f890a5 已於 2026-12-01 合併進 feat/v1-5-1-full-optimization 與 main（63d2362），合併後依使用者指示尚未跑測試；分支上 6 個相關測試檔 103 通過。下一步：對 63d2362 跑整輪回歸
 - [ ] 10.4 Walk 步態在核心重建：左右腳前後交替、落地、重心轉移、兩次起伏（測試：腳的前後位置換號且反相、隨時有一腳貼地、循環閉合、Idle／Happy 不變）
   - 已撤回（1085970）：新步態讓雙腳交替，但支撐腳陷入地面 1.53～1.55%，超過 0.2% 門檻。保留在分支 feat/v1-5-1-walk-gait
+  - 2026-12-01 Final Consolidation W 線（9f9a233，已併入 2682822）：接地改量腳底最低點、關節不再下拉，10 個角色腳底陷入 ≤0.04%；人物 拷贝、预中奖、05_、06_ 原圖兩腳不等高仍未通過（art/walk_gait.md）
 - [x] 10.5 混合補圖實驗（02_cat_girl 貓掌後髮束）：現有結果、See-through、MI-GAN、Codex ImageGen（最多 3 個候選）並排比較，報告在 `art/hybrid_fill_experiment.md`（art/hybrid_fill_experiment.md、hybrid_fill_experiment_03.md；02 採用，03 手套區採用）
 - [x] 10.6 結構問題：转场2 髮束（根部、骨架、袖子的相對位移量測，最多 3 次結構嘗試）；人物 拷贝 肩膀空隙（原圖與動畫中的空隙面積比較）（兩項都量測後判定不可修或原圖設計；repair_report_interview.md 第四、五輪）
 - [x] 10.7 Viewer 在隔離桌面執行並擷取（不得出現在使用者桌面的前景）；做不到則該項 BLOCKED（commit ecc8b30；前景取樣 0 次）
