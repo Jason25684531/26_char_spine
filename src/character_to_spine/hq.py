@@ -141,10 +141,10 @@ def regions(fg, vis, amodal, repair, unknown, zown, z):
             "front": front}
 
 
-def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals, own_pixels_only=False):
+def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals):
     """候選的對位後檢查：覆蓋、純度（照抄遮擋者、或像遮擋者的材質）、接縫。回傳 (配色後的 RGB, 缺陷清單, 量測值)。
-    own_pixels_only：候選的每個像素都是從這個部件自己看得見的像素搬來的（紋理合成），來源本身證明沒有別的部件，
-    不查顏色像不像遮擋物（實測自己少見的顏色碰巧和吉他同色，33～111 px 的誤判）。
+    紋理合成也查：它只搬自己看得見的像素，但看得見的範圍裡混了歸屬錯誤的別的部件（花瓣、花束、琴弦）時會把它複製進被遮區
+    （上一輪頭與身體的拼貼，審查判 WORSE）。逐缺口判定，誤判只讓那個缺口維持重建前。
     缺陷格式與 quality.check 相同：kind、part、from、basis、px、bbox。"""
     src = rgba[..., :3].astype(np.float32)
     op = cand[..., 3] > 128
@@ -156,7 +156,7 @@ def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals, own_pixels_only=
         defects.append({"kind": "uncovered", "part": part, "px": int((fill & ~op).sum()), "bbox": _bbox(fill & ~op)})
     at = fill & op
     copied = at & (np.abs(rgb.astype(np.float32) - src).mean(-1) / 255 < COPY_TOL) & material.foreign(rgb, at, pal_own)
-    for q in () if own_pixels_only else _owners(owner_of[at]):
+    for q in _owners(owner_of[at]):
         if q == part:
             continue
         here = at & (owner_of == q)
@@ -281,9 +281,14 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
             yield f"{Path(path).name}（人工提供）", fused
 
     n, lab = cv2.connectedComponents(fill.astype(np.uint8), connectivity=8)
+    touch = cv2.dilate(vis.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
     gaps = []
     for i in range(1, n):
         m = lab == i
+        if not (m & touch).any():  # 和看得見的像素不相連：補上只會多一塊漂浮碎塊（fragment），維持重建前
+            gaps.append({"mask": m, "px": int(m.sum()), "bbox": _bbox(m), "baseline": [], "result": "detached",
+                         "source": "before", "candidate": "重建前的內容", "id": None})
+            continue
         base = check(rgba, before, part, m, vis, owner_of, pal_own, pals)[1]
         gaps.append({"mask": m, "px": int(m.sum()), "bbox": _bbox(m), "baseline": [d["kind"] for d in base],
                      "result": "failed" if base else "kept", "source": "before", "candidate": "重建前的內容", "id": None})
@@ -303,8 +308,7 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
                     Image.fromarray(cand).save(cand_dir / f"{part}_{source}_{i}.png")
                 entry = {"source": source, "candidate": label, "id": f"{source}_{i}", "result": "reject", "defects": [], "metrics": []}
                 for g in todo:
-                    rgb, defects, m = check(rgba, cand, part, g["mask"], vis, owner_of, pal_own, pals,
-                                            own_pixels_only=source == "texture")
+                    rgb, defects, m = check(rgba, cand, part, g["mask"], vis, owner_of, pal_own, pals)
                     entry["defects"] += defects
                     entry["metrics"].append({"bbox": g["bbox"], **m})
                     if not defects:
@@ -456,7 +460,7 @@ def reconstruct(workdir, imports=None):
         report["parts"][n] = rec
         if not won and not any(n in (m["part"], m["to"]) for m in moves):
             continue  # 沒有缺口採用新內容、歸屬也沒變：已發布的圖層不動（失敗的缺口列入人工補畫，候選留在 hq/candidates/）
-        layer = before.copy()
+        layer = before.copy()  # 沒有採用候選的缺口維持重建前的內容
         holes = np.zeros(fill.shape, bool)
         for g in won:
             got = g["mask"] & (g["alpha"] > 128)
@@ -468,9 +472,9 @@ def reconstruct(workdir, imports=None):
                                                                     3, cv2.INPAINT_TELEA), layer[..., :3])
             layer[holes, 3] = 255
         out = vis[n] | fill
-        layer[~out] = 0  # 圖層＝可見像素＋各缺口的結果；輪廓外的舊內容不留
-        layer = cleanliness.drop_dust(layer)
-        layer[vis[n]] = rgba[vis[n]]  # kept：原圖可見且歸屬正確的像素逐像素等於原圖
+        layer[~out] = 0  # 圖層＝kept＋各缺口的結果；範圍外的舊內容（含歸屬精修移走的像素）不留
+        layer[vis[n]] = rgba[vis[n]]  # kept：原圖可見且歸屬正確的像素逐像素等於原圖（含移進來的）
+        layer = np.where(vis[n][..., None], layer, cleanliness.drop_dust(layer))  # 碎屑只清補圖與舊內容，不動 kept
         out_layers[n], contours[n], fills[n] = layer, out, (r["required"], r["speculative"])
     report["manual"] = [n for n, r in report["parts"].items() if r["status"] == "failed"]
     report["review"] = [n for n, r in report["parts"].items() if r["status"] == "review"]

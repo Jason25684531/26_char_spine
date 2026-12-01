@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from character_to_spine import load_json, pipeline, quality, save_json
+from character_to_spine import cli, load_json, pipeline, quality, save_json
 from character_to_spine.image_processor import prepare
 
 
@@ -30,6 +30,12 @@ def _replace(wd, tmp_path, name, arr):
         return pipeline.expose_part(wd, [name])
     except pipeline.Blocked as e:  # 被擋下：不發布，結果放在例外裡
         return e.result
+
+
+def _tree(wd):
+    """工作目錄每個檔案的內容（不含被擋下時另存的候選區 candidates/ 與錯誤紀錄）。"""
+    return {p.relative_to(wd).as_posix(): p.read_bytes() for p in sorted(wd.rglob("*"))
+            if p.is_file() and not p.relative_to(wd).as_posix().startswith("candidates/")}
 
 
 def _kinds(r, name):
@@ -96,9 +102,13 @@ def test_changed_visible_pixels_fail(workcopy, tmp_path):
     ys, xs = np.nonzero(vis)
     paint = vis & (np.arange(lay.shape[0])[:, None] < np.percentile(ys, 30))  # 看得見的上面三成改成綠色
     lay[paint] = (0, 255, 0, 255)
+    published = _tree(wd)
+    png = tmp_path / "arm_r_fixed.png"
+    Image.fromarray(lay).save(png)
+    assert cli.main(["prepare", "-w", str(wd), "--replace", f"{e['name']}={png}"]) == 1  # 被擋下：不發布
+    assert _tree(wd) == published  # 已發布的檔案位元不變
     r = _replace(wd, tmp_path, e["name"], lay)
-    assert "protected" in _kinds(r, e["name"]), r["check"]["defects"]
-    assert r["check"]["status"] == "FAIL"
+    assert r["status"] == "BLOCKED" and "protected" in _kinds(r, e["name"]), r["check"]["defects"]
 
 
 def test_fill_painted_over_another_part_fails(workcopy, tmp_path):
@@ -121,7 +131,7 @@ def test_fill_painted_over_another_part_fails(workcopy, tmp_path):
     assert over.sum() > 50
     full[over] = (255, 0, 255, 255)
     r = _replace(wd, tmp_path, n, full)
-    assert "intrudes" in _kinds(r, n), r["check"]["defects"]
+    assert r["status"] == "BLOCKED" and "intrudes" in _kinds(r, n), r["check"]["defects"]
 
 
 def test_new_seam_during_animation_still_fails_with_a_replaced_layer(workcopy, tmp_path):

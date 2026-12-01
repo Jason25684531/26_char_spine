@@ -136,8 +136,10 @@ def test_polluted_replacement_is_not_published_and_stays_as_a_candidate(workcopy
     assert not [p for p in out.rglob("*") if "candidates" in p.parts]
 
 
-def test_replace_with_a_smaller_layer_rebuilds_the_rig_for_it(workcopy, monkeypatch, tmp_path, capsys):
-    """換上的圖層外框變了，骨架裡的附件尺寸要跟著變，否則匯出的尺寸與圖片不符（D2 修復時實際遇到）。"""
+def test_replace_that_shrinks_by_erasing_visible_pixels_is_blocked_and_keeps_the_rig(workcopy, monkeypatch, tmp_path, capsys):
+    """換上的圖層左邊少三欄，擦掉的是原圖看得見的像素（protected）：不發布，圖層、骨架與匯出的附件尺寸都不變。
+    （原本這個測試用同一張圖驗證外框變了骨架跟著變；v1.5.2 起 protected 會擋發布，骨架重建改由
+    test_replacing_a_part_the_rig_does_not_have_yet_rebuilds_the_rig 直接驗 _rerig_if_resized。）"""
     monkeypatch.chdir(tmp_path)
     wd = workcopy("synth_a")
     meta = load_json(wd / "metadata.json")
@@ -147,12 +149,13 @@ def test_replace_with_a_smaller_layer_rebuilds_the_rig_for_it(workcopy, monkeypa
     canvas = np.zeros((meta["canvas"][1], meta["canvas"][0], 4), np.uint8)
     canvas[e["y"]:e["y"] + e["h"], e["x"]:e["x"] + e["w"]] = layer
     Image.fromarray(canvas).save(tmp_path / "small.png")
-    assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={tmp_path / 'small.png'}"]) == 0
-    capsys.readouterr()
-    w = next(p for p in load_json(wd / "metadata.json")["parts"] if p["name"] == "arm_l")["w"]
-    assert w == e["w"] - 3
-    assert load_json(wd / "rig.json")["attachments"]["arm_l"]["width"] == w
-    assert load_json(wd / "spine" / "character.json")["skins"][0]["attachments"]["arm_l"]["arm_l"]["width"] == w
+    published = _sha(wd / "layers" / "arm_l.png")
+    assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={tmp_path / 'small.png'}"]) == 1
+    assert '"protected"' in capsys.readouterr().out
+    assert _sha(wd / "layers" / "arm_l.png") == published
+    assert next(p for p in load_json(wd / "metadata.json")["parts"] if p["name"] == "arm_l")["w"] == e["w"]
+    assert load_json(wd / "rig.json")["attachments"]["arm_l"]["width"] == e["w"]
+    assert load_json(wd / "spine" / "character.json")["skins"][0]["attachments"]["arm_l"]["arm_l"]["width"] == e["w"]
 
 
 def test_image_that_can_never_be_placed_fails_before_cutting(workcopy, monkeypatch, tmp_path):
