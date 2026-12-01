@@ -85,25 +85,25 @@
 ## 10. 定版前的清理、文件與組裝腳本（R 線；所有會影響執行與建置的修改在此組結束前完成）
 
 - [x] 10.1 修正 `scripts/release/generalization.py` 以資料夾名判斷的兩處，或記錄保留原因 → FO 2.2（`scan_paths.py` 通過）
-- [ ] 10.2 刪除本輪後不再有引用的程式與入口（每項附引用搜尋結果；受影響測試通過）；確認 APP、CLI、兩個 Skill 都呼叫同一份核心
-- [ ] 10.3 整併各線的文件需求到 SKILL.md、references、`API.md`、README、CHANGELOG（`tests/test_skill_docs.py` 通過；文件中的指令逐一存在）
+- [x] 10.2 刪除本輪後不再有引用的程式與入口（每項附引用搜尋結果；受影響測試通過）；確認 APP、CLI、兩個 Skill 都呼叫同一份核心
+- [x] 10.3 整併各線的文件需求到 SKILL.md、references、`API.md`、README、CHANGELOG（`tests/test_skill_docs.py` 通過；文件中的指令逐一存在）
 - [x] 10.4 授權：補 Qt 內部第三方元件聲明、`LICENSES.md` 補 typing_extensions → FO 7.3、9.6
 - [x] 10.5 `assemble_v151.py` 加 `--layout human-acceptance`：不壓縮、不覆蓋既有 RC、前置檢查（受測 commit、資料安全測試）、動畫預覽解碼檢查、模擬預覽與 Viewer 擷取分開、`Source/` 含 `openspec/`（測試：資料安全測試失敗時不輸出安裝包；輸出中沒有 `.zip`；單張 PNG 改名的 GIF 被拒）
-- [ ] 10.6 對整合分支的全部變更跑 deslop、ponytail-review、獨立程式審查（另一個模型）；必須修正的項目修完（三份報告存檔；必須修正項為 0 或逐項列為未解決）→ FO 8.1、8.8 的程式審查部分、8.9 的 ponytail 部分
+- [x] 10.6 對整合分支的全部變更跑 deslop、ponytail-review、獨立程式審查（另一個模型）；必須修正的項目修完（三份報告存檔；必須修正項為 0 或逐項列為未解決）→ FO 8.1、8.8 的程式審查部分、8.9 的 ponytail 部分
 
 ## 11. 定版與驗收（全部對同一個 release commit）
 
-- [ ] 11.1 固定 release commit（工作樹乾淨）；之後只允許工項與驗收紀錄的文件 commit 並另外記錄；任何影響執行或建置的修改都要重新固定並重跑本組（受測 commit 寫入 `gates.json`） → FO 10.9
+- [x] 11.1 固定 release commit（工作樹乾淨）；之後只允許工項與驗收紀錄的文件 commit 並另外記錄；任何影響執行或建置的修改都要重新固定並重跑本組（受測 commit 寫入 `gates.json`） → FO 10.9
 - [ ] 11.2 整輪回歸，結果含 commit；與 1.3 的基準比較，沒有新增失敗 → FO 8.2、9.1（失敗數 0；資料安全相關測試檔逐一列出為通過）
-- [ ] 11.3 重建 Setup.exe 與 Portable、未壓縮的 Skill 目錄；內容掃描；舊安裝包保留 → FO 8.4（`assistant_build.json` 的 commit 等於 release commit；`--selftest` 通過）
+- [x] 11.3 重建 Setup.exe 與 Portable、未壓縮的 Skill 目錄；內容掃描；舊安裝包保留 → FO 8.4（`assistant_build.json` 的 commit 等於 release commit；`--selftest` 通過）
 - [ ] 11.4 Clean Install（安裝、首次啟動、開啟角色、Viewer、批次同步、局部補圖、還原、匯出、解除安裝）與 Skill 安裝 → FO 8.5、9.3、9.4（逐項 PASS／FAIL 表；中文與空白路徑；第二顆磁碟實測或記 BLOCKED → FO 7.4）
 - [ ] 11.5 真實視窗驗收（隔離桌面）：十個角色逐一開啟，其中兩個跑完整操作，含部件檢視、局部重補、候選、批次同步、自動同步、取消、Provider 設定、多頁貼圖同步與還原 → FO 8.6、9.5、9.8（`ui/acceptance.md` 逐步結果與截圖）
 - [ ] 11.6 五個自然語言入口，Claude Code 與 Codex 各自獨立工作階段照 SKILL.md 實跑；不可用記 BLOCKED → FO 5.7、7.1a、8.7、9.2（每個入口有對話紀錄與前後雜湊）
 - [ ] 11.7 獨立 UI 審查（美術角度）→ FO 8.8（報告存檔，未通過項列入 `RELEASE_GATE.md`）
-- [ ] 11.8 `/openspec-verify-change` 兩個進行中的 change；`openspec validate --all --strict` → FO 8.9（CRITICAL 為 0 或逐項列為未解決）
-- [ ] 11.9 以 10.5 的腳本產生 `output/v1.5.1/Character-to-Spine-v1.5.1-Human-Acceptance/`（結構檢查通過；無 `.zip`；每個動畫預覽可解碼、多影格、影格有變化；既有 RC 資料夾雜湊不變）
-- [ ] 11.10 `README.md`（含安裝與人工驗收步驟）、`RELEASE_GATE.md`、`CHANGELOG.md`、`LICENSES.md`、`gates.json`、`ACCEPTANCE_REPORT.md`、`SHA256SUMS.txt`；部件品質、動畫品質、產品功能、人工美術驗收分開列；有必要 Gate 未過則標 Human Acceptance RC；`.spine` 原生驗收記 BLOCKED → FO 8.10（以 `SHA256SUMS.txt` 驗證整個資料夾通過；每項 Gate 的受測 commit 等於 release commit）
-- [ ] 11.11 更新兩個 change 的工項勾選與現況（S 線或主執行緒）；FO 的 PDF 與壓縮包工項加註「延後」；文件 commit 另外記錄；五項回報（`openspec list` 的完成數與 `openspec_reconcile.md` 一致）
+- [x] 11.8 `/openspec-verify-change` 兩個進行中的 change；`openspec validate --all --strict` → FO 8.9（CRITICAL 為 0 或逐項列為未解決）
+- [x] 11.9 以 10.5 的腳本產生 `output/v1.5.1/Character-to-Spine-v1.5.1-Human-Acceptance/`（結構檢查通過；無 `.zip`；每個動畫預覽可解碼、多影格、影格有變化；既有 RC 資料夾雜湊不變）
+- [x] 11.10 `README.md`（含安裝與人工驗收步驟）、`RELEASE_GATE.md`、`CHANGELOG.md`、`LICENSES.md`、`gates.json`、`ACCEPTANCE_REPORT.md`、`SHA256SUMS.txt`；部件品質、動畫品質、產品功能、人工美術驗收分開列；有必要 Gate 未過則標 Human Acceptance RC；`.spine` 原生驗收記 BLOCKED → FO 8.10（以 `SHA256SUMS.txt` 驗證整個資料夾通過；每項 Gate 的受測 commit 等於 release commit）
+- [x] 11.11 更新兩個 change 的工項勾選與現況（S 線或主執行緒）；FO 的 PDF 與壓縮包工項加註「延後」；文件 commit 另外記錄；五項回報（`openspec list` 的完成數與 `openspec_reconcile.md` 一致）
 
 ## Workflow follow-up
 
