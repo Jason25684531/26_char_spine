@@ -356,3 +356,140 @@ def test_human_acceptance_never_overwrites_existing_folder(ha):
     with pytest.raises(SystemExit, match="已存在"):
         assemble_v151.human_acceptance(commit, out)
     assert [p.name for p in out.iterdir()] == ["keep.txt"] and (out / "keep.txt").read_text(encoding="utf-8") == "old"
+
+
+# ---- v1.5.2：Developer Master 與 PoC 兩個不壓縮的交付資料夾（tasks 10.1a） ----
+import assemble_v152  # noqa: E402
+
+
+def _clean_audit(folder):
+    return {"findings": [], "files_scanned": 1, "passed": True}
+
+
+@pytest.fixture
+def v152(tmp_path, monkeypatch):
+    """最小專案：release commit、同 commit 的建置（Portable 內含 c2s.exe）、回歸、Gate、安全報告、文件與一個角色。"""
+    root = tmp_path / "proj"
+    out, acc, docs = root / "output" / "v1.5.2", root / "docs" / "acceptance" / "v1.5.2", root / "docs" / "v1.5.2"
+    for rel, text in (("openspec/tasks.md", "- [ ] 1"), ("CHANGELOG.md", "# log"), ("LICENSES.md", "# lic"),
+                      ("THIRD_PARTY_NOTICES.md", "notices"), ("packaging/licenses/numpy.txt", "BSD")):
+        _write(root / rel, text)
+
+    def git(*a):
+        return subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "-q")
+    git("add", ".")
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "release")
+    commit = git("rev-parse", "HEAD")
+    out.mkdir(parents=True)
+    (out / "Setup.exe").write_bytes(b"setup")
+    with zipfile.ZipFile(out / "Portable.zip", "w") as z:
+        z.writestr("Character-to-Spine/c2s.exe", "exe")
+        z.writestr("Character-to-Spine/_internal/base_library.zip", "pyinstaller runtime")
+    with zipfile.ZipFile(out / "skill.zip", "w") as z:
+        z.writestr("character-to-spine/SKILL.md", "skill")
+    _write(out / "build" / "Build-Manifest.json", {"commit": commit} | {
+        k: {"file": f, "sha256": hashlib.sha256((out / f).read_bytes()).hexdigest()}
+        for k, f in (("setup", "Setup.exe"), ("portable", "Portable.zip"), ("skill", "skill.zip"))})
+    _write(root / "output" / "test_runs" / f"v1.5.2_release_{commit[:7]}.json",
+           {"batches": {f"tests/{f}": {"status": "passed", "failed": []} for f in assemble_v151.SAFETY}})
+    _write(acc / "gates.json", {"release_status": "PoC Completed", "release_commit": commit[:7], "gates": []})
+    _write(acc / "security" / "findings.json", {"findings": [{"id": "S-01", "severity": "High", "status": "fixed"}]})
+    _write(acc / "ui" / "acceptance.md", "ui")
+    for n in assemble_v152.DOCS_PDF:
+        (docs / f"{n}.pdf").parent.mkdir(parents=True, exist_ok=True)
+        (docs / f"{n}.pdf").write_bytes(b"%PDF-1.4")
+    _write(docs / "Architecture.md", "# arch")
+    wd = out / "characters" / "Additional" / "hero"
+    _write(wd / "deliver" / "spine" / "character.json", {"animations": {"idle": {"bones": {"b": {"rotate": [{"time": 0}, {"time": 1.0}]}}}}})
+    for f in ("parts.json", "rig.json", "animations.json"):
+        _write(wd / f, {})
+    (wd / "deliver" / "preview").mkdir()
+    _gif(wd / "deliver" / "preview" / "idle_python_simulation_preview.gif", 4, 250)
+    for mod in (assemble_v151, assemble_v152):
+        monkeypatch.setattr(mod, "ROOT", root)
+    for name, value in (("OUT", out), ("ACC", acc), ("DOCS", docs)):
+        monkeypatch.setattr(assemble_v152, name, value)
+    return commit, out
+
+
+def _dirs(out):
+    return out / assemble_v152.DM_NAME, out / assemble_v152.POC_NAME
+
+
+def test_v152_clean_build_puts_app_in_poc_and_nothing_forbidden(v152):
+    commit, out = v152
+    s = assemble_v152.assemble(commit, out / "characters", audit=_clean_audit)
+    dm, poc = _dirs(out)
+    assert s["problems"] == [] and s["release_status"] == "PoC Completed"
+    assert (poc / "APP" / "Setup.exe").is_file() and next((poc / "APP" / "Portable").rglob("c2s.exe"), None)
+    assert (poc / "Skills" / "character-to-spine" / "SKILL.md").is_file()
+    assert sorted(p.name for p in (poc / "Documentation").iterdir()) == ["Architecture.pdf", "User-Guide.pdf"]
+    for f in ("README.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "SHA256SUMS.txt", "Licenses/LICENSES.md"):
+        assert (poc / f).is_file(), f
+    assert "PoC Completed" in (poc / "README.md").read_text(encoding="utf-8")
+    assert assemble_v152.poc_scan(poc) == []
+    assert not (dm / "APP-Internal").exists()
+    for rel in ("Source/openspec/tasks.md", "OpenSpec/tasks.md", "Build/Build-Manifest.json", "Security-Reports/findings.json",
+                "Acceptance/ui/acceptance.md", "Documentation/Visual-Report.pdf", "Documentation/source/Architecture.md",
+                f"Tests/v1.5.2_release_{commit[:7]}.json", "Build-Manifest.json", "SHA256SUMS.txt",
+                "Characters/Additional/hero/previews/python-simulation/idle_python_simulation_preview.gif"):
+        assert (dm / rel).is_file(), rel
+    assert "PoC Completed" in (dm / "README.md").read_text(encoding="utf-8")
+    for d in (dm, poc):  # 不壓縮；PyInstaller 自帶的 _internal/base_library.zip 例外
+        assert [p for p in d.rglob("*.zip") if "_internal" not in p.parts] == []
+
+
+def test_v152_failed_package_audit_keeps_app_out_of_poc(v152):
+    commit, out = v152
+    s = assemble_v152.assemble(commit, out / "characters",
+                               audit=lambda f: {"findings": [{"category": "core_source", "path": "x/hq.py"}], "files_scanned": 3})
+    dm, poc = _dirs(out)
+    assert not (poc / "APP").exists() and not (poc / "Skills").exists()
+    assert s["release_status"] == "PoC RC"
+    assert (dm / "APP-Internal" / "APP" / "Setup.exe").is_file()
+    reason = (dm / "APP-Internal" / "LIMITATIONS.md").read_text(encoding="utf-8")
+    assert "x/hq.py" in reason and "x/hq.py" in (dm / "README.md").read_text(encoding="utf-8")
+
+
+def test_v152_unresolved_high_security_finding_keeps_app_out_of_poc(v152):
+    commit, out = v152
+    _write(assemble_v152.ACC / "security" / "findings.json", {"findings": [{"id": "S-09", "severity": "High", "status": "open"}]})
+    assemble_v152.assemble(commit, out / "characters", audit=_clean_audit)
+    dm, poc = _dirs(out)
+    assert not (poc / "APP").exists() and "S-09" in (dm / "README.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("rel,data", [
+    ("APP/Portable/_internal/character_to_spine/hq.py", b"x"),
+    ("Skills/character-to-spine/core/character_to_spine-1.5.2-py3-none-any.whl", b"x"),
+    ("Samples/\u4eba\u7269 \u62f7\u8d1d.png", b"x"),
+    ("Documentation/RELEASE_GATE.md", b"x"),
+    ("Documentation/key.txt", b"-----BEGIN PRIVATE KEY-----\nabc"),
+    ("README.md", b"see C:\\Users\\someone\\proj"),
+])
+def test_v152_poc_scan_flags_forbidden_content(tmp_path, rel, data):
+    (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / rel).write_bytes(data)
+    assert [h["path"] for h in assemble_v152.poc_scan(tmp_path)] == [rel]
+
+
+def test_v152_forbidden_content_in_staged_skill_keeps_app_and_skill_out_of_poc(v152):
+    commit, out = v152
+    with zipfile.ZipFile(out / "skill.zip", "a") as z:
+        z.writestr("character-to-spine/core/character_to_spine-1.5.2-py3-none-any.whl", "src")
+    build = out / "build" / "Build-Manifest.json"
+    _write(build, json.loads(build.read_text(encoding="utf-8")) | {"skill": {"file": "skill.zip", "sha256": hashlib.sha256((out / "skill.zip").read_bytes()).hexdigest()}})
+    s = assemble_v152.assemble(commit, out / "characters", audit=_clean_audit)
+    dm, poc = _dirs(out)
+    assert not (poc / "APP").exists() and not (poc / "Skills").exists() and assemble_v152.poc_scan(poc) == []
+    assert any(".whl" in p for p in s["problems"]) and ".whl" in (dm / "README.md").read_text(encoding="utf-8")
+
+
+def test_v152_stops_when_a_destination_exists(v152):
+    commit, out = v152
+    dm, poc = _dirs(out)
+    _write(poc / "keep.txt", "old")
+    with pytest.raises(SystemExit, match="已存在"):
+        assemble_v152.assemble(commit, out / "characters", audit=_clean_audit)
+    assert not dm.exists() and [p.name for p in poc.iterdir()] == ["keep.txt"]
