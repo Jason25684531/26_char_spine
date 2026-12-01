@@ -45,6 +45,37 @@ def _grow(mask, radius):
     return cv2.dilate(mask.astype(np.uint8), k).astype(bool)
 
 
+def allowed_transparency(wd, meta, entry, alpha):
+    """Allowed Transparency Mask（圖層座標）：補圖範圍內、動畫露出時透明也是正確外形的像素，不算破洞（uncovered）。
+    三種遮罩：Protected＝這個部件在初始姿勢看得見的原圖像素（quality._setup_defects 比對）；Required Fill＝補圖範圍內
+    動畫實際露出的像素（rings 的 raw），透明就是破洞；Allowed Transparency＝以下任一證據成立的透明像素：
+    (a) 圖層是人工替換或已採用的補圖候選（replaced／*_repaired），而且這個透明像素以 4 連通接到圖層外面（新外形的外側），
+        不是被部件自己的像素圍住的洞；(b) 這個部件有 See-through 候選，而且每一個候選在這裡都是透明（髮絲間隙、鏤空）；
+    (c) 原圖這裡就是背景（alpha ≤ ALPHA_MIN）。沒有證據時一律不允許；被圍住的洞即使背後有別的部件也不算允許（保守）。
+    alpha：圖層的 alpha 通道。"""
+    from .analyzer import ALPHA_MIN
+    wd = Path(wd)
+    h, w = alpha.shape
+    y, x = entry["y"], entry["x"]
+
+    def crop(canvas_mask, fill):  # 畫面座標 → 圖層座標，超出畫面的部分以 fill 補
+        out = np.full((h, w), fill, bool)
+        part = canvas_mask[max(0, y):y + h, max(0, x):x + w]
+        out[max(0, -y):max(0, -y) + part.shape[0], max(0, -x):max(0, -x) + part.shape[1]] = part
+        return out
+    clear = alpha == 0
+    allowed = crop(np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))[..., 3] <= ALPHA_MIN, True)  # (c)
+    log = ((meta.get("seethrough") or {}).get("parts") or {}).get(entry["name"]) or {}
+    cands = [p for p in dict.fromkeys(wd / "seethrough_candidates" / f"{entry['name']}_{a['strategy']}_seed{a['seed']}.png"
+                                      for a in log.get("attempts", [])) if p.exists()]
+    if cands:  # (b)
+        allowed |= np.logical_and.reduce([crop(np.array(Image.open(p).convert("RGBA"))[..., 3] <= ALPHA_MIN, False) for p in cands])
+    if entry.get("status") == "replaced" or entry.get("status") in gen_repair.STATUS.values():  # (a)
+        _, lab = cv2.connectedComponents(np.pad(clear, 1, constant_values=True).astype(np.uint8), connectivity=4)
+        allowed |= (lab == lab[0, 0])[1:-1, 1:-1]
+    return allowed & clear
+
+
 def _digest(*parts):
     h = hashlib.sha256(CODE_ID.encode())
     for p in parts:
@@ -413,7 +444,7 @@ def expose(workdir, only=None, cache=True):
             ring[name] = raw[name] = np.zeros(hid.shape, bool)
         if name in wanted:
             # 露出、但圖層沒有內容的像素：補圖是為別的動畫（或只為當時的露出圈）做的，現在的動畫會露出破洞
-            uncovered = raw[name] & wanted[name] & ~opaque
+            uncovered = raw[name] & wanted[name] & ~opaque & ~allowed_transparency(wd, meta, e, layer[..., 3])
             gap = {"uncovered_px": int(uncovered.sum()), "uncovered_ratio": round(float(uncovered.sum() / max(1, opaque.sum())), 4)}
             if e["status"] == "replaced":
                 e["exposed"] = {**gap, "animations": scope, "reliable": True}
