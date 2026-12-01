@@ -374,3 +374,42 @@ def test_gap_touching_only_a_speck_of_the_part_is_not_filled(tmp_path, no_migan)
     gaps = {tuple(g["bbox"]): g["result"] for g in r["parts"]["back"]["gaps"]}
     assert gaps[(78, 89, 14, 5)] == "detached"
     assert not _canvas(wd, "back")[island, 3].any()
+
+
+@pytest.mark.parametrize("role, adopted", [("head", False), ("body", False), ("hair", True), ("prop", True)])
+def test_texture_synthesis_is_not_used_for_head_or_body_roles(tmp_path, monkeypatch, role, adopted):
+    """部件角色（parts／rig 模板的 role）是 head 或 body 時，缺口不用自身紋理合成（上一輪兩位審查者判定：head／body 用紋理合成的
+    8 個部件全數變差）；只有紋理合成可用時維持重建前並列入人工補畫。其他角色照常採用。"""
+    def unavailable(*a):
+        raise hq.Unavailable("測試：沒有 MI-GAN")
+    monkeypatch.setattr(hq, "_migan", unavailable)
+    wd, rgba, full_back, front = make_wd(tmp_path)
+    meta = json.loads((wd / "metadata.json").read_text(encoding="utf-8"))
+    next(e for e in meta["parts"] if e["name"] == "back")["role"] = role
+    (wd / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+    r = hq.reconstruct(wd)
+    back = r["parts"]["back"]
+    if adopted:
+        assert back["adopted"]["source"] == "texture"
+    else:
+        assert [g["result"] for g in back["gaps"]] == ["failed"] and "back" in r["manual"] and back["repaired"]["bbox"]
+        assert not _canvas(wd, "back")[full_back & front, 3].any()  # 維持重建前（透明）
+
+
+def test_moved_pixels_that_would_float_in_the_receiver_stay_with_their_owner(tmp_path, no_migan, monkeypatch):
+    """歸屬精修把零星像素搬給別的部件、在那裡和主體不相連（碎點）：搬移撤回，像素留在原本的部件，兩邊都不多出碎點。"""
+    wd, rgba, full_back, front = make_wd(tmp_path)
+    speck = np.zeros((96, 96), bool)
+    speck[75:77, 20] = True  # back 裡的 2 px，離 front 很遠
+    real = hq.refine_owner
+
+    def refine(rgba_, vis, z, st):
+        new, moves, review = real(rgba_, vis, z, st)
+        new["back"] = new["back"] & ~speck
+        new["front"] = new["front"] | speck
+        return new, moves + [{"part": "back", "to": "front", "basis": ["test"], "px": 2, "bbox": [20, 75, 1, 2]}], review
+    monkeypatch.setattr(hq, "refine_owner", refine)
+    r = hq.reconstruct(wd)
+    assert not _canvas(wd, "front")[speck, 3].any()
+    assert (_canvas(wd, "back")[speck] == rgba[speck]).all()
+    assert r["reverted_moves"] == {"front": 2}

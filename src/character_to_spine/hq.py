@@ -20,6 +20,7 @@ from .analyzer import ALPHA_MIN
 from .fusion import SEAM_BAND, SEAM_DELTA_MAX, fuse, judge
 from .ownership import GAP, MATCH, _touching
 from .providers import REPAIR_PROVIDERS
+from .rig_builder import default_role
 
 QUALITIES = ("standard", "high")
 COPY_TOL = 0.06        # 候選與原圖（遮擋者）幾乎相同的色差（與 fusion 判定照抄的門檻相同）
@@ -32,6 +33,9 @@ FLAT_MIN = 4.0        # 看得見的像素本身梯度低於這個值（純色�
 NEAR = 48             # 「旁邊」：離補圖區這個距離內（px）
 REVIEW_PX = 50         # 只有一個來源判定是別的部件的像素超過這個數：部件待複核
 CLOUD_PURPOSE = "image_generation"
+# 上一輪兩位審查者的判定：head／body 角色用自身紋理合成補的 8 個部件全數變差（拼貼，量不到）；這些角色的缺口不用這一階
+NO_TEXTURE_ROLES = ("head", "body")
+NO_TEXTURE_BASIS = "v1.5.1 審查（review_A_after／review_B_after）：head／body 角色用自身紋理合成的 8 個部件全數判變差"
 
 
 class Unavailable(Exception):
@@ -126,6 +130,27 @@ def refine_owner(rgba, vis, z, st):
             new[q] |= blob
             moves.append({"part": p, "to": q, "basis": ["fragment", *basis], "px": int(blob.sum()), "bbox": _bbox(blob)})
     return new, moves, {n: px for n, px in review.items() if px}
+
+
+def _keep_floating_moves(before, after):
+    """歸屬精修搬進來的像素在新部件裡自成一塊、又小於主體的 FRAGMENT_FRAC（零星碎點）：撤回，留在原本的部件。
+    實測人物 拷贝：搬移留下的 1～5 px 碎點是 c2s check 多出的 fragment 的主要來源。回傳 (新 vis, {部件: 撤回 px})。"""
+    out = {n: m.copy() for n, m in after.items()}
+    reverted = {}
+    for q, m in after.items():
+        n, lab, stats, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=8)
+        if n <= 2:
+            continue
+        main = stats[1:, cv2.CC_STAT_AREA].max()
+        for c in range(1, n):
+            blob = lab == c
+            if stats[c, cv2.CC_STAT_AREA] >= FRAGMENT_FRAC * main or (blob & before[q]).any():
+                continue
+            out[q] &= ~blob
+            for p, b in before.items():
+                out[p] |= blob & b
+            reverted[q] = reverted.get(q, 0) + int(blob.sum())
+    return out, reverted
 
 
 def regions(fg, vis, amodal, repair, unknown, zown, z):
@@ -248,7 +273,7 @@ def _texture(rgba, vis, fill):
     return cand
 
 
-def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, imports, before, cand_dir=None):
+def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, imports, before, cand_dir=None, texture_ok=True):
     """逐區域的候選階梯（D4）：fill 的每個連通區域（缺口）各自選來源。重建前的內容是每個缺口的基準：
     它在該區通過檢查就保留（候選不可能嚴格更好）；否則依序試 See-through → MI-GAN → 自己的紋理合成 → 本機生成式
     → 匯入的外部候選（人工提供），該區採用第一個通過的。全部不通過的缺口維持重建前並列入人工補畫，不影響其他缺口。
@@ -263,6 +288,8 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
         yield "MI-GAN", _migan(rgba, vis, fill)
 
     def texture():
+        if not texture_ok:
+            raise Unavailable(f"部件角色是 {'／'.join(NO_TEXTURE_ROLES)}，不用自身紋理合成（{NO_TEXTURE_BASIS}）")
         yield "自己看得見的紋理合成", _texture(rgba, vis, fill)
 
     def generative():
@@ -405,7 +432,9 @@ def reconstruct(workdir, imports=None):
     unknown = _read_mask(masks / "unknown.png")
     unknown = unknown if unknown is not None else np.zeros(fg.shape, bool)
     st = seethrough_candidates(wd, names)
+    vis0 = vis
     vis, moves, review = refine_owner(rgba, vis, z, st)
+    vis, reverted = _keep_floating_moves(vis0, vis)
     owner_of = np.full(fg.shape, None, object)
     zown = np.full(fg.shape, -10 ** 9, np.int64)
     for n in names:
@@ -420,7 +449,8 @@ def reconstruct(workdir, imports=None):
             imports.setdefault(n, []).append(p)
     cand_root = wd / "hq" / "candidates"
     shutil.rmtree(cand_root, ignore_errors=True)
-    report = {"quality": "high", "cloud": cloud_gate(prov), "ownership_moves": moves, "parts": {}}
+    report = {"quality": "high", "cloud": cloud_gate(prov), "ownership_moves": moves, "reverted_moves": reverted, "parts": {},
+              "no_texture_roles": {"roles": list(NO_TEXTURE_ROLES), "basis": NO_TEXTURE_BASIS}}
     out_layers, contours, fills = {}, {}, {}
     for n in names:
         e = entries[n]
@@ -446,7 +476,8 @@ def reconstruct(workdir, imports=None):
         gaps = []
         if fill.any():
             gaps, rec["attempts"] = ladder(rgba, n, fill, vis[n], vis[n] | (am if am is not None else False) | fill, r["front"],
-                                           owner_of, pals[n], pals, st[n], list(imports.get(n, [])), before, cand_root)
+                                           owner_of, pals[n], pals, st[n], list(imports.get(n, [])), before, cand_root,
+                                           texture_ok=(e.get("role") or default_role(n)) not in NO_TEXTURE_ROLES)
         rec["gaps"] = [{k: g[k] for k in ("px", "bbox", "result", "source", "candidate", "id", "baseline")} for g in gaps]
         won = [g for g in gaps if g["result"] == "adopted"]
         failed = any(g["result"] == "failed" for g in gaps)
