@@ -82,3 +82,65 @@ def test_cli_records_attempts_refuses_useless_retries_and_keeps_a_budget(tmp_pat
     assert [a["input"] for a in listed["attempts"]] == ["h1", "h2"] and listed["attempts"][0]["new_issues"] == ["seam:arm_l+body"]
     assert c2s("add", "--key", "arm_l:mask")[0] == 1  # 缺欄位：不記
     assert len(c2s("list")[1]["attempts"]) == 2
+
+
+# v1.5.1 美術回修腳本直接寫進 repair_history.json 的格式（沒有 key 與 input，以 defects 列出缺陷編號）
+ART = {"id": "R1", "defects": ["D-01", "D-02"], "change": "重拆手臂", "strategy": "parts_polygon", "before": 3, "after": 1,
+       "new_problems": [], "seconds": 120, "adopted": True}
+
+
+def _tree(wd):
+    import hashlib
+    return {p.relative_to(wd).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(wd.rglob("*")) if p.is_file()}
+
+
+def _history(tmp_path, monkeypatch, attempts=None, text=None):
+    import json
+    monkeypatch.chdir(tmp_path)
+    wd = tmp_path / "w"
+    wd.mkdir()
+    (wd / repair_log.HISTORY).write_text(text or json.dumps(
+        {"character": "w", "attempts": attempts, "total_attempts": len(attempts), "total_seconds": 1}, ensure_ascii=False), encoding="utf-8")
+    (wd / "c2s_error.log").write_text("上一次別的指令失敗的紀錄", encoding="utf-8")  # list 不能刪也不能改寫它
+    return wd
+
+
+def test_list_reads_the_old_art_format_labels_it_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    """01_magician 的情境：紀錄是美術回修腳本寫的、沒有 key。照讀並標出格式，不補 key，不寫也不刪任何檔。"""
+    import json
+    from character_to_spine import cli
+    now = {"key": "arm_l:mask", "strategy": "grow_mask", "input": "h1", "before": 5, "after": 6, "seconds": 30, "adopted": False,
+           "changes": "", "new_issues": [], "time": "2026-12-01T10:00:00"}
+    wd = _history(tmp_path, monkeypatch, [ART, {**ART, "id": "R2", "withdrawn": True}, now])
+    before = _tree(wd)
+    capsys.readouterr()
+    assert cli.main(["repair-log", "list", "-w", str(wd)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [a["format"] for a in out["attempts"]] == ["art_notes", "art_notes", "c2s"]
+    assert {k: v for k, v in out["attempts"][1].items() if k != "format"} == {**ART, "id": "R2", "withdrawn": True}
+    assert "key" not in out["attempts"][0]
+    assert cli.main(["repair-log", "list", "-w", str(wd), "--key", "arm_l:mask"]) == 0
+    assert [a["input"] for a in json.loads(capsys.readouterr().out)["attempts"]] == ["h1"]
+    assert cli.main(["repair-log", "allowed", "-w", str(wd), "--key", "arm_l:mask", "--strategy", "grow_mask", "--input", "h2"]) == 0
+    assert json.loads(capsys.readouterr().out)["attempts_left"] == 2  # 舊格式沒有 key，不算進任何問題的預算
+    assert _tree(wd) == before
+
+
+@pytest.mark.parametrize("bad, where", [
+    ([ART, {"part": "arm_l", "note": "隨手寫的"}], "第 2 筆"),
+    ([ART, "R3"], "第 2 筆"),
+    (None, "JSON"),
+])
+def test_unrecognized_record_is_reported_with_file_and_index_and_nothing_is_written(tmp_path, monkeypatch, capsys, bad, where):
+    from character_to_spine import cli
+    wd = _history(tmp_path, monkeypatch, bad, text=None if bad else '{"attempts": [')
+    before = _tree(wd)
+    capsys.readouterr()
+    assert cli.main(["repair-log", "list", "-w", str(wd)]) == 1
+    err = capsys.readouterr().err
+    assert str(wd / repair_log.HISTORY) in err.replace("\\\\", "\\") and where in err, err
+    assert _tree(wd) == before
+    # 寫入端：add 不在認不得的紀錄後面接一筆（以前會把整份檔重寫成只剩 attempts）
+    assert cli.main(["repair-log", "add", "-w", str(wd), "--key", "arm_l:mask", "--strategy", "s", "--input", "h",
+                     "--before", "1", "--after", "0", "--seconds", "1"]) == 1
+    assert _tree(wd)[repair_log.HISTORY] == before[repair_log.HISTORY]

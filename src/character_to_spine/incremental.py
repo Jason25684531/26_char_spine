@@ -171,12 +171,35 @@ def _words(ov):
     return "、".join(f"{m}.{k}＝{v}" for m, t in sorted(ov.items()) for k, v in sorted(t.items())) or "（沒有）"
 
 
-def update_from_source(workdir, no_cache=False, prefer=None):
-    """c2s update：把正式 parts.json（圖片旁那份）的 motion_overrides 帶進工作目錄，只重做受影響的階段。
-    只看 motion_overrides：正式檔的其他修改（部件、圖層順序）要 c2s run --resume 才會生效。
-    工作目錄的值（Assistant 只寫工作目錄）會被蓋掉時不默默丟掉：正式檔沒寫的、或跟上次 update 帶進來的值不同的
-    （沒有這份紀錄時：跟正式檔不同的全部）算使用者自己調的，prefer 沒給就停下來讓使用者選，
-    "workdir"＝保留這些值並寫回正式檔，"source"＝照正式檔。"""
+_ABSENT, _UNKNOWN = object(), object()  # 這一邊沒寫這個參數；沒有基準（舊專案）
+
+
+def _merge(ov, mine, last, prefer, keys):
+    """逐參數（動畫.鍵，只看 keys；其他的鍵兩邊都清掉）比較基準 last（上次同步時的正式檔值）、正式檔 ov、工作目錄 mine
+    （設計 D6）。回傳 (結果, 衝突 {(動畫, 鍵): (正式檔值, 工作目錄值)})。prefer："source"＝全部照正式檔；"workdir"＝衝突的鍵用工作目錄的值。"""
+    out, conflicts = {}, {}
+    for m, k in sorted(keys):
+        s, w = ov.get(m, {}).get(k, _ABSENT), mine.get(m, {}).get(k, _ABSENT)
+        # 沒有基準：工作目錄有寫的鍵分不出是誰改的，跟正式檔不同就算衝突；工作目錄沒寫的照正式檔
+        b = last.get(m, {}).get(k, _ABSENT) if last is not None else _ABSENT if w is _ABSENT else _UNKNOWN
+        if prefer == "source" or w == b or w == s:  # 照正式檔；只有正式檔改了（含刪除）；兩邊改成一樣
+            r = s
+        elif s == b or prefer == "workdir":  # 只有工作目錄改了；衝突時選了工作目錄
+            r = w
+        else:
+            conflicts[(m, k)] = (s, w)
+            continue
+        if r is not _ABSENT:
+            out.setdefault(m, {})[k] = r
+    return out, conflicts
+
+
+def update_from_source(workdir, no_cache=False, prefer=None, reset=(), reset_all=False):
+    """c2s update：把正式 parts.json（圖片旁那份）的 motion_overrides 與工作目錄的（Assistant 只寫工作目錄）合併，
+    只重做受影響的階段。只看 motion_overrides：正式檔的其他修改（部件、圖層順序）要 c2s run --resume 才會生效。
+    以 incremental.json 的 source_overrides（上次同步值）為基準逐參數比較（_merge）：只有一邊改的採用那一邊，
+    兩邊改成不同值才停下來讓使用者選（prefer："workdir"／"source"），不默默丟掉任何一邊的修改。
+    合併結果寫進正式檔與工作目錄，兩邊一致並成為下次的基準。reset：要清掉的「動畫.鍵」；reset_all：全部清掉。"""
     from .analyzer import check_motion_overrides
     wd = Path(workdir)
     if not (wd / "animations.json").exists() or not (wd / "spine" / "character.json").exists():
@@ -185,25 +208,25 @@ def update_from_source(workdir, no_cache=False, prefer=None):
     src = Path(doc.get("source") or wd / "parts.json")
     src_doc = load_json(src) if src.exists() else doc
     ov, mine, last = src_doc.get("motion_overrides", {}), doc.get("motion_overrides", {}), _doc(wd).get("source_overrides")
-    own = {m: {k: v for k, v in t.items() if k not in ov.get(m, {}) or
-               (v != ov[m][k] and (last is None or v != last.get(m, {}).get(k)))} for m, t in mine.items()}
-    own = {m: t for m, t in own.items() if t}
-    if own and prefer is None:
-        raise NeedsInput(f"工作目錄的動畫參數有 {_words(own)} 跟正式檔 {src} 不同或正式檔沒寫（通常是在 Assistant 調的），"
-                         f"直接更新會被丟掉。正式檔：{_words(ov)}；工作目錄：{_words(mine)}。"
-                         "請選一個再執行：c2s update --keep-workdir（保留工作目錄的這些值，並寫進正式檔），"
-                         "或 c2s update --from-source（照正式檔，丟掉這些值）")
-    keep = own and prefer == "workdir"
-    if keep:
-        ov = {m: {**ov.get(m, {}), **own.get(m, {})} for m in {**mine, **ov}}
-    errors = check_motion_overrides(ov)
+    keys = {(m, k) for d in (ov, mine) for m, t in d.items() for k in t}
+    clear = keys if reset_all else {tuple(r.split(".", 1)) for r in reset}
+    if clear - keys:
+        raise C2SError(f"沒有這些參數可以清除：{'、'.join(sorted('.'.join(c) for c in clear - keys))}"
+                       f"（正式檔：{_words(ov)}；工作目錄：{_words(mine)}；格式是 動畫.鍵，例如 happy.speed）")
+    merged, conflicts = _merge(ov, mine, last, prefer, keys - clear)
+    if conflicts:
+        show = lambda i: "、".join(f"{m}.{k}＝{'（沒寫）' if v[i] is _ABSENT else v[i]}" for (m, k), v in conflicts.items())
+        raise NeedsInput(f"動畫參數 {'、'.join(f'{m}.{k}' for m, k in conflicts)} 在正式檔 {src} 與工作目錄（通常是在 Assistant 調的）"
+                         + ("的值不同，這個工作目錄沒有上次同步的紀錄，分不出是哪一邊改的" if last is None else "都改了，而且值不同")
+                         + f"。正式檔：{show(0)}；工作目錄：{show(1)}。請選一個再執行：c2s update --keep-workdir"
+                         "（這些參數用工作目錄的值，並寫進正式檔），或 c2s update --from-source（全部照正式檔，丟掉工作目錄的修改）")
+    errors = check_motion_overrides(merged)
     if errors:
         raise C2SError("；".join(errors))
-    if keep:
-        save_json(src, {**src_doc, "motion_overrides": ov})
-        write_overrides(wd, ov)  # 一定要寫：工作目錄的 parts.json 要比剛寫的正式檔新
-    elif ov != mine:
-        write_overrides(wd, ov)
-    save_json(wd / RECORD, {**_doc(wd), "source_overrides": ov})  # 下次分辨哪些工作目錄的值是之後在 Assistant 調的
-    return {**update(wd, no_cache=no_cache), "motion_overrides": ov,
+    if merged != ov:
+        save_json(src, {**src_doc, "motion_overrides": merged})
+    if merged != ov or merged != mine:
+        write_overrides(wd, merged)  # 正式檔剛寫過時也要寫：工作目錄的 parts.json 要比它新
+    save_json(wd / RECORD, {**_doc(wd), "source_overrides": merged})  # 下次比較的基準
+    return {**update(wd, no_cache=no_cache), "motion_overrides": merged,
             "note": "只套用了 motion_overrides，沒有重做品質修正與驗收報告；交付前執行 c2s run <圖片> --resume"}

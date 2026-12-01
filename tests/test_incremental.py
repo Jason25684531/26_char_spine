@@ -269,8 +269,9 @@ def test_cli_update_never_silently_drops_a_parameter_set_in_the_assistant(workco
     assert cli.main(["update", "-w", str(w)]) == 2
     out = _json.loads(capsys.readouterr().out)
     assert out["status"] == "needs_input", out
-    for words in ("happy.energy＝1.8", "walk.speed＝0.8", "--keep-workdir", "--from-source"):
+    for words in ("happy.energy＝1.8", "--keep-workdir", "--from-source"):
         assert words in out["message"], out["message"]
+    assert "walk.speed" not in out["message"]  # 設計 D6：只列衝突的鍵；walk.speed 只有正式檔有，照正式檔
     assert src.read_bytes() == official and (w / "parts.json").read_bytes() == wd_doc and _digest(w) == before
 
     assert cli.main(["update", "-w", str(w), "--keep-workdir"]) == 0
@@ -286,10 +287,10 @@ def test_cli_update_never_silently_drops_a_parameter_set_in_the_assistant(workco
     assert load_json(w / "parts.json")["motion_overrides"] == both and load_json(src)["motion_overrides"] == both
 
 
-def test_cli_update_asks_when_the_assistant_changed_a_value_the_source_also_sets(workcopy, tmp_path, capsys):
+def test_cli_update_applies_the_assistant_change_and_the_agent_change_to_different_parameters(workcopy, tmp_path):
     """審查情境：Agent 在正式檔寫 happy.energy＝1.2 並 update；美術在 Assistant 改成 1.8；Agent 再加 walk.speed＝0.8 並 update。
-    舊版只比對「正式檔沒寫的鍵」，結束碼 0、happy.energy 默默回到 1.2。"""
-    import json as _json
+    最早的版本只比對「正式檔沒寫的鍵」，happy.energy 默默回到 1.2；上一版改成停下來問。設計 D6：以上次同步值為基準，
+    happy.energy 只有工作目錄改了、walk.speed 只有正式檔改了，兩個都生效，不必問。"""
     from character_to_spine import cli
     from character_to_spine_assistant import service
     w = workcopy("synth_b")
@@ -300,15 +301,7 @@ def test_cli_update_asks_when_the_assistant_changed_a_value_the_source_also_sets
     assert cli.main(["update", "-w", str(w)]) == 0
     assert service.set_param(w, "happy", "energy", 1.8)["status"] == "ok"
     save_json(src, {**doc, "motion_overrides": {"happy": {"energy": 1.2}, "walk": {"speed": 0.8}}})
-    official, wd_doc = src.read_bytes(), (w / "parts.json").read_bytes()
-    capsys.readouterr()
-    assert cli.main(["update", "-w", str(w)]) == 2
-    out = _json.loads(capsys.readouterr().out)
-    for words in ("happy.energy＝1.8", "happy.energy＝1.2", "--keep-workdir", "--from-source"):
-        assert words in out["message"], out["message"]
-    assert src.read_bytes() == official and (w / "parts.json").read_bytes() == wd_doc
-
-    assert cli.main(["update", "-w", str(w), "--keep-workdir"]) == 0
+    assert cli.main(["update", "-w", str(w)]) == 0
     both = {"happy": {"energy": 1.8}, "walk": {"speed": 0.8}}
     assert load_json(w / "parts.json")["motion_overrides"] == both and load_json(src)["motion_overrides"] == both
 
@@ -323,3 +316,112 @@ def test_cli_update_asks_when_the_assistant_changed_a_value_the_source_also_sets
     save_json(src, {**doc, "motion_overrides": {"happy": {"energy": 1.2}, "walk": {"speed": 0.8}}})
     assert cli.main(["update", "-w", str(w)]) == 2
     assert load_json(w / "parts.json")["motion_overrides"]["happy"] == {"energy": 1.5}
+
+
+# ---------- 設計 D6：以 incremental.json 的 source_overrides（上次同步值）為基準的三方比較 ----------
+# 參數都用 speed：只重做 animate 與 export，露出範圍沿用，測試快
+
+def _synced(workcopy, tmp_path, overrides):
+    """正式檔在工作目錄外、已經 c2s update 同步過一次的專案（基準＝overrides）。"""
+    from character_to_spine import cli
+    w = workcopy("synth_b")
+    doc = load_json(w / "parts.json")
+    src = tmp_path / "official.parts.json"
+    save_json(src, {**doc, "motion_overrides": overrides})
+    save_json(w / "parts.json", {**doc, "source": str(src)})
+    assert cli.main(["update", "-w", str(w)]) == 0
+    return w, src, lambda ov: save_json(src, {**doc, "motion_overrides": ov})  # Agent 改正式檔
+
+
+def _overrides(w, src):
+    return load_json(w / "parts.json").get("motion_overrides", {}), load_json(src).get("motion_overrides", {})
+
+
+def test_agent_removing_a_parameter_from_the_source_is_not_taken_as_a_user_change(workcopy, tmp_path):
+    """Agent 從正式檔刪掉 happy.energy（回到預設）：工作目錄的值仍是上次同步的，不是使用者改的，照刪。"""
+    from character_to_spine import cli
+    w, src, agent = _synced(workcopy, tmp_path, {"happy": {"speed": 1.25}, "idle": {"speed": 0.8}})
+    agent({"happy": {"speed": 1.25}})
+    assert cli.main(["update", "-w", str(w)]) == 0
+    assert _overrides(w, src) == ({"happy": {"speed": 1.25}},) * 2
+
+
+def test_only_a_parameter_both_sides_changed_differently_is_a_conflict_and_only_it_is_listed(workcopy, tmp_path, capsys):
+    import json as _json
+    from character_to_spine import cli
+    from character_to_spine_assistant import service
+    w, src, agent = _synced(workcopy, tmp_path, {"happy": {"speed": 1.25}})
+    service.set_param(w, "happy", "speed", 1.5)  # 兩邊都改 happy.speed
+    service.set_param(w, "idle", "speed", 0.8)   # 只有使用者改
+    agent({"happy": {"speed": 0.75}, "walk": {"speed": 1.2}})  # walk.speed 只有 Agent 改
+    files = src.read_bytes(), (w / "parts.json").read_bytes()
+    capsys.readouterr()
+    assert cli.main(["update", "-w", str(w)]) == 2
+    msg = _json.loads(capsys.readouterr().out)["message"]
+    assert "happy.speed＝1.5" in msg and "happy.speed＝0.75" in msg, msg
+    assert "idle.speed" not in msg and "walk.speed" not in msg, msg
+    assert (src.read_bytes(), (w / "parts.json").read_bytes()) == files
+    assert cli.main(["update", "-w", str(w), "--keep-workdir"]) == 0  # 衝突的鍵用工作目錄的值，其他照各自的修改
+    assert _overrides(w, src) == ({"happy": {"speed": 1.5}, "idle": {"speed": 0.8}, "walk": {"speed": 1.2}},) * 2
+
+
+def test_both_sides_changing_a_parameter_to_the_same_value_is_not_a_conflict(workcopy, tmp_path):
+    from character_to_spine import cli
+    from character_to_spine_assistant import service
+    w, src, agent = _synced(workcopy, tmp_path, {"happy": {"speed": 1.25}})
+    service.set_param(w, "happy", "speed", 1.5)
+    agent({"happy": {"speed": 1.5}})
+    assert cli.main(["update", "-w", str(w)]) == 0
+    assert _overrides(w, src) == ({"happy": {"speed": 1.5}},) * 2
+
+
+def test_reset_clears_only_the_named_parameters_and_needs_a_name_or_all(workcopy, tmp_path):
+    from character_to_spine import cli
+    w, src, _ = _synced(workcopy, tmp_path, {"happy": {"speed": 1.25}, "idle": {"speed": 0.8}})
+    files = lambda: (src.read_bytes(), (w / "parts.json").read_bytes(), (w / incremental.RECORD).read_bytes())
+    before = files()
+    for bad in (["--reset"], ["--all"], ["--reset", "happy.speed", "--all"], ["--reset", "happy.squash"], ["--reset", "happy"]):
+        assert cli.main(["update", "-w", str(w), *bad]) != 0, bad
+        assert files() == before, bad
+    assert cli.main(["update", "-w", str(w), "--reset", "happy.speed"]) == 0
+    assert _overrides(w, src) == ({"idle": {"speed": 0.8}},) * 2
+    assert cli.main(["update", "-w", str(w), "--reset", "--all"]) == 0
+    assert _overrides(w, src) == ({}, {})
+    assert cli.main(["update", "-w", str(w)]) == 0  # 清完之後兩邊一致，基準也跟著清
+
+
+def test_restoring_a_version_restores_the_base_so_the_next_update_neither_asks_nor_redoes(workcopy, tmp_path, monkeypatch, capsys):
+    """基準跟著 incremental.json 走，而它在 Assistant 交易的快照範圍內：還原版本時與參數、圖層一起回去。"""
+    import json as _json
+    from character_to_spine import cli
+    from character_to_spine_assistant import service
+    monkeypatch.setattr(service.viewer_bridge, "sample", lambda *a, **k: {"status": "PASS"})  # 真的發佈與還原，不開 Viewer
+    w, src, _ = _synced(workcopy, tmp_path, {"happy": {"speed": 1.25}})
+    assert service.apply_params(w)["status"] == "ok"  # 第一次發佈
+    service.set_param(w, "happy", "speed", 1.5)
+    assert service.apply_params(w)["status"] == "ok"
+    assert service.restore(w)["status"] == "ok"
+    capsys.readouterr()
+    assert cli.main(["update", "-w", str(w)]) == 0
+    assert _json.loads(capsys.readouterr().out)["redone"] == []
+    assert _overrides(w, src) == ({"happy": {"speed": 1.25}},) * 2
+
+
+CLI_UPDATE = ("import os, sys, time\nfrom character_to_spine import cli\n"
+              "cli.incremental.update_from_source = lambda *a, **k: (print('locked', os.getpid(), flush=True), time.sleep(300))\n"
+              "sys.exit(cli.main(['update', '-w', sys.argv[1]]))\n")
+
+
+def test_a_second_update_while_one_is_running_is_blocked_and_writes_nothing(workcopy, tmp_path, monkeypatch, capsys):
+    from character_to_spine import cli
+    from test_project_lock import _holder, _stop, _tree
+    monkeypatch.chdir(tmp_path)
+    w, src, agent = _synced(workcopy, tmp_path, {"happy": {"speed": 1.25}})
+    agent({"happy": {"speed": 1.5}})
+    p = _holder(CLI_UPDATE, w)  # 另一個行程的 c2s update 進行中（持有專案鎖）
+    try:
+        before = _tree(w), src.read_bytes()
+        assert cli.main(["update", "-w", str(w)]) == 4
+        assert (_tree(w), src.read_bytes()) == before
+    finally:
+        _stop(p)

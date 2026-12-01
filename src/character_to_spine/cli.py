@@ -22,6 +22,7 @@ from .validator import validate
 from .workdir_snapshot import restore_on_error
 
 
+QUALITIES = ("standard", "high")  # 設計 D8
 READ_ONLY = {"check"}  # 不取專案鎖：別的工作進行中也能檢查。validate 會寫 validation_report.json，要取鎖
 READ_ONLY_ACTIONS = {("viewer", "validate"), ("repair-log", "list"), ("repair-log", "allowed")}
 REPORT_HINT = ("照 SKILL.md 第 4～7 步檢查 layer_preview.png、report/visual_check.png 後回報；"
@@ -61,6 +62,8 @@ def _parser():
     s.add_argument("--rollback", metavar="NAME", help="這個部件回到上一個通過的生成成果")
     s.add_argument("--unavailable", metavar="NAME", help="生成工具用不了（沒安裝、沒登入、額度用完）：不計次數，附 --reason")
     s.add_argument("--engine", default="auto", choices=list(ENGINES), help="拆補圖引擎（見 c2s run --help）")
+    s.add_argument("--quality", default="standard", choices=QUALITIES,
+                   help="品質模式：standard（預設，沿用現有流程）、high（完整部件輪廓、遮擋重建走候選階梯，較慢）")
     s.add_argument("--reference", action="append", default=[], metavar="WORKDIR",
                    help="同角色、已處理過的工作目錄（可重複）：被遮住的部件以它看得見的像素對位補上，只在本機處理")
 
@@ -126,9 +129,11 @@ def _parser():
     s.add_argument("--no-cache", action="store_true", help="動畫、露出圈、輸出全部重做")
     g = s.add_mutually_exclusive_group()
     g.add_argument("--keep-workdir", dest="prefer", action="store_const", const="workdir",
-                   help="工作目錄有正式檔沒寫的參數（例如在 Assistant 調的）時：保留它們並寫進正式檔")
+                   help="正式檔與工作目錄（例如在 Assistant 調的）都改了同一個參數時：用工作目錄的值，並寫進正式檔")
     g.add_argument("--from-source", dest="prefer", action="store_const", const="source",
-                   help="工作目錄有正式檔沒寫的參數時：照正式檔，丟掉它們")
+                   help="全部照正式檔，丟掉工作目錄的修改")
+    s.add_argument("--reset", nargs="*", metavar="動畫.鍵", help="把這些參數清掉、回到預設（正式檔與工作目錄都清），例如 happy.speed")
+    s.add_argument("--all", action="store_true", help="搭配 --reset：清掉全部參數")
 
     s = cmd("run", "一次跑完整個流程", "required")
     s.add_argument("--motion", default="happy", type=_motions, help="idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
@@ -142,6 +147,8 @@ def _parser():
                    help="同角色、已處理過的工作目錄（可重複）：被遮住的部件以它看得見的像素對位補上，只在本機處理")
     s.add_argument("--viewer", action="store_true", help="完成後在官方 Skeleton Viewer 顯示（已開啟則同步）")
     s.add_argument("--no-cache", action="store_true", help="露出圈與補圖也全部重算（不讀 expose/cache/）")
+    s.add_argument("--quality", default="standard", choices=QUALITIES,
+                   help="品質模式：standard（預設，沿用現有流程）、high（完整部件輪廓、遮擋重建走候選階梯，較慢）")
     return p
 
 
@@ -151,6 +158,11 @@ def _motions(value):
     except C2SError as e:
         raise argparse.ArgumentTypeError(str(e))
     return value
+
+
+def _quality(a):
+    # shortcut: pipeline.run（G 線）與 image_processor.prepare（H 線）還沒有 quality 參數，只在選 high 時傳；兩線併回後改成一律傳 quality=a.quality
+    return {"quality": a.quality} if a.quality != "standard" else {}
 
 
 def _dispatch(a, wd):
@@ -172,11 +184,12 @@ def _dispatch(a, wd):
         if a.rollback:
             gen_repair.rollback(wd, a.rollback)
         replace = dict(r.split("=", 1) for r in a.replace)
+        q = _quality(a)
         partial = replace and not gen and (wd / "expose" / "state.json").exists()  # 已裁過露出圈：只換指定部件，並接著輸出
         if not partial:
-            return prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
+            return prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference, **q)
         with restore_on_error(wd):  # 換圖、露出圈、輸出任何一步失敗：與 Assistant 的替換部件同一套還原
-            out = prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
+            out = prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference, **q)
             return {**out, **pipeline.expose_part(wd, list(replace), a.expand), "export": export(wd)}
     if a.command == "review":
         out = gen_repair.review(wd, a.part, a.verdict, a.note, a.by)
@@ -193,7 +206,9 @@ def _dispatch(a, wd):
     if a.command == "expose":
         return expose(wd, cache=not a.no_cache)
     if a.command == "update":
-        out = incremental.update_from_source(wd, a.no_cache, a.prefer)
+        if (a.reset == [] and not a.all) or (a.all and a.reset != []):  # 只寫 --reset、只寫 --all、或兩者都給
+            raise C2SError("要清哪些參數：c2s update --reset 動畫.鍵 [動畫.鍵 ...]，或 c2s update --reset --all")
+        out = incremental.update_from_source(wd, a.no_cache, a.prefer, a.reset or (), a.all)
         return {**out, "viewer": pipeline._open_viewer(wd)} if a.viewer else out
     if a.command == "export":
         out = export(wd, spine_exe=a.spine_exe)
@@ -228,7 +243,7 @@ def _dispatch(a, wd):
             return viewer_bridge.sync(wd, restore=a.restore)
         return getattr(viewer_bridge, {"open": "open_viewer"}.get(a.action, a.action))(wd)
     return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, spine_exe=a.spine_exe, resume=a.resume, engine=a.engine,
-                        references=a.reference, viewer=a.viewer, no_cache=a.no_cache)
+                        references=a.reference, viewer=a.viewer, no_cache=a.no_cache, **_quality(a))
 
 
 def main(argv=None):
@@ -241,6 +256,8 @@ def main(argv=None):
             print(f"[{c['status']}] {c['name']}：{c['detail']}" + (f"\n    → {c['fix']}" if c["fix"] else ""))
         return 1 if any(c["status"] == "FAIL" for c in checks) else 0
     wd = None
+    # 不寫入工作目錄的指令：失敗也不留 c2s_error.log，成功也不刪別的指令留下的
+    quiet = (a.command, getattr(a, "action", None)) in {("check", None), ("repair-log", "list"), ("repair-log", "allowed")}
     try:
         wd = pipeline.resolve_workdir(getattr(a, "image", None), a.workdir)
         if a.command in READ_ONLY or (a.command, getattr(a, "action", None)) in READ_ONLY_ACTIONS:
@@ -256,7 +273,7 @@ def main(argv=None):
         print(json.dumps({"status": "needs_input", "workdir": str(wd), "message": str(e)}, ensure_ascii=False, indent=2))
         return 2
     except Exception as e:
-        log = None if a.command == "check" else _write_log(wd, argv, traceback.format_exc())  # check 不寫入工作目錄
+        log = None if quiet else _write_log(wd, argv, traceback.format_exc())
         kind = "error" if isinstance(e, C2SError) else "unexpected_error"
         print(json.dumps({"status": kind, "message": str(e), "log": log}, ensure_ascii=False, indent=2), file=sys.stderr)
         return 1
@@ -274,7 +291,8 @@ def main(argv=None):
         failed = [c for c in checks if c["status"] == "FAIL"]
         _write_log(wd, argv, "驗證失敗：\n" + json.dumps(failed, ensure_ascii=False, indent=2))
         return 1
-    (Path(wd) / "c2s_error.log").unlink(missing_ok=True)  # 成功後不留上一次失敗的紀錄
+    if not quiet:
+        (Path(wd) / "c2s_error.log").unlink(missing_ok=True)  # 成功後不留上一次失敗的紀錄
     if status == "unsupported":
         return 3
     if a.command in ("spine", "viewer", "prepare") and status == "BLOCKED":  # validate 的 BLOCKED 維持結束碼 0
