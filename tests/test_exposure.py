@@ -343,3 +343,20 @@ def test_resume_skips_expose_until_the_motion_changes(synth, tmp_path):
     assert "expose" not in changed["skipped"] and "prepare" in changed["skipped"]
     hair = part(wd, "hair_back")
     assert set(hair["exposed"]["animations"]) == {"idle", "happy", "walk"}
+
+
+def test_expose_refuses_to_write_layer_outside_project(workcopy):
+    """metadata.json 的圖層路徑被改成指到專案外：expose 不寫出去（S-02），外面的檔案不變。"""
+    import shutil
+    from character_to_spine import C2SError
+    wd = workcopy("synth_b")
+    meta = load_json(wd / "metadata.json")
+    e = next(e for e in meta["parts"] if e["name"] == "body")  # 被頭與手擋住：expose 會改寫它
+    outside = wd.parent / "outside_head.png"
+    shutil.copy2(wd / e["file"], outside)
+    before = outside.read_bytes()
+    e["file"] = "../outside_head.png"
+    save_json(wd / "metadata.json", meta)
+    with pytest.raises(C2SError):
+        exposure.expose(wd)
+    assert outside.read_bytes() == before

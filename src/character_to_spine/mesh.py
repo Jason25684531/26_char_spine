@@ -9,6 +9,7 @@
 缺少的輪廓邊在中點細分後重做，直到每條輪廓邊都是三角形的邊（conforming Delaunay）→ 以奇偶規則保留多邊形內的三角形。
 每條輪廓邊都在網格裡，三角形不是整個在多邊形內就是整個在外，所以三角形與它的邊都不會穿過透明區。
 """
+import json
 import math
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from PIL import Image
 from . import NeedsInput, load_json, save_json
 
 MIN_TARGET, MAX_TARGET = 100, 10000  # 全角色三角面數（proposal 2026-12-01 17:50 修訂）
+DEFAULT_TARGET = 2000
 MODES = ("adaptive", "uniform")
 MAX_BONES_PER_VERTEX = 4
 # 官方 3.8 runtime 以 short 讀 triangles（docs/acceptance/v1.5.2/mesh/runtime_limits.json）：單一 attachment 的頂點索引上限
@@ -230,7 +232,7 @@ def _world(rig):
 
 def _weights(name, e, verts_world, rig, world):
     """每個頂點的 [(骨骼, 權重)]：自己的骨骼為主，自己關節附近混入父骨骼（每個頂點最多 4 根，和為 1）。
-    不往子骨骼混：手臂抬到頭頂時，身體肩膀處的頂點會被拉過去翻面（synth_b 的 happy 實測 42 個三角形翻面）。"""
+    不往子骨骼混：手臂抬到頭頂時，身體肩膀處的頂點會被拉過去翻面（合成測試角色的 happy 實測 42 個三角形翻面）。"""
     parents = {b["name"]: b.get("parent") for b in rig["bones"]}
     reach = JOINT_REACH * max(e["w"], e["h"])
     x0, y0 = world[name][0, 2], world[name][1, 2]
@@ -282,6 +284,166 @@ def to_spine(att, rig):
             "vertices": verts, "hull": m["hull"], "width": att["width"], "height": att["height"]}
 
 
+def region_skeleton(skel, rig):
+    """mesh attachment 換回同位置的 region attachment（初始姿勢兩者相同，check 驗證）：只懂 region 的算圖與比較用。"""
+    out = json.loads(json.dumps(skel))
+    for slot in out["slots"]:
+        att = rig["attachments"][slot["attachment"]]
+        out["skins"][0]["attachments"][slot["name"]][slot["attachment"]] = {
+            k: v for k, v in att.items() if k != "mesh" and (v or k in ("width", "height"))}
+    return out
+
+
+def check(wd, skel):
+    """網格驗收（規格「網格是合法且貼合輪廓的」「骨架權重」）：回傳問題清單，空＝通過。"""
+    wd = Path(wd)
+    meta = load_json(wd / "metadata.json")
+    rig = load_json(wd / "rig.json")
+    entries = {e["name"]: e for e in meta["parts"]}
+    ox, oy = meta["origin"]
+    names = [b["name"] for b in skel["bones"]]
+    from .preview import world_matrices
+    setup = world_matrices(skel)
+    problems = []
+    for slot in skel["slots"]:
+        att = skel["skins"][0]["attachments"][slot["name"]][slot["attachment"]]
+        if att.get("type") != "mesh":
+            continue
+        n, e = slot["attachment"], entries[slot["attachment"]]
+        uv = np.reshape(att["uvs"], (-1, 2))
+        tri = np.reshape(att["triangles"], (-1, 3))
+        v = uv * [e["w"], e["h"]]
+        if tri.min() < 0 or tri.max() >= len(uv) or not 3 <= att["hull"] <= len(uv):
+            problems.append(f"{n}：三角形索引或 hull 超出頂點範圍")
+            continue
+        a, b, c = v[tri[:, 0]], v[tri[:, 1]], v[tri[:, 2]]
+        area = np.abs((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0]))
+        bad = {"退化三角形": int((area < 1e-6).sum()), "重複三角形": len(tri) - len({tuple(sorted(t)) for t in tri.tolist()}),
+               "UV 超出 0～1": int(((uv < 0) | (uv > 1)).any(axis=1).sum())}
+        parsed = weighted(att)
+        if parsed is not None:
+            cnt, vid, bone, _, w = parsed
+            sums = np.bincount(vid, w, cnt)
+            bad["權重和不為 1 的頂點"] = int((np.abs(sums - 1) >= 1e-3).sum())
+            bad[f"骨骼數超過 {MAX_BONES_PER_VERTEX} 的頂點"] = int((np.bincount(vid, minlength=cnt) > MAX_BONES_PER_VERTEX).sum())
+        world = deform(att, slot["bone"], setup, names, parsed)
+        expect = np.c_[e["x"] + v[:, 0] - ox, oy - (e["y"] + v[:, 1])]
+        bad["初始姿勢偏離 region 位置 0.05 px 以上的頂點"] = int((np.abs(world - expect).max(axis=1) > 0.05).sum())
+        margin = (rig["attachments"].get(n, {}).get("mesh") or {}).get("margin", LADDER[-1][0])
+        alpha = np.array(Image.open(wd / "spine" / "images" / f"{n}.png").convert("RGBA"))[..., 3]
+        allowed = cv2.dilate((alpha > 0).astype(np.uint8), np.ones((2 * margin + 3,) * 2, np.uint8)) == 0
+        stray = 0
+        for t in tri:
+            m = np.zeros(alpha.shape, np.uint8)
+            cv2.fillConvexPoly(m, np.round(v[t] * 16).astype(np.int32), 1, shift=4)
+            stray += int((m.astype(bool) & allowed).any())
+        bad["落在透明區的三角形"] = stray
+        problems += [f"{n}：{k} {x} 個" for k, x in bad.items() if x]
+    problems += [f"{n}：動畫中有 {k} 個三角形翻面" for n, k in flips(skel).items() if k]
+    return problems
+
+
+# ---------- 變形後的覆蓋（露出範圍用，tasks 5.6） ----------
+
+def weighted(att):
+    """3.8 加權頂點 → (頂點數, 每列的頂點索引, 骨骼索引, 本地 xy, 權重)；不加權時為 None。只解析一次，每一格共用。"""
+    vs, uvs = att["vertices"], att["uvs"]
+    if len(vs) == len(uvs):
+        return None
+    vid, rows, i, n = [], [], 0, 0
+    while i < len(vs):
+        k = int(vs[i])
+        rows += [vs[i + 1 + 4 * j: i + 5 + 4 * j] for j in range(k)]
+        vid += [n] * k
+        i += 1 + 4 * k
+        n += 1
+    r = np.array(rows, np.float64)
+    return n, np.array(vid), r[:, 0].astype(int), r[:, 1:3], r[:, 3]
+
+
+def deform(att, slot_bone, world, names, parsed=None):
+    """mesh 頂點在某一姿勢（preview.world_matrices 的結果）的世界座標。parsed：weighted(att) 的結果（省略時現算）。"""
+    parsed = weighted(att) if parsed is None else parsed
+    if parsed is None:
+        return (world[slot_bone] @ np.c_[np.reshape(att["vertices"], (-1, 2)), np.ones(len(att["vertices"]) // 2)].T)[:2].T
+    n, vid, bone, xy, w = parsed
+    mats = np.stack([world[x] for x in names])[bone]
+    p = np.einsum("rij,rj->ri", mats[:, :2, :2], xy) + mats[:, :2, 2]
+    out = np.zeros((n, 2))
+    np.add.at(out, vid, w[:, None] * p)
+    return out
+
+
+def canvas_points(att, slot_bone, world, names, origin, scale, parsed=None):
+    """mesh 頂點在某一姿勢的畫布座標。"""
+    p = deform(att, slot_bone, world, names, parsed)
+    return np.c_[origin[0] + scale * p[:, 0], origin[1] - scale * p[:, 1]]
+
+
+def affines(src, dst, tris):
+    """每個三角形從 src 到 dst 的 2x3 仿射矩陣。src 退化（變形後壓扁）的三角形不蓋任何像素，矩陣給 0。"""
+    s = np.concatenate([src[tris].transpose(0, 2, 1), np.ones((len(tris), 1, 3))], axis=1)
+    ok = np.abs(np.linalg.det(s)) > 1e-9
+    out = np.zeros((len(tris), 2, 3))
+    out[ok] = dst[tris][ok].transpose(0, 2, 1) @ np.linalg.inv(s[ok])
+    return out
+
+
+def _index(pts, tris, shape):
+    """每個像素屬於哪個三角形（-1：不在網格內）。像素座標＝像素索引，與 preview.image_to_canvas 的慣例相同。"""
+    idx = np.full(shape, -1, np.int32)
+    q = np.round(pts * 16).astype(np.int32)
+    for k, t in enumerate(tris):
+        cv2.fillConvexPoly(idx, q[t], int(k), lineType=cv2.LINE_8, shift=4)
+    return idx
+
+
+def _remap(img, shape, pix, mats, ox=0, oy=0):
+    """pix＝(列, 欄, 三角形)：只算網格內的像素，其餘取樣到圖外（0）。"""
+    mx = np.full(shape, -10, np.float32)
+    my = np.full(shape, -10, np.float32)
+    ys, xs, k = pix
+    m = mats[k]
+    X, Y = xs + ox, ys + oy
+    mx[ys, xs] = m[:, 0, 0] * X + m[:, 0, 1] * Y + m[:, 0, 2]
+    my[ys, xs] = m[:, 1, 0] * X + m[:, 1, 1] * Y + m[:, 1, 2]
+    return cv2.remap(img, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+
+
+def _pixels(idx, roi=None):
+    inside = idx >= 0 if roi is None else (idx >= 0) & roi
+    ys, xs = np.nonzero(inside)
+    return ys, xs, idx[ys, xs]
+
+
+def layer_index(att, iw, ih, roi=None):
+    """圖層像素屬於哪個三角形（靜態，只算一次）。roi：只需要這些像素的取樣結果（例如被擋住的範圍）。
+    回傳 (src, tris, (列, 欄, 三角形), 外框)；列、欄是相對外框左上角的座標。"""
+    src = np.reshape(att["uvs"], (-1, 2)) * [iw, ih]
+    tris = np.reshape(att["triangles"], (-1, 3))
+    ys, xs, k = _pixels(_index(src, tris, (ih, iw)), roi)
+    if not len(ys):
+        return src, tris, (ys, xs, k), (0, 0, 0, 0)
+    y0, x0 = int(ys.min()), int(xs.min())
+    return src, tris, (ys - y0, xs - x0, k), (x0, y0, int(xs.max()) + 1, int(ys.max()) + 1)
+
+
+def to_layer(canvas_img, src, dst, tris, pix, box, shape):
+    """畫布影像依網格變形取樣回圖層座標（剛性時的 warpAffine(WARP_INVERSE_MAP)），只算 box 內。pix、box 來自 layer_index。"""
+    out = np.zeros(shape, canvas_img.dtype)
+    x0, y0, x1, y1 = box
+    if x1 > x0:
+        out[y0:y1, x0:x1] = _remap(canvas_img, (y1 - y0, x1 - x0), pix, affines(src, dst, tris), x0, y0)
+    return out
+
+
+def to_canvas(layer_img, src, dst, tris, box):
+    """圖層影像依網格變形畫到畫布的 box=(x0, y0, x1, y1) 範圍（剛性時的 warpAffine）。"""
+    x0, y0, x1, y1 = box
+    shape = (y1 - y0, x1 - x0)
+    return _remap(layer_img, shape, _pixels(_index(dst - [x0, y0], tris, shape)), affines(dst, src, tris), x0, y0)
+
+
 # ---------- 設定、套用、狀態 ----------
 
 def _settings(wd):
@@ -304,6 +466,7 @@ def attach(wd, rig, settings):
     for att in rig["attachments"].values():
         att.pop("mesh", None)
     rig.pop("mesh_warnings", None)
+    rig.pop("mesh_repair", None)
     if not settings.get("enabled"):
         return []
     wd = Path(wd)
@@ -330,9 +493,12 @@ def attach(wd, rig, settings):
     regions = len(entries) - len(plan)
     budget = target - 2 * regions  # region 也是兩個三角形
     total_w = sum(w for _, w in plan.values()) or 1
+    spare = budget - 2 * len(plan)  # 每個部件先留 2 面：網格做不出來退回 region 時總數仍不超過目標
+    if spare < 0:
+        warnings.append(f"目標 {target} 面少於全部 {len(entries)} 個部件都用 region 的 {2 * len(entries)} 面，實際面數會超過目標")
     for name, (alpha, weight) in plan.items():
         e = entries[name]
-        share = int(budget * weight / total_w)
+        share = 2 + max(0, int(spare * weight / total_w))
         cap = max_triangles(alpha)
         if share > cap:
             warnings.append(f"{name}：分到 {share} 面，但頂點間距不小於 {MIN_SPACING:g} px 時最多約 {cap} 面，再多是無意義的細分")
@@ -369,16 +535,10 @@ def flips(skel, fps=30):
         return out
     tri = {n: np.array(a["triangles"]).reshape(-1, 3) for n, a in meshes.items()}
 
+    parsed = {n: weighted(a) for n, a in meshes.items()}
+
     def areas(n, world):
-        vs, pts, i = meshes[n]["vertices"], [], 0
-        while i < len(vs):
-            k, p = int(vs[i]), np.zeros(2)
-            for j in range(k):
-                b, x, y, w = vs[i + 1 + 4 * j: i + 5 + 4 * j]
-                p += w * (world[names[int(b)]] @ [x, y, 1])[:2]
-            pts.append(p)
-            i += 1 + 4 * k
-        v = np.array(pts)
+        v = deform(meshes[n], None, world, names, parsed[n])
         a, b, c = v[tri[n][:, 0]], v[tri[n][:, 1]], v[tri[n][:, 2]]
         return (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
 
@@ -420,11 +580,13 @@ def _summary(wd, rig, settings):
         tris += p["triangles"]
         verts += p["vertices"]
     enabled = bool(settings.get("enabled"))
-    return {"status": "ok", "enabled": enabled, "target": settings.get("target") if enabled else None,
-            "triangles": tris, "vertices": verts, "parts": parts, "warnings": list(rig.get("mesh_warnings", []))}
+    return {"status": "ok", "enabled": enabled, "target": settings.get("target", DEFAULT_TARGET),
+            "mode": settings.get("mode", MODES[0]), "per_part": dict(settings.get("per_part") or {}),
+            "triangles": tris, "vertices": verts, "parts": parts, "warnings": list(rig.get("mesh_warnings", [])),
+            "repair_needed": dict(rig.get("mesh_repair", {}))}
 
 
-def configure(workdir, enabled, target=2000, mode="adaptive", per_part=None):
+def configure(workdir, enabled, target=DEFAULT_TARGET, mode="adaptive", per_part=None):
     """寫入 parts.json 的 mesh 設定、更新 rig.json 的 mesh 欄位並重新匯出 spine/。回傳 status() 的形狀。"""
     from . import spine_exporter
     wd = Path(workdir)
@@ -447,6 +609,15 @@ def configure(workdir, enabled, target=2000, mode="adaptive", per_part=None):
     save_json(wd / "rig.json", rig)
     if (wd / "animations.json").exists():
         spine_exporter.export(wd)
+        if settings["enabled"]:  # 變形後才露出、圖層沒有內容的範圍：列出來，不自己改圖層（tasks 5.6）
+            from .exposure import mesh_gaps
+            gaps = mesh_gaps(wd)
+            if gaps:
+                rig["mesh_repair"] = gaps
+                rig.setdefault("mesh_warnings", []).extend(
+                    f"{n}：網格變形後露出 {g['px']} 像素沒有內容（原圖範圍 x={g['bbox'][0]} y={g['bbox'][1]} "
+                    f"寬 {g['bbox'][2]} 高 {g['bbox'][3]}），需要補圖或降低這個部件的變形" for n, g in gaps.items())
+                save_json(wd / "rig.json", rig)
     return _summary(wd, rig, settings)
 
 

@@ -497,8 +497,6 @@ def test_cache_over_the_limit_drops_the_least_recently_used_version_and_keeps_pu
     assert _apply(w, calls, 1.4)[0] == ["hair_back"]
 
 
-@pytest.mark.xfail(strict=True, raises=Exception,
-                   reason="需要 B 線改 exposure.py：快取檔讀不出來時視為未命中（v1.5.2 D 線交件報告）。改好後拿掉這個標記")
 def test_corrupt_cache_file_is_a_miss(tmp_path, monkeypatch):
     """spec cache-reuse：快取檔損毀時視為未命中並重算，不使用損毀的資料。"""
     from test_exposure import _striped_hair

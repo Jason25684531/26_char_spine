@@ -5,18 +5,21 @@ prepare 先把整個被遮區補成草稿；animate 之後由 expose 逐格重�
 補圖只對用來計算的動畫有效：動畫或圖層順序改了，validate 會判定驗收失效（見 scope_fingerprint）。
 """
 import hashlib
+import io
 import json
 import os
+import zipfile
+import zlib
 from pathlib import Path
 
 import cv2
 import numpy as np
 from PIL import Image
 
-from . import C2SError, cleanliness, gen_repair, inpaint, load_json, reference, save_json
+from . import C2SError, cleanliness, gen_repair, inpaint, inside, load_json, mesh, reference, save_json
 from .animation_builder import duration
 from .fusion import SEAM_BAND, fuse, judge
-from .preview import framing, image_to_canvas, slot_frames
+from .preview import framing, image_to_canvas, slot_frames, world_matrices
 from .providers import REPAIR_PROVIDERS
 from .spine_exporter import build_skeleton
 
@@ -29,7 +32,9 @@ MAX_SIDE = 1024  # 計算畫面的最長邊。預覽的 480 在 2000 px 的角�
 
 ALGO = "rings-1 fill-1"  # 露出圈與補圖的演算法版本：改了輸出的程式要改這個字串，快取才不會沿用舊結果
 # 程式本身的指紋（與 pipeline.CODE_ID 同法）：開發中忘了改 ALGO 時，快取也不會沿用舊程式算的結果
-CODE_ID = hashlib.sha256(b"".join(f.read_bytes() for f in sorted(Path(__file__).parent.rglob("*.py")))).hexdigest()[:16]
+# 編譯版的核心是 .pyd：一起算，快取鍵才會隨程式改變（只有 .py 時與原本相同）
+CODE_ID = hashlib.sha256(b"".join(f.read_bytes() for f in sorted(
+    f for pat in ("*.py", "*.pyd") for f in Path(__file__).parent.rglob(pat)))).hexdigest()[:16]
 CACHE_KEEP = 400  # expose/cache/ 只留最近用過的這麼多個檔
 
 
@@ -82,12 +87,19 @@ def _digest(*parts):
     return h.hexdigest()
 
 
-def _cache_get(cache, key, suffix):
+def _cache_get(cache, key, suffix, read):
+    """read(np.load 的結果) 的回傳值；沒有快取或檔案讀不出來（損毀）時 None，損毀的檔案刪掉、重算後重寫。"""
     p = cache / f"{key}{suffix}" if cache else None
     if p is None or not p.is_file():
         return None
+    try:
+        with np.load(io.BytesIO(p.read_bytes())) as z:  # 讀進記憶體：損毀時 np.load 不留開著的檔案，才刪得掉
+            out = read(z)
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error):
+        p.unlink(missing_ok=True)
+        return None
     os.utime(p)  # 最近用過：清理時保留
-    return p
+    return out
 
 
 def _cache_put(cache, key, suffix, write):
@@ -107,27 +119,50 @@ def _savez(path, arrays):
         np.savez(f, **arrays)
 
 
-def _seen(skel, anim, alpha, parts, canvas, origin, scale):
+def _seen(skel, anim, alpha, parts, canvas, origin, scale, roi=None):
     """一段動畫裡每個部件曾經露出（透光 > 127）的像素（圖層座標）。各段動畫取聯集＝全部影格取最大值後再比 127。
-    透光圖只更新部件畫到畫面上的範圍：範圍外變形後的 alpha 恰好是 0，乘 1 不變，結果與整張畫面計算逐位元相同。"""
+    透光圖只更新部件畫到畫面上的範圍：範圍外變形後的 alpha 恰好是 0，乘 1 不變，結果與整張畫面計算逐位元相同。
+    roi：{部件: 圖層座標遮罩}。mesh 部件只取樣這些像素（呼叫者只用到被擋住的範圍；逐三角形取樣比整張仿射慢）。"""
     w, h = canvas
     seen = {n: np.zeros(alpha[n].shape, np.uint8) for n in parts}
+    skin = skel["skins"][0]["attachments"]
+    meshes = {s["name"]: s for s in skel["slots"] if skin[s["name"]][s["attachment"]].get("type") == "mesh"}
+    static = {}  # mesh 圖層像素屬於哪個三角形：只跟網格有關，每段動畫算一次
+    names = [b["name"] for b in skel["bones"]]
     for t in _times(skel["animations"][anim]):
         through = np.full((h, w), 255, np.uint8)  # 這一格的每個畫面像素：前方圖層還讓多少光透過來
-        for _, name, frame in reversed(list(slot_frames(skel, origin, anim, t, scale))):
+        world = world_matrices(skel, anim, t) if meshes else None
+        left = set(seen)
+        for slot, name, frame in reversed(list(slot_frames(skel, origin, anim, t, scale))):
+            if not left:  # 需要的部件都算過了：後面的圖層不會再影響結果
+                break
+            left.discard(name)
             ih, iw = alpha[name].shape
-            m = image_to_canvas(frame, iw, ih)
-            if name in seen:
-                np.maximum(seen[name], cv2.warpAffine(through, m, (iw, ih), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP),
-                           out=seen[name])
-            # 圖層像素 -1～iw（雙線性內插會碰到的範圍）映到畫面上的外框，再放寬 2 px（定點座標的捨入）
-            xs, ys = m @ np.array([[-1, iw, -1, iw], [-1, -1, ih, ih], [1, 1, 1, 1]], np.float64)
+            if slot in meshes:  # 網格變形：逐三角形仿射（tasks 5.6，露出範圍依變形後的覆蓋）
+                att = skin[slot][name]
+                if slot not in static:
+                    static[slot] = (*mesh.layer_index(att, iw, ih, (roi or {}).get(name)), mesh.weighted(att))
+                src, tris, pix, box, parsed = static[slot]
+                dst = mesh.canvas_points(att, meshes[slot]["bone"], world, names, origin, scale, parsed)
+                if name in seen:
+                    np.maximum(seen[name], mesh.to_layer(through, src, dst, tris, pix, box, (ih, iw)), out=seen[name])
+                xs, ys = dst[:, 0], dst[:, 1]
+            else:
+                m = image_to_canvas(frame, iw, ih)
+                if name in seen:
+                    np.maximum(seen[name], cv2.warpAffine(through, m, (iw, ih), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP),
+                               out=seen[name])
+                # 圖層像素 -1～iw（雙線性內插會碰到的範圍）映到畫面上的外框，再放寬 2 px（定點座標的捨入）
+                xs, ys = m @ np.array([[-1, iw, -1, iw], [-1, -1, ih, ih], [1, 1, 1, 1]], np.float64)
             x0, y0 = max(0, int(np.floor(xs.min())) - 2), max(0, int(np.floor(ys.min())) - 2)
             x1, y1 = min(w, int(np.ceil(xs.max())) + 3), min(h, int(np.ceil(ys.max())) + 3)
             if x1 <= x0 or y1 <= y0:
                 continue
-            # 輸出只取到 (x1, y1)：左上原點不變，每個畫面像素的取樣位置與整張畫面變形相同
-            a = cv2.warpAffine(alpha[name], m, (x1, y1), flags=cv2.INTER_LINEAR)[y0:, x0:]
+            if slot in meshes:
+                a = mesh.to_canvas(alpha[name], src, dst, tris, (x0, y0, x1, y1))
+            else:
+                # 輸出只取到 (x1, y1)：左上原點不變，每個畫面像素的取樣位置與整張畫面變形相同
+                a = cv2.warpAffine(alpha[name], m, (x1, y1), flags=cv2.INTER_LINEAR)[y0:, x0:]
             through[y0:y1, x0:x1] = (through[y0:y1, x0:x1] * (1 - a)).astype(np.uint8)
     return {n: s > 127 for n, s in seen.items()}
 
@@ -145,17 +180,55 @@ def rings(skel, layers, hidden, canvas, origin, scale, margin, cache=None):
     seen = {n: np.zeros(hidden[n].shape, bool) for n in parts}
     for anim in skel["animations"]:
         key = _digest(base, anim, skel["animations"][anim])
-        hit = _cache_get(cache, key, ".npz")
-        if hit:
-            with np.load(hit) as z:
-                got = {n: np.unpackbits(z[n], count=hidden[n].size).reshape(hidden[n].shape).astype(bool) for n in parts}
-        else:
-            got = _seen(skel, anim, alpha, parts, canvas, origin, scale)
+        got = _cache_get(cache, key, ".npz",
+                         lambda z: {n: np.unpackbits(z[n], count=hidden[n].size).reshape(hidden[n].shape).astype(bool) for n in parts})
+        if got is None:
+            got = _seen(skel, anim, alpha, parts, canvas, origin, scale, hidden)
             _cache_put(cache, key, ".npz", lambda p: _savez(p, {n: np.packbits(got[n]) for n in parts}))
         for n in parts:
             seen[n] |= got[n]
     raw = {n: s & hidden[n] for n, s in seen.items()}
     return {n: _grow(r, margin) & hidden[n] for n, r in raw.items()}, raw
+
+
+def mesh_gaps(workdir):
+    """Mesh 變形後才露出、圖層卻沒有內容的範圍（唯讀，不改圖層；tasks 5.6）。同一份圖層以 region 輸出時就有的破洞不算（那是 expose 的事）。
+    回傳 {部件: {"px": 像素數, "bbox": [x, y, w, h]（原圖座標）}}；沒有 mesh 或沒有被擋住範圍的紀錄（masks/*.repair.png）時為 {}。"""
+    wd = Path(workdir)
+    meta = load_json(wd / "metadata.json")
+    rig = load_json(wd / "rig.json")
+    if not any("mesh" in a for a in rig["attachments"].values()) or not (wd / "source_rgba.png").exists():
+        return {}
+    skel = build_skeleton(wd, animations=pose_animations(wd))
+    rigid = mesh.region_skeleton(skel, rig)
+    entries = {e["name"]: e for e in meta["parts"] if "file" in e}
+    layers = {n: np.array(Image.open(wd / e["file"]).convert("RGBA")) for n, e in entries.items()}
+    wanted = {}
+    for n, e in entries.items():
+        region = wd / "masks" / f"{n}.repair.png"
+        if region.exists() and e.get("role") != "ground":
+            full = np.zeros(layers[n].shape[:2], bool)
+            crop = (np.array(Image.open(region)) > 0)[e["y"]:e["y"] + full.shape[0], e["x"]:e["x"] + full.shape[1]]
+            full[:crop.shape[0], :crop.shape[1]] = crop
+            wanted[n] = full
+    if not wanted:
+        return {}
+    # shortcut: 設定時的提示用一半解析度（約 4 倍快）；正式的露出範圍與破洞檢查在 expose 以 MAX_SIDE 重算
+    canvas, origin, scale = framing(meta, MAX_SIDE // 2)
+    holes = []
+    for sk in (skel, rigid):  # region 那次的結果不隨 Mesh 設定改變：走快取
+        _, raw = rings(sk, layers, wanted, canvas, origin, scale, 0, wd / "expose" / "cache")
+        holes.append({n: r & (layers[n][..., 3] == 0) & ~allowed_transparency(wd, meta, entries[n], layers[n][..., 3])
+                      for n, r in raw.items()})
+    out = {}
+    for n, h in holes[0].items():
+        new = h & ~holes[1][n]
+        if new.sum() > UNCOVERED_MAX * max(1, (layers[n][..., 3] > 0).sum()):  # 以下是取樣解析度的邊緣誤差
+            ys, xs = np.nonzero(new)
+            e = entries[n]
+            out[n] = {"px": int(new.sum()), "bbox": [int(e["x"] + xs.min()), int(e["y"] + ys.min()),
+                                                    int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)]}
+    return out
 
 
 def pose_animations(wd, anims=None):
@@ -330,10 +403,9 @@ def _fill(c, cache):
     """fill_ring，回傳 (box 範圍內的融合結果或 None, 紀錄)。輸入相同時沿用上次的結果（不再跑補圖模型）；
     來源執行出錯（例如模型逾時）的結果不存，下次重試。"""
     key = _fill_key(c) if cache else None
-    hit = _cache_get(cache, key, ".fill.npz")
+    hit = _cache_get(cache, key, ".fill.npz", lambda z: ((z["got"] if "got" in z else None), json.loads(str(z["trail"]))))
     if hit:
-        with np.load(hit) as z:
-            return (z["got"] if "got" in z else None), json.loads(str(z["trail"]))
+        return hit
     fused, trail = fill_ring(c)
     got = None if fused is None else fused[c["box"]]
     if not any(t["result"] == "fail" and "candidate" not in t for t in trail):
@@ -498,8 +570,9 @@ def expose(workdir, only=None, cache=True):
             if not (same_ring and _same_png(wd / e["file"], layer)):
                 affected.append(name)
             continue
-        Image.fromarray(layer).save(wd / e["file"])
-        state[f"{name}.layer"] = _sha(wd / e["file"])
+        target = inside(wd, e["file"])  # metadata.json 帶來的路徑：寫入前確認仍在專案內（S-02）
+        Image.fromarray(layer).save(target)
+        state[f"{name}.layer"] = _sha(target)
         if name in drafted:  # 品質檢查以這張遮罩量「不可靠的補圖在動畫中露出多少」
             Image.fromarray(ring[name].astype(np.uint8) * 255).save(wd / "repair_masks" / f"{name}.png")
             state[f"{name}.mask"] = _sha(wd / "repair_masks" / f"{name}.png")

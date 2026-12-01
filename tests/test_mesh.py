@@ -303,3 +303,60 @@ def test_official_runtime_loads_mesh(workcopy):
         e = entries[name]
         expect = np.c_[e["x"] + uv[:, 0] * e["w"] - ox, oy - (e["y"] + uv[:, 1] * e["h"])]
         assert np.abs(np.array(m["setup"]).reshape(-1, 2) - expect).max() < 0.05, name
+
+
+def test_exposure_follows_mesh_deformation():
+    """前方部件的上半截跟著子骨骼彎 90°：後方部件原本被擋住的那塊要列入露出；下半截沒動，仍擋著。
+    若把前方部件當成剛性（只跟 b1，b1 不動），就不會有任何露出：這塊露出只有依變形後的覆蓋才算得到。"""
+    from character_to_spine import exposure
+    xs, ys = np.meshgrid(np.arange(0, 41, 10), np.arange(0, 101, 10))
+    img = np.c_[xs.ravel(), ys.ravel()].astype(float)
+    side = 5
+    tris = []
+    for r in range(10):
+        for c in range(4):
+            i = r * side + c
+            tris += [i, i + side, i + 1, i + 1, i + side, i + side + 1]
+    verts = []
+    for x, y in img:
+        wx, wy = x - 20, 100 - y
+        verts += [1, 2, wx, wy - 50, 1] if wy > 50 else [1, 1, wx, wy, 1]
+    skel = {"skeleton": {"spine": "3.8.99"},
+            "bones": [{"name": "root"}, {"name": "b1", "parent": "root"}, {"name": "b2", "parent": "b1", "y": 50}],
+            "slots": [{"name": "back", "bone": "b1", "attachment": "back"}, {"name": "front", "bone": "b1", "attachment": "front"}],
+            "skins": [{"name": "default", "attachments": {
+                "back": {"back": {"y": 50, "width": 120, "height": 120}},
+                "front": {"front": {"type": "mesh", "uvs": (img / [40, 100]).ravel().tolist(), "triangles": tris,
+                                    "vertices": verts, "hull": 4, "width": 40, "height": 100}}}}],
+            "animations": {"bend": {"bones": {"b2": {"rotate": [{"angle": 0}, {"time": 1, "angle": 90}]}}}}}
+    layers = {"back": np.full((120, 120, 4), 255, np.uint8), "front": np.full((100, 40, 4), 255, np.uint8)}
+    hidden = {"back": np.zeros((120, 120), bool), "front": np.zeros((100, 40), bool)}
+    hidden["back"][10:110, 40:80] = True  # 初始姿勢被前方部件擋住的範圍（back 圖層座標）
+    _, raw = exposure.rings(skel, layers, hidden, (200, 200), (100, 150), 1.0, 0)
+    assert raw["back"][12:38, 45:78].all()  # 上半截彎走後露出（彎到 90° 時關節附近被拉長的帶狀三角形另外會擋住 y 80～100）
+    assert not raw["back"][65:105, 45:75].any()  # 下半截仍擋著
+    still = {**skel, "animations": {"still": {"bones": {"b2": {"rotate": [{"angle": 0}, {"time": 1, "angle": 0}]}}}}}
+    _, raw = exposure.rings(still, layers, hidden, (200, 200), (100, 150), 1.0, 0)
+    assert not raw["back"].any()  # 不彎時網格與 region 同位置，完全擋住
+    rigid = json.loads(json.dumps(skel))
+    rigid["skins"][0]["attachments"]["front"]["front"] = {"y": 50, "width": 40, "height": 100}
+    _, raw = exposure.rings(rigid, layers, hidden, (200, 200), (100, 150), 1.0, 0)
+    assert not raw["back"].any()
+
+
+def test_validator_checks_mesh(workcopy):
+    from character_to_spine import save_json, validator
+    wd = workcopy("synth_b")
+    mesh.configure(wd, True, 2000)
+    checks = {c["check"]: c for c in validator.validate(wd, save=False)["checks"]}
+    assert checks["mesh"]["status"] == "PASS", checks["mesh"]
+    assert checks["setup_pose"]["status"] == "PASS", checks["setup_pose"]
+    path = wd / "spine" / "character.json"
+    skel = load_json(path)
+    att = skel["skins"][0]["attachments"]["body"]["body"]
+    att["vertices"][4] = 0.9  # 第一個頂點的第一個權重：權重和不再是 1
+    att["triangles"][:3] = att["triangles"][3:6]  # 重複三角形
+    save_json(path, skel)
+    checks = {c["check"]: c for c in validator.validate(wd, save=False)["checks"]}
+    assert checks["mesh"]["status"] == "FAIL"
+    assert "權重和" in checks["mesh"]["detail"] and "重複三角形" in checks["mesh"]["detail"]
