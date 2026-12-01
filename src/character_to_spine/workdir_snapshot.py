@@ -16,12 +16,13 @@ _NOT_SNAPSHOT = {"history", ".published", ".staging", ".viewer.lock", "viewer_st
 
 
 def outside_overrides(wd):
-    """人工修補圖與補圖紀錄的資料夾在工作目錄外（圖片旁的 <圖名>.overrides/）時回傳它，否則 None（已在 SCOPE 的 overrides/）。"""
+    """人工修補圖與補圖紀錄的資料夾是來源旁的 <圖名>.overrides/ 時回傳它，否則 None（已在 SCOPE 的 overrides/）。
+    來源可以在工作目錄裡面（正式專案的 <工作目錄>/src/）：那裡不在 SCOPE，一樣要快照與還原。"""
     try:
         odir = overrides_dir(wd, load_json(wd / "parts.json"))
     except (OSError, ValueError):
         return None
-    return None if odir.resolve().is_relative_to(wd.resolve()) else odir
+    return None if odir.resolve() == (Path(wd) / "overrides").resolve() else odir
 
 
 def in_scope(wd):

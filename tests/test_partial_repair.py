@@ -7,6 +7,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 from PIL import Image
 
 from character_to_spine import cli, load_json
@@ -236,3 +237,90 @@ def test_replacing_a_part_the_rig_does_not_have_yet_rebuilds_the_rig(tmp_path, m
     assert calls == []
     pipeline._rerig_if_resized(tmp_path, ["new"])
     assert calls == ["p", "idle,happy"]
+
+
+def _polluted_arm(wd, out):
+    """arm_l 的圖層加上後面部件看得見的原圖像素（純度關卡會擋：foreign／overfill）。"""
+    parts = {e["name"]: e for e in load_json(wd / "metadata.json")["parts"] if "file" in e}
+    src = np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))
+    e = parts["arm_l"]
+    full = np.zeros_like(src)
+    lay = np.array(Image.open(wd / e["file"]).convert("RGBA"))
+    full[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]] = lay
+    near = cv2.dilate((full[..., 3] > 0).astype(np.uint8), np.ones((25, 25), np.uint8)) > 0
+    behind = [n for n in parts if parts[n]["z"] < e["z"]]
+    steal = near & np.any([np.array(Image.open(wd / "masks" / f"{n}.visible.png")) > 0 for n in behind], axis=0) & (src[..., 3] == 255)
+    assert steal.sum() > 100
+    full[steal] = src[steal]
+    Image.fromarray(full).save(out)
+    return out
+
+
+def _beside_source(wd, tmp_path, inside=True):
+    """正式專案的配置：parts.json 的來源在 <工作目錄>/src/（inside=False：工作目錄外），人工修補資料夾在來源旁
+    （<圖名>.overrides/），裡面已有一張人工修補圖。"""
+    src = (wd if inside else tmp_path) / "src"
+    src.mkdir()
+    doc = load_json(wd / "parts.json")
+    doc["source"] = str(src / "synth_a.parts.json")
+    (src / "synth_a.parts.json").write_text(json.dumps(doc), encoding="utf-8")
+    (wd / "parts.json").write_text(json.dumps(doc), encoding="utf-8")  # 後寫：工作目錄的複本不比來源舊
+    assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={_green(wd, tmp_path / 'first.png')}"]) == 0
+    odir = next(src.glob("*.overrides"))
+    assert _sha(odir / "arm_l.png") == _sha(tmp_path / "first.png")
+    return odir
+
+
+def _tree(d):
+    return {p.relative_to(d).as_posix(): p.read_bytes() for p in d.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("inside", [True, False])
+def test_blocked_cli_replace_leaves_the_overrides_beside_the_source_untouched(workcopy, monkeypatch, tmp_path, capsys, inside):
+    """f_final 重現：被純度關卡擋下的替換圖留在來源旁的 overrides，之後重新產生會讀到它。擋下後 overrides 與工作目錄都要和呼叫前一樣。"""
+    monkeypatch.chdir(tmp_path)
+    wd = workcopy("synth_a")
+    odir = _beside_source(wd, tmp_path, inside)
+    kept = lambda: {k: v for k, v in _all_files(wd).items() if not k.startswith(("candidates/", "expose/cache/"))}  # 不在交易範圍
+    overrides, published = _tree(odir), kept()
+    capsys.readouterr()
+    assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={_polluted_arm(wd, tmp_path / 'polluted.png')}"]) != 0
+    assert json.loads(capsys.readouterr().out)["status"] == "BLOCKED"
+    assert _tree(odir) == overrides
+    assert kept() == published
+
+
+def test_blocked_service_replace_leaves_the_overrides_beside_the_source_untouched(workcopy, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "unchanged"})
+    wd = workcopy("synth_a")
+    odir = _beside_source(wd, tmp_path)
+    overrides = _tree(odir)
+    r = service.replace_part(wd, "arm_l", _polluted_arm(wd, tmp_path / "polluted.png"))
+    assert r["status"] == "BLOCKED", r
+    assert _tree(odir) == overrides
+
+
+def test_successful_replace_updates_the_overrides_beside_the_source(workcopy, monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    wd = workcopy("synth_a")
+    odir = _beside_source(wd, tmp_path)
+    im = Image.open(tmp_path / "first.png")
+    im.putpixel((im.width // 2 + 1, im.height // 2), (0, 255, 0, 255))
+    im.save(tmp_path / "second.png")
+    assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={tmp_path / 'second.png'}"]) == 0
+    assert _sha(odir / "arm_l.png") == _sha(tmp_path / "second.png")
+    assert _sha(odir / "arm_l.png.bak") == _sha(tmp_path / "first.png")  # 上一張人工修補圖留作備份
+
+
+def test_replace_that_fails_midway_before_any_exposure_leaves_the_overrides_untouched(workcopy, monkeypatch, tmp_path, capsys):
+    """還沒裁過露出圈的專案（整體 prepare）：替換圖寫進 overrides 之後的步驟失敗，overrides 也要回到呼叫前。"""
+    from character_to_spine import image_processor
+    monkeypatch.chdir(tmp_path)
+    wd = workcopy("synth_a")
+    odir = _beside_source(wd, tmp_path)
+    (wd / "expose" / "state.json").unlink()
+    overrides = _tree(odir)
+    monkeypatch.setattr(image_processor, "write_reports", lambda wd: (_ for _ in ()).throw(RuntimeError("中途失敗")))
+    assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={_green(wd, tmp_path / 'g2.png')}"]) == 1
+    assert _tree(odir) == overrides
