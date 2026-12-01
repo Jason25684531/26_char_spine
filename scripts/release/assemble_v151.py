@@ -25,6 +25,8 @@ TEXT = {".json", ".md", ".txt", ".atlas", ".csv", ".log"}
 DATA = ("parts.json", "rig.json", "animations.json", "metadata.json", "tuning.json", "validation_report.json", "export_report.json",
         "defects.json", "repair_history.json", "quality/quality_report.json")
 missing = []
+_stale = ACC / "viewer" / "stale.json"  # [[角色, 動畫], …]：Viewer 擷取與兩位審查之後又改過的段落
+STALE = json.loads(_stale.read_text(encoding="utf-8")) if _stale.exists() else []
 
 
 def clean(text):
@@ -62,7 +64,7 @@ def character(group, name, out, art):
     for anim in sorted(p.name for p in (ACC / "viewer" / name).iterdir() if p.is_dir()) if (ACC / "viewer" / name).is_dir() else []:
         v, e = ACC / "viewer" / name / anim, dst / "evidence" / anim
         for f in ("contact_sheet.png", "zoom_upper_2x.png", f"{anim}_viewer_capture_loop.gif", "before_after_v150_viewer.png"):
-            if (v / f).exists():
+            if (v / f).exists() and [name, anim] not in STALE:  # 擷取之後動畫又改過：舊的 Viewer 畫面不代表現在的成果
                 put(v / f, e / ("viewer_" + f if not f.startswith(anim) else f))
         r = art / "final" / name / anim
         for f in ("sheet_dark.png", "sheet_light.png", f"{anim}_loop.gif"):
@@ -95,6 +97,10 @@ def qa_matrix():
             rv = reviews[k].get(key)
             row[f"review_{k}"] = rv["verdict"] if rv else "NOT_TESTED"
             row[f"review_{k}_defects"] = [f"{d.get('where')}：{d.get('what')}" for d in (rv or {}).get("defects", [])]
+        if list(key) in STALE:
+            row.update(viewer_playback="NOT_TESTED", viewer_took_focus=None, review_A_previous=row["review_A"],
+                       review_B_previous=row["review_B"], review_A="NOT_TESTED", review_B="NOT_TESTED",
+                       note="這段動畫在 Viewer 擷取與美術審查之後改過；check／一致性以角色資料夾 evidence/ 的檔案為準，審查結論是改之前的")
         rows.append(row)
     return {"code": (fv or {}).get("code"), "rows": rows}
 
