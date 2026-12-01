@@ -59,7 +59,7 @@ def _safe(fn):
     def wrap(*a, **k):
         try:
             return fn(*a, **k)
-        except _Busy as e:
+        except (_Busy, ProjectBusy) as e:  # ProjectBusy：Viewer 同步鎖（spine/.viewer.lock）被占用
             return {"status": "BLOCKED", "message": str(e) or BUSY, "next": "等目前的工作完成後再試"}
         except NeedsInput as e:
             return {"status": "needs_input", "message": str(e), "next": "依訊息補上資料後再執行"}
@@ -972,6 +972,13 @@ PART_WORDS = {"head": "頭", "hair": "頭髮", "bang": "瀏海", "face": "臉", 
               "cape": "披風", "weapon": "武器", "staff": "法杖", "shadow": "影子"}
 _PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\)[^\s：；，。（）「」'\"]*")  # shortcut: 路徑含空白時只截到空白前；遇到再改
 _EXC = re.compile(r"\b(?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception)\b:?\s*")
+_BUSY_RAW = re.compile(r"[^；。，]*正被另一個程序使用（([^）]*)）[^；。]*")  # 核心 exclusive() 的 ProjectBusy 訊息
+
+
+def _busy(m):
+    who = m.group(1)  # 鎖檔內容：「PID 1234：c2s update」「PID 1234：Assistant」或只有 PID
+    kind = "（另一個 Assistant 視窗）" if "Assistant" in who else "（命令列或 AI Agent 的工作）" if "c2s" in who else ""
+    return f"另一個程式正在處理這個角色{kind}，請等它完成後再試"
 
 
 def part_label(name):
@@ -988,7 +995,8 @@ def _code(code):
 
 def plain(text):
     """主畫面的最後一道防線：去掉含命令列指令或 Traceback 的子句，路徑只留檔名，去掉例外名稱，檢查代號換成白話。"""
-    clauses = re.split(r"(?<=[；。，\n])", str(text or ""))
+    text = _BUSY_RAW.sub(_busy, str(text or ""))
+    clauses = re.split(r"(?<=[；。，\n])", text)
     text = "".join(c for c in clauses if "c2s " not in c and "Traceback" not in c).rstrip("；，、 \n")
     text = _PATH.sub(lambda m: Path(m.group(0).rstrip("\\/")).name or m.group(0), text)
     text = _EXC.sub("", text)

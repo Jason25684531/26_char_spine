@@ -1,4 +1,5 @@
 """Assistant 介面：service／agent 以假物件替換，只驗證 UI 看得到的行為（不跑核心運算）。"""
+import json
 import os
 import re
 import threading
@@ -496,6 +497,64 @@ def test_main_window_never_shows_commands_paths_or_exception_names(win, monkeypa
     assert not [t for t in texts if FORBIDDEN.search(t)], [t for t in texts if FORBIDDEN.search(t)]
     assert "未預期" in win.labelError.text() and "Traceback" in win.textLog.toPlainText()  # 細節在進階紀錄
     assert win.textLog.isHidden() and "進階紀錄" in win.btnLog.text()  # 預設收合
+
+
+def _service_results(monkeypatch, tmp_path):
+    """真的 service 函式在缺工具、專案被占用、生成有未通過項目、品質檢查受限時回傳的結果（核心的部分換成固定的原始訊息）。"""
+    import threading
+    from character_to_spine import exclusive, project_lock, seethrough
+    from character_to_spine.viewer_bridge import INSTALL_HINT
+    wd = tmp_path / "角色"
+    (wd / "spine").mkdir(parents=True)
+    out = []
+    monkeypatch.setattr(service.viewer_bridge, "detect", lambda env=None: {"java": None, "jar": None})
+    out.append(service.viewer_open(wd))  # 缺 Java／Viewer
+    viewer_bad = {"status": "BLOCKED", "detail": "暫存輸出沒有通過驗證，沒有發佈任何檔案；Viewer 仍顯示上一個版本"}
+    out.append(service._result({"export": {"status": "ok"}, "viewer": viewer_bad}, "已套用參數"))  # 套用參數時缺工具
+    for lock, fn in ((lambda: project_lock(wd, "c2s update"), service.viewer_open),
+                     (lambda: project_lock(wd, "Assistant"), service.viewer_open),
+                     (lambda: exclusive(wd / "spine" / ".viewer.lock", "Viewer 同步"), service.restore)):
+        with lock():  # 另一個執行緒持有（跨行程同樣的訊息，見 test_project_lock.py）
+            t = threading.Thread(target=lambda: out.append(fn(wd)))
+            t.start()
+            t.join()
+    raw = INSTALL_HINT.format(what="Java")
+    checks = [{"check": "seams", "status": "FAIL",
+               "detail": "沿部件交界出現細縫：arm_l+body=0.1977（門檻 0.15，happy t=1.08s，quality/seams/happy.png）"},
+              {"check": "spine_import", "status": "BLOCKED", "detail": "偵測到的是 Spine 試用版（Launcher 4.3.08）的 CLI"},
+              {"check": "animations", "status": "PASS"}]
+    (wd / "validation_report.json").write_text(json.dumps({"checks": checks}, ensure_ascii=False), encoding="utf-8")
+    (wd / "parts.json").write_text("{}", encoding="utf-8")
+    img = tmp_path / "a.png"
+    img.write_bytes(b"")
+    engines = []
+
+    def run(image, motions, workdir, engine, **k):
+        engines.append(engine)
+        if engine == "auto":
+            raise seethrough.ResourceShort("可用記憶體不足：實體 1630 MB，commit 5144 MB（需要 4000 MB）")
+        return {"status": "BLOCKED", "steps": {}}
+    monkeypatch.setattr(service.pipeline, "run", run)
+    out.append(service.generate(wd, image=img, viewer=False))  # 生成：只有圖層沒有 spine/ → 生成失敗
+    (wd / "spine" / "character.json").write_text("{}", encoding="utf-8")
+    out.append(service.generate(wd, image=img, viewer=False))  # 生成：可預覽，但有未通過項目
+    monkeypatch.setattr(service, "validate", lambda wd, save=False: {"checks": checks})
+    monkeypatch.setattr(service, "quality_check", lambda wd, parts=None, motions=None: {
+        "mode": "full", "anomalies": [], "seams": {"found": []}, "defects": []})
+    monkeypatch.setattr(service.viewer_bridge, "validate", lambda wd: {"checks": {
+        "viewer": {"status": "BLOCKED", "detail": raw}, "runtime_parse": {"status": "BLOCKED", "detail": "找不到 Java（設定 C2S_JAVA）"}}})
+    out.append(service.check(wd))  # 品質檢查：缺工具＋未通過
+    return out
+
+
+def test_busy_project_says_who_in_plain_words(win, monkeypatch, tmp_path):
+    cli, assistant, viewer = _service_results(monkeypatch, tmp_path)[2:5]
+    win._show_result(cli)
+    assert "命令列或 AI Agent" in win.labelError.text() and "完成後再試" in win.labelError.text(), win.labelError.text()
+    win._show_result(assistant)
+    assert "Assistant" in win.labelError.text()
+    win._show_result(viewer)
+    assert viewer["status"] == "BLOCKED" and "另一個程式正在處理這個角色" in win.labelError.text()
 
 
 def test_check_suggestions_point_at_buttons_that_exist(win):
