@@ -26,6 +26,18 @@ PySide6 的 wheel 沒有附 Qt 內部第三方元件的聲明檔，`Qt-third-par
 - Portions of this software are copyright © 2026 The FreeType Project (www.freetype.org).  All rights reserved.（本軟體部分基於 FreeType Team 的成果，FreeType 2.14.3）
 - This software is based in part on the work of the Independent JPEG Group.（libjpeg-turbo 3.2.0，用在 Qt 的 JPEG 與 TIFF 外掛）
 
+## 建置期相依（不隨產品散布）
+
+下列工具只在建置機上使用，**不**包含在安裝包、可攜版或 Skill 中，產物裡也沒有它們的程式碼。
+
+| 元件 | 版本 | 授權 | 用途 | 來源 |
+|---|---|---|---|---|
+| Cython | 3.3.2 | Apache-2.0 | 把 `character_to_spine` 專有核心編成原生 `.pyd`（`scripts/release/build_core.py`） | PyPI `Cython`（https://pypi.org/project/Cython/） |
+| PyInstaller | 建置機安裝版本 | GPLv2＋散布例外（bootloader 隨產品，見下方隨包清單） | 打包 APP 與 CLI onedir | PyPI `pyinstaller` |
+| MSVC Build Tools（VS 2022） | 14.4x | Microsoft 專有（免費） | Cython 產生的 C 以 `cl.exe` 編成 `.pyd` | Microsoft 官方 |
+
+Cython 產生的 `.c` 與編譯中間檔只在建置機，`build_core.py` 編完即刪除；發布包稽核（`scripts/release/audit_package.py`）會確認產物不含 `.c`、`.pdb` 與專有核心的 `.py`／`.pyc`。
+
 ## 不隨包散布、由使用者自行取得的元件
 
 安裝包與 Skill 安裝包都**不含**下列元件。需要時由使用者在自己的電腦上，從官方網址下載並核對 SHA-256（Assistant 的「環境設定」或 Skill 的 `install.ps1`）。

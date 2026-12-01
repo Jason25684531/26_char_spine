@@ -56,5 +56,24 @@ Name: "{autodesktop}\Character-to-Spine Assistant"; Filename: "{app}\Character-t
 [Run]
 Filename: "{app}\Character-to-Spine-Assistant.exe"; WorkingDir: "{userdocs}\Character-to-Spine"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
 
-; 解除安裝只移除 [Files] 裝進 {app} 的檔案與捷徑；%APPDATA%\character-to-spine、
-; %LOCALAPPDATA%\character-to-spine、文件\Character-to-Spine 與使用者的專案資料夾都不在此列，刻意不寫 [UninstallDelete]。
+; 解除安裝移除 [Files] 裝進 {app} 的檔案、捷徑與下方登記的 cli.json；%APPDATA%\character-to-spine、
+; %LOCALAPPDATA%\character-to-spine 的其餘內容、文件\Character-to-Spine 與使用者的專案資料夾刻意保留。
+
+[UninstallDelete]
+; CLI 登記檔由本安裝程式建立，解除安裝時移除（使用者的其他資料不動）
+Type: files; Name: "{localappdata}\character-to-spine\cli.json"
+
+[Code]
+// 安裝後把 c2s.exe 的位置寫到 %LOCALAPPDATA%\character-to-spine\cli.json，供 D 線的輕量 Skill 讀取
+procedure CurStepChanged(CurStep: TSetupStep);
+var Dir, CliPath: string;
+begin
+  if CurStep = ssPostInstall then begin
+    Dir := ExpandConstant('{localappdata}\character-to-spine');
+    ForceDirectories(Dir);
+    CliPath := ExpandConstant('{app}\c2s.exe');
+    StringChangeEx(CliPath, '\', '\\', True);  // JSON 字串需跳脫反斜線
+    SaveStringToFile(Dir + '\cli.json',
+      '{"cli": "' + CliPath + '", "version": "{#AppVersion}"}', False);
+  end;
+end;

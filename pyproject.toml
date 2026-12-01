@@ -12,6 +12,8 @@ dependencies = ["numpy", "Pillow", "opencv-python"]
 [project.optional-dependencies]
 dev = ["pytest"]
 assistant = ["PySide6-Essentials"]
+# 建置期相依（不隨產品散布）：Cython 把核心編成 .pyd（scripts/release/build_core.py），PyInstaller 打包
+build = ["Cython>=3,<4", "pyinstaller"]
 
 [project.scripts]
 c2s = "character_to_spine.cli:main"
