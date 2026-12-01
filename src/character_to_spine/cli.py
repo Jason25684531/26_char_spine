@@ -193,10 +193,12 @@ def _dispatch(a, wd):
             gen_repair.rollback(wd, a.rollback)
         replace = dict(r.split("=", 1) for r in a.replace)
         partial = replace and not gen and (wd / "expose" / "state.json").exists()  # 已裁過露出圈：只換指定部件，並接著輸出
-        if not partial:
+        if not replace:
             return prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
-        with restore_on_error(wd):  # 換圖、露出圈、輸出任何一步失敗：與 Assistant 的替換部件同一套還原
+        with restore_on_error(wd):  # 換圖、露出圈、輸出任何一步失敗：與 Assistant 的替換部件同一套還原（含來源旁的 overrides）
             out = prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
+            if not partial:
+                return out
             return {**out, **pipeline.expose_part(wd, list(replace), a.expand, quality=a.quality), "export": export(wd)}
     if a.command == "review":
         out = gen_repair.review(wd, a.part, a.verdict, a.note, a.by)
