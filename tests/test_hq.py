@@ -84,9 +84,11 @@ def _dirty_back():
 
 @pytest.fixture
 def no_migan(monkeypatch):
+    """只留 See-through 與匯入兩個來源，結果由測試準備的候選決定。"""
     def unavailable(*a):
-        raise hq.Unavailable("測試：沒有 MI-GAN")
+        raise hq.Unavailable("測試：關掉本機補圖")
     monkeypatch.setattr(hq, "_migan", unavailable)
+    monkeypatch.setattr(hq, "_texture", unavailable)
 
 
 def _sha(p):
@@ -203,5 +205,5 @@ def test_every_repaired_part_has_range_source_candidate_and_a_coverage_map(tmp_p
     r = hq.reconstruct(wd)
     rec = r["parts"]["back"]["repaired"]
     assert rec["px"] == int((full_back & front).sum()) and rec["bbox"] and rec["source"] == "seethrough" and rec["candidate"]
-    assert (wd / "hq" / "coverage.png").exists() and (wd / "hq" / "contour" / "back.png").exists()
+    assert (wd / "hq" / "coverage.png").exists() and (wd / "masks" / "back.outline.png").exists()
     assert json.loads((wd / "hq" / "report.json").read_text(encoding="utf-8"))["quality"] == "high"

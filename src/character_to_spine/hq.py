@@ -4,7 +4,7 @@
 輸入都是 prepare 寫出的檔案：source_rgba.png、metadata.json、masks/（visible／amodal／repair／unknown）、
 seethrough_candidates/，外部候選放在 hq/import/<部件>*.png（人工提供，不是自動生成）。
 輸出：layers/ 與 metadata.json 的部件紀錄、masks/ 同步、hq/report.json、hq/coverage.png（補圖範圍圖）、
-hq/contour/<部件>.png（編輯安全範圍）、hq/candidates/（每個試過的候選，供比較）。
+masks/<部件>.outline.png（完整部件輪廓＝編輯安全範圍）、hq/candidates/（每個試過的候選，供比較）。
 """
 import re
 import shutil
@@ -194,8 +194,21 @@ def _migan(rgba, vis, fill):
     return cand
 
 
+def _texture(rgba, vis, fill):
+    """只用這個部件自己看得見的像素逐塊合成：顏色都來自自己，不會帶進別的部件。實測 MI-GAN 在身體、裙子的大片被遮區
+    補出橘色色塊與方格雜點，被純度檢查擋下後由這一層接手。"""
+    rgb = material.resynthesize(rgba[..., :3], fill, vis & (rgba[..., 3] > 200))
+    if rgb is None:
+        raise Unavailable("看得見的像素太少，無法合成紋理")
+    cand = np.zeros_like(rgba)
+    cand[..., :3] = rgb
+    cand[..., 3] = (fill | vis) * 255
+    return cand
+
+
 def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, imports, cand_dir=None):
-    """候選階梯（D8-3）：原圖像素重建 → See-through → MI-GAN → 本機生成式 → 匯入的外部候選（人工提供）。
+    """候選階梯（D8-3）：看得見的部分一律是原圖像素；被遮區依序試 See-through → MI-GAN → 自己的紋理合成 → 本機生成式
+    → 匯入的外部候選（人工提供）。
     第一個通過的採用，之後的不啟動。回傳 (採用的 {source, candidate, rgb} 或 None, 嘗試紀錄)。"""
     def see():
         if not st:
@@ -205,6 +218,9 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
 
     def migan():
         yield "MI-GAN", _migan(rgba, vis, fill)
+
+    def texture():
+        yield "自己看得見的紋理合成", _texture(rgba, vis, fill)
 
     def generative():
         raise Unavailable("沒有安裝本機生成式補圖模型")
@@ -226,7 +242,8 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
             yield f"{Path(path).name}（人工提供）", fused
 
     trail = []
-    for source, produce in (("seethrough", see), ("migan", migan), ("local_generative", generative), ("imported", imported)):
+    for source, produce in (("seethrough", see), ("migan", migan), ("texture", texture), ("local_generative", generative),
+                            ("imported", imported)):
         try:
             for i, (label, cand) in enumerate(produce()):
                 if isinstance(cand, Exception):
@@ -399,7 +416,6 @@ def _publish(wd, meta, entries, rgba, out_layers, contours, fills, vis, report):
     """全部算完才寫：圖層、metadata、masks/、範圍圖、報告。外框變了的部件回傳，呼叫端要重建骨架。"""
     hq = wd / "hq"
     hq.mkdir(exist_ok=True)
-    (hq / "contour").mkdir(exist_ok=True)
     resized = []
     for n, layer in out_layers.items():
         e = entries[n]
@@ -414,7 +430,7 @@ def _publish(wd, meta, entries, rgba, out_layers, contours, fills, vis, report):
         # 圖層由原圖可見像素與採用的候選重建；來源以 hq 紀錄為準，不再是先前採用的補圖或人工修補圖
         e.update(x=x, y=y, w=w, h=h, quality="high", hq=rec, status="auto_repaired", reason=None,
                  repair_reliable=rec["status"] == "pass", repair_source=f"hq/report.json#{(rec['adopted'] or {}).get('id')}")
-        Image.fromarray(contours[n].astype(np.uint8) * 255).save(hq / "contour" / f"{n}.png")
+        Image.fromarray(contours[n].astype(np.uint8) * 255).save(wd / "masks" / f"{n}.outline.png")  # 完整部件輪廓＝編輯安全範圍
         Image.fromarray(np.where(vis[n], rgba[..., 3], 0).astype(np.uint8)).save(wd / "masks" / f"{n}.visible.png")
         req, spec = fills[n]
         Image.fromarray(((req | spec) * 255).astype(np.uint8)).save(wd / "masks" / f"{n}.repair.png")
