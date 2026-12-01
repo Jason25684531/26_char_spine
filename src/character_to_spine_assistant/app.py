@@ -1264,7 +1264,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _after_export(self, result):
         path = result.get("path")
-        if _ok(result) and path and self._ask("匯出完成", f"角色資產已匯出到：\n{path}", "開啟資料夾", "關閉"):
+        note = f"\n\n{result['note']}" if result.get("note") else ""
+        if _ok(result) and path and self._ask("匯出完成", f"角色資產已匯出到：\n{path}{note}", "開啟資料夾", "關閉"):
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
 
     def replace_part(self):

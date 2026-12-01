@@ -772,6 +772,13 @@ def test_export_shows_folder_and_offers_to_open_it(win, monkeypatch, tmp_path):
     assert wait(lambda: win.job is None and asked)
     assert str(tmp_path / "project") in asked[0][0] and asked[0][1] == "開啟資料夾"
     assert opened and Path(opened[0]) == tmp_path / "project"
+    note = "資料夾裡原本就有、不是交付產生的 1 個檔案沒有動：a.spine"
+    monkeypatch.setattr(service, "export_assets", lambda wd, dest: {"status": "ok", "message": f"已匯出；{note}", "note": note,
+                                                                     "path": str(tmp_path / "project"), "files": []})
+    asked.clear()
+    win.btnExport.click()
+    assert wait(lambda: win.job is None and asked)
+    assert note in asked[0][0]  # 完成視窗說出美術自己放的檔案沒被動
 
 
 def test_every_non_ai_feature_works_without_any_agent(win, calls, monkeypatch, tmp_path):

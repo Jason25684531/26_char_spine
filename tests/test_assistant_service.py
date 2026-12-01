@@ -135,6 +135,23 @@ def test_export_assets_copies_delivery_only(workcopy, tmp_path):
     assert not any("history" in f or "viewer_state" in f or ".staging" in f for f in files)
 
 
+@pytest.mark.parametrize("core", [
+    {"status": "ok", "path": "D:/交付/a", "files": ["spine/character.json"], "kept": ["a.spine"],
+     "message": "資料夾裡原本就有、不是交付產生的 1 個檔案沒有動：a.spine"},
+    {"status": "ok", "path": "D:/交付/a", "files": ["spine/character.json"], "kept": ["a.spine"]},  # 只有 kept
+    {"status": "ok", "path": "D:/交付/a", "files": ["spine/character.json"]}])  # 舊版核心：沒有 kept
+def test_export_assets_tells_which_own_files_were_left_alone(monkeypatch, tmp_path, core):
+    (tmp_path / "spine").mkdir()
+    (tmp_path / "spine" / "character.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(service, "deliver", lambda wd, out: core)
+    r = service.export_assets(tmp_path, tmp_path / "out")
+    assert r["status"] == "ok" and r["path"] == core["path"]
+    if core.get("kept"):
+        assert "a.spine" in r["note"] and "沒有動" in r["note"] and r["note"] in r["message"], r
+    else:
+        assert r["note"] == "" and r["message"] == "已匯出到 D:/交付/a", r
+
+
 def test_environment_adds_output_check(monkeypatch, tmp_path):
     monkeypatch.setattr(service, "doctor", lambda: [{"name": "Python", "status": "PASS", "detail": "", "fix": ""}])
     checks = service.environment(tmp_path)
