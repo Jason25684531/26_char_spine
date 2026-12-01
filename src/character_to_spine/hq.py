@@ -33,9 +33,22 @@ FLAT_MIN = 4.0        # 看得見的像素本身梯度低於這個值（純色�
 NEAR = 48             # 「旁邊」：離補圖區這個距離內（px）
 REVIEW_PX = 50         # 只有一個來源判定是別的部件的像素超過這個數：部件待複核
 CLOUD_PURPOSE = "image_generation"
-# 上一輪兩位審查者的判定：head／body 角色用自身紋理合成補的 8 個部件全數變差（拼貼，量不到）；這些角色的缺口不用這一階
-NO_TEXTURE_ROLES = ("head", "body")
-NO_TEXTURE_BASIS = "v1.5.1 審查（review_A_after／review_B_after）：head／body 角色用自身紋理合成的 8 個部件全數判變差"
+# 生成式候選只用在剛體道具與頭／身體後方的背層：v1.5.1 審查 head／body 用紋理合成的 8 個部件全數變差，v1.5.2 先導 arm_r 補圖變差
+GENERATIVE_BASIS = "v1.5.1 審查 head／body 紋理合成 8/8 變差；v1.5.2 先導目視 guitar、hair_back 變好，arm_r 變差"
+
+
+def generative_roles(entries):
+    """{部件: {allowed, role, reason}}：角色依 parts／rig 模板的 role（沒填用 rig_builder.default_role）。
+    允許：prop（剛體道具）；hair 而且 z 在所有 head／body 之下（背層）。其他角色的缺口維持重建前並列入人工補畫。"""
+    role = {n: e.get("role") or default_role(n) for n, e in entries.items()}
+    front_z = [e["z"] for n, e in entries.items() if role[n] in ("head", "body")]
+    out = {}
+    for n, e in entries.items():
+        back = role[n] == "hair" and all(e["z"] < z for z in front_z)
+        ok = role[n] == "prop" or back
+        out[n] = {"allowed": ok, "role": role[n], "reason": "剛體道具" if role[n] == "prop" else
+                  "背層（hair，z 在 head／body 之下）" if back else "不在允許清單（剛體道具、背層）"}
+    return out
 
 
 class Unavailable(Exception):
@@ -132,24 +145,47 @@ def refine_owner(rgba, vis, z, st):
     return new, moves, {n: px for n, px in review.items() if px}
 
 
-def _keep_floating_moves(before, after):
-    """歸屬精修搬進來的像素在新部件裡自成一塊、又小於主體的 FRAGMENT_FRAC（零星碎點）：撤回，留在原本的部件。
-    v1.5.2 先導角色實測：搬移留下的 1～5 px 碎點是 c2s check 多出的 fragment 的主要來源。回傳 (新 vis, {部件: 撤回 px})。"""
+def _small(mask):
+    """mask 的連通區塊中小於主塊 FRAGMENT_FRAC 的（碎點）：[(區塊遮罩)]。"""
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    if n <= 2:
+        return []
+    main = stats[1:, cv2.CC_STAT_AREA].max()
+    return [lab == c for c in range(1, n) if stats[c, cv2.CC_STAT_AREA] < FRAGMENT_FRAC * main]
+
+
+def _settle_moves(before, after, allowed):
+    """歸屬精修的搬移哪些撤回（像素回到原本的部件）。回傳 (新 vis, {撤回的接收部件: px})：
+    - 不在允許清單的部件不接收搬入的像素（v1.5.2 先導：arm_r 多出吉他邊飾與花葉碎屑）
+    - 原部件被搬走一圈、剩下的原圖像素成了碎點：撤回碰到它的那塊搬移
+    - 搬進來在新部件裡自成碎點（先導角色實測：c2s check 多出的 1～5 px fragment 多數是這種）"""
     out = {n: m.copy() for n, m in after.items()}
     reverted = {}
-    for q, m in after.items():
-        n, lab, stats, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=8)
-        if n <= 2:
-            continue
-        main = stats[1:, cv2.CC_STAT_AREA].max()
-        for c in range(1, n):
-            blob = lab == c
-            if stats[c, cv2.CC_STAT_AREA] >= FRAGMENT_FRAC * main or (blob & before[q]).any():
+
+    def give_back(blob, q):
+        out[q] &= ~blob
+        for p, b in before.items():
+            out[p] |= blob & b
+        reverted[q] = reverted.get(q, 0) + int(blob.sum())
+    for q in out:
+        if q not in allowed and (out[q] & ~before[q]).any():
+            give_back(out[q] & ~before[q], q)
+    k = np.ones((3, 3), np.uint8)
+    for p in out:
+        for speck in _small(out[p]):
+            if (speck & ~before[p]).any():
                 continue
-            out[q] &= ~blob
-            for p, b in before.items():
-                out[p] |= blob & b
-            reverted[q] = reverted.get(q, 0) + int(blob.sum())
+            ring = cv2.dilate(speck.astype(np.uint8), k).astype(bool)
+            gone = before[p] & ~out[p]
+            n, lab = cv2.connectedComponents(gone.astype(np.uint8), connectivity=8)
+            for c in set(np.unique(lab[ring & gone])) - {0}:
+                for q in out:
+                    if q != p and ((lab == c) & out[q]).any():
+                        give_back((lab == c) & out[q], q)
+    for q in out:
+        for blob in _small(out[q]):
+            if not (blob & before[q]).any():
+                give_back(blob, q)
     return out, reverted
 
 
@@ -273,23 +309,28 @@ def _texture(rgba, vis, fill):
     return cand
 
 
-def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, imports, before, cand_dir=None, texture_ok=True):
+def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, imports, before, cand_dir=None, generative_ok=True):
     """逐區域的候選階梯（D4）：fill 的每個連通區域（缺口）各自選來源。重建前的內容是每個缺口的基準：
     它在該區通過檢查就保留（候選不可能嚴格更好）；否則依序試 See-through → MI-GAN → 自己的紋理合成 → 本機生成式
     → 匯入的外部候選（人工提供），該區採用第一個通過的。全部不通過的缺口維持重建前並列入人工補畫，不影響其他缺口。
     每個缺口都定了，之後的來源不啟動。回傳 (缺口清單, 嘗試紀錄)；缺口：{mask, px, bbox, result, source, candidate, id, rgb, alpha}。"""
+    def closed():
+        if not generative_ok:
+            raise Unavailable(f"部件角色不在生成式候選的允許清單（{GENERATIVE_BASIS}）")
+
     def see():
+        closed()
         if not st:
             raise Unavailable("See-through 沒有這個部件的候選")
         for strategy, seed, c in st:
             yield f"{strategy} seed {seed}", c
 
     def migan():
+        closed()
         yield "MI-GAN", _migan(rgba, vis, fill)
 
     def texture():
-        if not texture_ok:
-            raise Unavailable(f"部件角色是 {'／'.join(NO_TEXTURE_ROLES)}，不用自身紋理合成（{NO_TEXTURE_BASIS}）")
+        closed()
         yield "自己看得見的紋理合成", _texture(rgba, vis, fill)
 
     def generative():
@@ -432,9 +473,10 @@ def reconstruct(workdir, imports=None):
     unknown = _read_mask(masks / "unknown.png")
     unknown = unknown if unknown is not None else np.zeros(fg.shape, bool)
     st = seethrough_candidates(wd, names)
+    gen = generative_roles({n: entries[n] for n in names})
     vis0 = vis
     vis, moves, review = refine_owner(rgba, vis, z, st)
-    vis, reverted = _keep_floating_moves(vis0, vis)
+    vis, reverted = _settle_moves(vis0, vis, {n for n in names if gen[n]["allowed"]})
     owner_of = np.full(fg.shape, None, object)
     zown = np.full(fg.shape, -10 ** 9, np.int64)
     for n in names:
@@ -450,7 +492,7 @@ def reconstruct(workdir, imports=None):
     cand_root = wd / "hq" / "candidates"
     shutil.rmtree(cand_root, ignore_errors=True)
     report = {"quality": "high", "cloud": cloud_gate(prov), "ownership_moves": moves, "reverted_moves": reverted, "parts": {},
-              "no_texture_roles": {"roles": list(NO_TEXTURE_ROLES), "basis": NO_TEXTURE_BASIS}}
+              "generative_roles": {"rule": "只用在剛體道具（prop）與背層（hair 且 z 在 head／body 之下）", "basis": GENERATIVE_BASIS}}
     out_layers, contours, fills = {}, {}, {}
     for n in names:
         e = entries[n]
@@ -462,7 +504,7 @@ def reconstruct(workdir, imports=None):
         r = regions(fg, vis[n], am, rep if rep is not None else np.zeros(fg.shape, bool), unknown, zown, z[n])
         fill = r["required"] | r["speculative"]
         rec = {"regions": {k: int(r[k].sum()) for k in ("visible", "required", "speculative", "legal_transparent")},
-               "full_contour": am is not None, "review_px": review.get(n, 0)}
+               "full_contour": am is not None, "review_px": review.get(n, 0), "generative": gen[n]}
         before = np.zeros_like(rgba)  # 重建前已發布的圖層（畫布座標）：每個缺口的基準
         if (wd / e["file"]).exists():
             lay = np.array(Image.open(wd / e["file"]).convert("RGBA"))
@@ -477,7 +519,7 @@ def reconstruct(workdir, imports=None):
         if fill.any():
             gaps, rec["attempts"] = ladder(rgba, n, fill, vis[n], vis[n] | (am if am is not None else False) | fill, r["front"],
                                            owner_of, pals[n], pals, st[n], list(imports.get(n, [])), before, cand_root,
-                                           texture_ok=(e.get("role") or default_role(n)) not in NO_TEXTURE_ROLES)
+                                           generative_ok=gen[n]["allowed"])
         rec["gaps"] = [{k: g[k] for k in ("px", "bbox", "result", "source", "candidate", "id", "baseline")} for g in gaps]
         won = [g for g in gaps if g["result"] == "adopted"]
         failed = any(g["result"] == "failed" for g in gaps)

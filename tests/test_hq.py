@@ -26,7 +26,7 @@ def _png(path, arr):
 
 
 def make_wd(tmp_path, back_candidates=(), consent=None, fronts=((30, 60, 40, 86),), back_before=None, extra=None,
-            back_status="ok"):
+            back_status="ok", back_role="prop"):
     """96×96：back（z1，紅與深紅條紋，完整是 x10..70、y10..86 的長方形）被 front（z2，藍色，預設 x40..86、y30..60）擋住一塊。
     back_candidates：[(檔名後綴, RGBA)] 放進 seethrough_candidates/。fronts：front 的長方形 (y0, y1, x0, x1)。
     back_before：back 重建前已發布的圖層（畫布座標 RGBA），預設只有可見像素。
@@ -42,6 +42,7 @@ def make_wd(tmp_path, back_candidates=(), consent=None, fronts=((30, 60, 40, 86)
     rgba[front, :3] = BLUE
     rgba[full_back | front, 3] = 255
     specs = [("back", 1, full_back & ~front, full_back, back_status, back_before), ("front", 2, front, front, "ok", None)]
+    roles = {"back": back_role}
     if extra:
         name, z, v, colour, status, lay = extra
         rgba[v, :3], rgba[v, 3] = colour, 255
@@ -60,7 +61,8 @@ def make_wd(tmp_path, back_candidates=(), consent=None, fronts=((30, 60, 40, 86)
         ys, xs = np.nonzero(lay[..., 3])
         x, y, w, h = int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
         _png(wd / "layers" / f"{n}.png", lay[y:y + h, x:x + w])
-        parts.append({"name": n, "z": z, "x": x, "y": y, "w": w, "h": h, "file": f"layers/{n}.png", "status": status, "role": None})
+        parts.append({"name": n, "z": z, "x": x, "y": y, "w": w, "h": h, "file": f"layers/{n}.png", "status": status,
+                      "role": roles.get(n)})
     for suffix, c in back_candidates:
         _png(wd / "seethrough_candidates" / f"back_{suffix}.png", c)
     (wd / "parts.json").write_text(json.dumps({"parts": [{"name": p["name"], "z": p["z"]} for p in parts]}), encoding="utf-8")
@@ -413,3 +415,55 @@ def test_moved_pixels_that_would_float_in_the_receiver_stay_with_their_owner(tmp
     assert not _canvas(wd, "front")[speck, 3].any()
     assert (_canvas(wd, "back")[speck] == rgba[speck]).all()
     assert r["reverted_moves"] == {"front": 2}
+
+
+@pytest.mark.parametrize("role, adopted", [("arm", False), ("skirt", False), ("head", False), ("prop", True), ("hair", True)])
+def test_generative_candidates_only_for_props_and_back_layers(tmp_path, no_migan, role, adopted):
+    """生成式候選（See-through、MI-GAN、紋理合成）只用在剛體道具（prop）與身體／頭後方的背層（hair，z 在 head／body 之下）。
+    其他角色即使有乾淨的候選，缺口也維持重建前並列入人工補畫（v1.5.2 先導目視：arm_r 補圖變差）。"""
+    wd, rgba, full_back, front = make_wd(tmp_path, [("seethrough_seed1", _clean_back())], back_role=role)
+    r = hq.reconstruct(wd)
+    back = r["parts"]["back"]
+    if adopted:
+        assert back["adopted"]["source"] == "seethrough"
+    else:
+        assert [g["result"] for g in back["gaps"]] == ["failed"] and "back" in r["manual"] and back["repaired"]["bbox"]
+        assert not _canvas(wd, "back")[full_back & front, 3].any()
+    assert back["generative"]["allowed"] is adopted
+
+
+def test_parts_outside_the_allow_list_do_not_receive_moved_pixels(tmp_path, no_migan, monkeypatch):
+    """歸屬精修不得把像素搬進非允許清單角色的部件（front 是 accessory）：搬移撤回，像素留在原本的部件。"""
+    wd, rgba, full_back, front = make_wd(tmp_path)
+    edge = np.zeros((96, 96), bool)
+    edge[30:60, 38:40] = True  # back 緊貼 front 的兩欄，搬過去會和 front 相連
+    real = hq.refine_owner
+
+    def refine(rgba_, vis, z, st):
+        new, moves, review = real(rgba_, vis, z, st)
+        new["back"], new["front"] = new["back"] & ~edge, new["front"] | edge
+        return new, moves + [{"part": "back", "to": "front", "basis": ["test"], "px": 60, "bbox": [38, 30, 2, 30]}], review
+    monkeypatch.setattr(hq, "refine_owner", refine)
+    r = hq.reconstruct(wd)
+    assert r["reverted_moves"]["front"] == 60
+    assert not _canvas(wd, "front")[edge, 3].any() and (_canvas(wd, "back")[edge] == rgba[edge]).all()
+
+
+def test_speck_left_behind_by_a_move_takes_the_move_back(tmp_path, no_migan, monkeypatch):
+    """搬出後在原部件留下 1～2 px 的殘點：撤回那次搬移（殘點旁被搬走的像素回到原部件），不留碎點。"""
+    wd, rgba, full_back, front = make_wd(tmp_path, back_role="hair")
+    meta = json.loads((wd / "metadata.json").read_text(encoding="utf-8"))
+    next(e for e in meta["parts"] if e["name"] == "front")["role"] = "prop"  # 允許接收搬入
+    (wd / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+    taken = np.zeros((96, 96), bool)
+    taken[40:46, 30:40] = True  # 緊貼 front：搬過去和 front 相連
+    taken[42, 34] = False  # 被搬走的一圈中間留下 1 px
+    real = hq.refine_owner
+
+    def refine(rgba_, vis, z, st):
+        new, moves, review = real(rgba_, vis, z, st)
+        new["back"], new["front"] = new["back"] & ~taken, new["front"] | taken
+        return new, moves + [{"part": "back", "to": "front", "basis": ["test"], "px": int(taken.sum()), "bbox": [30, 40, 10, 6]}], review
+    monkeypatch.setattr(hq, "refine_owner", refine)
+    hq.reconstruct(wd)
+    assert (_canvas(wd, "back")[40:46, 30:40] == rgba[40:46, 30:40]).all()
