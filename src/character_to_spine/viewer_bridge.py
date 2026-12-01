@@ -71,11 +71,28 @@ def _proc_image(pid):
         k32.CloseHandle(h)
 
 
-def _running(state):
+SESSION = ("pid", "exe", "created", "started", "java", "jar", "file", "desktop", "managed")  # 工作階段欄位；其餘是發佈紀錄
+
+
+def _ours(state):
+    """紀錄的行程還在，而且就是本程式啟動的那一個（執行檔與建立時間相符：PID 沒有被別的程式重用）。"""
     pid = state.get("pid")
-    if not pid or not _alive(pid):
+    if not (state.get("managed") and pid and _alive(pid)):
         return False
     return list(_proc_image(pid)) == [state.get("exe"), state.get("created")]
+
+
+def _running(state):
+    """本程式啟動、在使用者桌面、看得到視窗。沿用、狀態與 close 只認這一種：隔離桌面上的 Viewer 使用者看不到，不算開著。"""
+    return _ours(state) and not state.get("desktop") and bool(_window(state["pid"]))
+
+
+def _forget(wd, state):
+    """清除工作階段紀錄（發佈紀錄留著），不碰紀錄裡的行程。"""
+    for k in SESSION:
+        state.pop(k, None)
+    if _state_path(wd).exists():
+        save_json(_state_path(wd), state)
 
 
 def _components():
@@ -236,16 +253,27 @@ def _save_published(spine, rels):
         shutil.copy2(spine / r, pub / r)
 
 
-def _send_to_back(pid, timeout=10.0, settle=1.5):
-    """背景模式：Viewer 的視窗一出現就排到所有視窗後面（不啟用、不移動、不改大小），回傳有沒有找到視窗。
-    Viewer 3.8.99 沒有啟動位置的選項，而且建立視窗時會自己要求成為前景視窗（實測 31 次啟動有 6 次搶走前景）：
-    視窗出現後再看 settle 秒，它一變成前景就把前景還給原本的視窗。使用者自己切換視窗時跟著改記那一個。"""
-    if os.name != "nt":
-        return False
+_DESKTOPS = {}  # 桌面名稱 → handle；不關閉：Viewer 還沒連上桌面前 handle 關掉，桌面就會被系統回收
+WINDOW_WAIT = 30  # 秒：等 Viewer 視窗出現的上限（JVM 冷啟動、隔離桌面的軟體 OpenGL）；視窗一出現就回傳
+
+
+def _desktop(name):
+    """隔離桌面 WinSta0\\<name> 的 handle（沒有就建立）。它不是使用者的輸入桌面；從不呼叫 SwitchDesktop。"""
+    if name not in _DESKTOPS:
+        import ctypes.wintypes as wt
+        u = ctypes.windll.user32
+        u.CreateDesktopW.restype = wt.HANDLE
+        h = u.CreateDesktopW(name, None, None, 0, 0x10000000, None)  # GENERIC_ALL；已存在時開啟既有的
+        if not h:
+            raise ctypes.WinError()
+        _DESKTOPS[name] = h
+    return _DESKTOPS[name]
+
+
+def _window(pid, desktop=None):
+    """pid 在 desktop（None：呼叫者所在的桌面，也就是使用者桌面）上第一個看得到的頂層視窗；沒有回 None。"""
     import ctypes.wintypes as wt
-    u, me = ctypes.windll.user32, ctypes.windll.kernel32.GetCurrentThreadId()
-    u.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
-    found = []
+    u, found = ctypes.windll.user32, []
 
     @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     def each(h, _):
@@ -253,41 +281,30 @@ def _send_to_back(pid, timeout=10.0, settle=1.5):
         u.GetWindowThreadProcessId(h, ctypes.byref(owner))
         if owner.value == pid and u.IsWindowVisible(h):
             found.append(h)
-        return True
-    seen, prev, end = False, None, time.time() + timeout
-    while time.time() < end:
-        del found[:]
-        u.EnumWindows(each, 0)
-        for h in found:
-            u.SetWindowPos(h, 1, 0, 0, 0, 0, 0x0013)  # HWND_BOTTOM；SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
-        front, owner = u.GetForegroundWindow(), wt.DWORD()
-        thread = u.GetWindowThreadProcessId(front, ctypes.byref(owner))
-        if front and owner.value != pid:
-            prev = front
-        elif front and prev and u.IsWindow(prev):  # 與前景執行緒共用輸入狀態時，系統才允許把前景交給別的視窗
-            u.AttachThreadInput(me, thread, True)
-            u.SetForegroundWindow(prev)
-            u.AttachThreadInput(me, thread, False)
-        if found and not seen:
-            seen, end = True, time.time() + settle
-        time.sleep(0.02)
-    return seen
+        return not found
+    u.EnumDesktopWindows(wt.HANDLE(_desktop(desktop)) if desktop else None, each, 0)
+    return found[0] if found else None
 
 
-_DESKTOPS = {}  # 桌面名稱 → handle；不關閉：Viewer 還沒連上桌面前 handle 關掉，桌面就會被系統回收
+def _wait_window(pid, desktop):
+    """等到視窗出現（True），或行程結束、逾時（False）。輪詢的是視窗本身，沒有固定等待。"""
+    end = time.monotonic() + WINDOW_WAIT
+    while _alive(pid):
+        if _window(pid, desktop):
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.05)
+    return False
 
 
-def _start_on_desktop(cmd, cwd, env, desktop):
-    """在另一個桌面物件 WinSta0\\<desktop>（沒有就建立）啟動 cmd，回傳 pid。那個桌面不是使用者的輸入桌面，
-    Viewer 的視窗不會成為使用者的前景視窗；從不呼叫 SwitchDesktop。subprocess 不能指定 lpDesktop，所以用 CreateProcessW。"""
+def _start_on_desktop(cmd, cwd, env, desktop, job=None):
+    """在隔離桌面 WinSta0\\<desktop> 啟動 cmd，回傳 pid。Viewer 的視窗不會成為使用者的前景視窗。
+    subprocess 不能指定 lpDesktop，所以用 CreateProcessW。job：Windows Job Object handle；行程以暫停狀態建立、
+    放進 job 後才開始執行，所以它之後建立的子行程也都在 job 裡。"""
     import ctypes.wintypes as wt
-    u, k = ctypes.windll.user32, ctypes.windll.kernel32
-    if desktop not in _DESKTOPS:
-        u.CreateDesktopW.restype = wt.HANDLE
-        h = u.CreateDesktopW(desktop, None, None, 0, 0x10000000, None)  # GENERIC_ALL；已存在時開啟既有的
-        if not h:
-            raise ctypes.WinError()
-        _DESKTOPS[desktop] = h
+    k = ctypes.windll.kernel32
+    _desktop(desktop)
 
     class STARTUPINFOW(ctypes.Structure):
         _fields_ = [("cb", wt.DWORD), ("lpReserved", wt.LPWSTR), ("lpDesktop", wt.LPWSTR), ("lpTitle", wt.LPWSTR)] + [
@@ -300,11 +317,20 @@ def _start_on_desktop(cmd, cwd, env, desktop):
     si, pi = STARTUPINFOW(cb=ctypes.sizeof(STARTUPINFOW), lpDesktop=f"WinSta0\\{desktop}"), PROCESS_INFORMATION()
     block = ctypes.create_unicode_buffer("".join(f"{a}={b}\0" for a, b in (env or os.environ).items()) + "\0")
     line = ctypes.create_unicode_buffer(subprocess.list2cmdline(cmd))
-    # 不繼承任何 handle（同 Popen 的 DEVNULL＋close_fds）；0x400 = CREATE_UNICODE_ENVIRONMENT
-    if not k.CreateProcessW(None, line, None, None, False, 0x400, block, str(cwd), ctypes.byref(si), ctypes.byref(pi)):
+    # 不繼承任何 handle（同 Popen 的 DEVNULL＋close_fds）；0x400 = CREATE_UNICODE_ENVIRONMENT，0x4 = CREATE_SUSPENDED
+    flags = 0x400 | (0x4 if job else 0)
+    if not k.CreateProcessW(None, line, None, None, False, flags, block, str(cwd), ctypes.byref(si), ctypes.byref(pi)):
         raise ctypes.WinError()
-    k.CloseHandle(pi.hThread)
-    k.CloseHandle(pi.hProcess)
+    try:
+        if job:
+            if not k.AssignProcessToJobObject(wt.HANDLE(job), wt.HANDLE(pi.hProcess)):
+                err = ctypes.WinError()
+                k.TerminateProcess(wt.HANDLE(pi.hProcess), 1)  # 沒進群組就不讓它跑：呼叫端結束後會留下孤兒
+                raise err
+            k.ResumeThread(wt.HANDLE(pi.hThread))
+    finally:
+        k.CloseHandle(wt.HANDLE(pi.hThread))
+        k.CloseHandle(wt.HANDLE(pi.hProcess))
     return pi.dwProcessId
 
 
@@ -339,16 +365,19 @@ def sync(wd, restore=False):
     with exclusive(spine / ".viewer.lock", "Viewer 同步"):
         _recover(spine)  # 上一次發佈被中斷：先回到完整的上一版
         state = _state(wd)
-        running = _running(state)
+        ours = _ours(state)
+        if not ours and "pid" in state:  # 行程已結束、PID 被別的程式重用或不是本程式啟動：清除紀錄，不碰那個行程
+            _forget(wd, state)
+        running = ours and _running(state)
         try:
             r = _restore(wd, state) if restore else _sync(wd, state)
         finally:
             shutil.rmtree(spine / ".staging", ignore_errors=True)
-    # hot：JSON 最後發佈、行程沒重啟，由 Viewer 自己重新載入；需要重開時由使用者 close 再 open
+    # running 只指使用者桌面上看得到的 Viewer；hot：JSON 最後發佈、行程沒重啟，由 Viewer 自己重新載入
     r.update({"viewer": "running" if running else "not_running",
               "reload": "hot" if running and r["status"] == "PASS" else "none"})
-    if running:
-        r["pid"] = state["pid"]
+    if ours:  # 也回報所在桌面：隔離桌面上的 Viewer 是 not_running＋desktop
+        r.update(pid=state["pid"], desktop=state.get("desktop"))
     return r
 
 
@@ -468,13 +497,16 @@ def _viewer_env(wd):
     return {**os.environ, "JAVA_TOOL_OPTIONS": f'{opts} "-Duser.home={home}"'.strip()}
 
 
-def open_viewer(wd):
+def open_viewer(wd, desktop=None, job=None):
+    """desktop：背景與自動化（測試、自我測試、擷取）用的隔離桌面名稱，Viewer 只開在那裡，使用者的前景視窗不變；
+    None 是使用者要求的一般開啟（使用者桌面）。job：見 _start_on_desktop，只用在隔離桌面。"""
     wd = Path(wd)
     info, problem = _components()
     if problem:
         return problem
     state = _state(wd)
-    if _running(state):
+    shown = _running(state)
+    if shown and not desktop:
         r = sync(wd)
         return {**r, "status": r["status"], "reused": True, "pid": state["pid"],
                 "detail": f"Viewer 已開著（PID {state['pid']}），沿用並同步：{r.get('detail', r['status'])}"}
@@ -485,42 +517,37 @@ def open_viewer(wd):
     gui = java.with_name("javaw.exe")
     exe = str(gui if gui.is_file() else java)
     # 中文路徑不經過命令列：cwd = spine/、參數只傳檔名（cp950 無法表示簡體字）
-    cmd, env, desktop = [exe, "-jar", info["jar"], "character.json"], _viewer_env(wd), os.environ.get("C2S_VIEWER_DESKTOP")
-    if desktop:  # 驗收腳本用：Viewer 開在隔離的桌面上，使用者桌面上不會出現它的視窗
-        pid = _start_on_desktop(cmd, wd / "spine", env, desktop)
-        time.sleep(1.0)
-        code = None if _alive(pid) else "?"
+    cmd, env = [exe, "-jar", info["jar"], "character.json"], _viewer_env(wd)
+    if desktop:
+        pid = _start_on_desktop(cmd, wd / "spine", env, desktop, job)
     else:
-        si = None
-        if os.environ.get("C2S_VIEWER_BACKGROUND") == "1":  # 驗收腳本用：視窗不啟用、不搶焦點
-            si = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)  # SW_SHOWNOACTIVATE
-        p = subprocess.Popen(cmd, cwd=wd / "spine", env=env, startupinfo=si, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
-        if not (si and _send_to_back(p.pid)):
-            time.sleep(1.0)
-        pid, code = p.pid, p.poll()
-    if code is not None:
-        return {"status": "FAIL", "detail": f"Viewer 啟動後立即結束（exit={code}）"}
+        pid = subprocess.Popen(cmd, cwd=wd / "spine", env=env, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True).pid
+    seen = _wait_window(pid, desktop)
+    if not _alive(pid):
+        return {"status": "FAIL", "pid": pid, "desktop": desktop, "detail": f"Viewer（PID {pid}）啟動後在視窗出現前就結束了"}
     image, created = _proc_image(pid)
-    state = _state(wd)
-    state.update({"pid": pid, "exe": image, "created": created, "started": datetime.now().isoformat(timespec="seconds"),
-                  "java": exe, "jar": info["jar"], "file": str(wd / "spine" / "character.json"), "desktop": desktop})
-    save_json(_state_path(wd), state)
-    return {"status": "PASS", "reused": False, "pid": pid, "sync": r["status"], "file": state["file"], "desktop": desktop}
+    session = {"pid": pid, "exe": image, "created": created, "started": datetime.now().isoformat(timespec="seconds"),
+               "java": exe, "jar": info["jar"], "file": str(wd / "spine" / "character.json"), "desktop": desktop, "managed": True}
+    if not (desktop and shown):  # 隔離桌面的 Viewer 不蓋掉使用者桌面上開著的那一筆：沿用與 close 仍找得到它
+        state = _state(wd)
+        state.update(session)
+        save_json(_state_path(wd), state)
+    if not seen:
+        return {"status": "FAIL", "pid": pid, "desktop": desktop, "detail": f"Viewer（PID {pid}）啟動後 {WINDOW_WAIT} 秒內沒有出現視窗"}
+    return {"status": "PASS", "reused": False, "pid": pid, "sync": r["status"], "file": session["file"], "desktop": desktop}
 
 
 def close(wd):
+    """只結束本程式啟動、在使用者桌面、看得到視窗的 Viewer；其他紀錄只清除，不碰那個行程。"""
     state = _state(wd)
     pid = state.get("pid")
     was = _running(state)
     if was:
         subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
-    for k in ("pid", "exe", "created", "started", "java", "jar", "file", "desktop"):
-        state.pop(k, None)
-    if _state_path(wd).exists():
-        save_json(_state_path(wd), state)
+    _forget(wd, state)
     return {"status": "ok", "closed": pid if was else None,
-            "detail": f"已結束 Viewer（PID {pid}）" if was else "沒有開著的 Viewer，已清除狀態"}
+            "detail": f"已結束 Viewer（PID {pid}）" if was else "使用者桌面上沒有本程式開的 Viewer，已清除狀態"}
 
 
 def validate(wd):

@@ -2,6 +2,10 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -132,8 +136,10 @@ def test_restore_previous_version(wd):
 
 
 class FakeProc:
-    pid = 4242
     returncode = None
+
+    def __init__(self, pid=4242):
+        self.pid = pid
 
     def poll(self):
         return None
@@ -145,6 +151,7 @@ def test_open_reuses_running_viewer(wd, monkeypatch):
     monkeypatch.setattr(vb.time, "sleep", lambda s: None)
     monkeypatch.setattr(vb, "_alive", lambda pid: pid == 4242)
     monkeypatch.setattr(vb, "_proc_image", lambda pid: ("C:/java/bin/javaw.exe", 123) if pid == 4242 else (None, None))
+    monkeypatch.setattr(vb, "_window", lambda pid, desktop=None: 1 if (pid, desktop) == (4242, None) else None)
     r = vb.open_viewer(wd)
     assert r["status"] == "PASS" and r["reused"] is False and len(launched) == 1
     assert launched[0][0][-1] == "character.json"
@@ -158,26 +165,28 @@ def test_open_reuses_running_viewer(wd, monkeypatch):
     assert "pid" not in json.loads((wd / "spine" / "viewer_state.json").read_text(encoding="utf-8"))
 
 
-def test_open_on_isolated_desktop_records_it_and_close_clears_it(wd, monkeypatch):
-    started = []
-    monkeypatch.setenv("C2S_VIEWER_DESKTOP", "c2s_test")
+def test_open_on_isolated_desktop_records_it_and_close_leaves_it_to_its_job(wd, monkeypatch):
+    """隔離桌面的 Viewer 記下所在桌面與 managed；c2s viewer close 只作用於使用者桌面，不結束它（由啟動它的腳本的 Job Object 收）。"""
+    jobs = []
     monkeypatch.setattr(vb.subprocess, "Popen", lambda *a, **k: pytest.fail("隔離桌面模式不可用 Popen 開在使用者桌面"))
-    monkeypatch.setattr(vb, "_start_on_desktop", lambda cmd, cwd, env, desk: started.append((cmd, cwd, desk)) or 4242)
-    monkeypatch.setattr(vb.time, "sleep", lambda s: None)
+    monkeypatch.setattr(vb, "_start_on_desktop", lambda cmd, cwd, env, desk, job=None: jobs.append(job) or 4242)
+    monkeypatch.setattr(vb, "_window", lambda pid, desktop=None: 1 if desktop == "c2s_test" else None)
     monkeypatch.setattr(vb, "_alive", lambda pid: pid == 4242)
     monkeypatch.setattr(vb, "_proc_image", lambda pid: ("C:/java/bin/javaw.exe", 123))
-    r = vb.open_viewer(wd)
-    assert r["status"] == "PASS" and r["pid"] == 4242 and r["desktop"] == "c2s_test"
-    assert started == [(started[0][0], wd / "spine", "c2s_test")] and started[0][0][-1] == "character.json"
-    assert vb._state(wd)["desktop"] == "c2s_test"
-    monkeypatch.setattr(vb.subprocess, "run", lambda *a, **k: None)
-    assert vb.close(wd)["closed"] == 4242 and "desktop" not in vb._state(wd)
+    assert vb.open_viewer(wd, desktop="c2s_test", job=99)["status"] == "PASS" and jobs == [99]
+    state = vb._state(wd)
+    assert state["desktop"] == "c2s_test" and state["managed"] is True and state["pid"] == 4242
+    killed = []
+    monkeypatch.setattr(vb.subprocess, "run", lambda *a, **k: killed.append(a))
+    assert vb.close(wd)["closed"] is None and not killed and "desktop" not in vb._state(wd)
 
 
 def _launch(wd, monkeypatch):
     calls = []
     monkeypatch.setattr(vb.subprocess, "Popen", lambda *a, **k: calls.append(k) or FakeProc())
     monkeypatch.setattr(vb.time, "sleep", lambda s: None)
+    monkeypatch.setattr(vb, "_alive", lambda pid: True)
+    monkeypatch.setattr(vb, "_window", lambda pid, desktop=None: 1)
     monkeypatch.setattr(vb, "_proc_image", lambda pid: ("C:/java/bin/javaw.exe", 123))
     assert vb.open_viewer(wd)["status"] == "PASS"
     (wd / "spine" / "viewer_state.json").unlink()  # 下一次 open 重新啟動
@@ -223,9 +232,11 @@ def test_sync_reports_viewer_and_reload(wd, monkeypatch):
     r = vb.sync(wd)
     assert r["viewer"] == "not_running" and r["reload"] == "none" and "pid" not in r
     (wd / "spine" / "viewer_state.json").write_text(json.dumps({**json.loads(
-        (wd / "spine" / "viewer_state.json").read_text(encoding="utf-8")), "pid": 4242, "exe": "j", "created": 1}), encoding="utf-8")
+        (wd / "spine" / "viewer_state.json").read_text(encoding="utf-8")), "pid": 4242, "exe": "j", "created": 1, "managed": True}),
+        encoding="utf-8")
     monkeypatch.setattr(vb, "_alive", lambda pid: True)
     monkeypatch.setattr(vb, "_proc_image", lambda pid: ("j", 1))
+    monkeypatch.setattr(vb, "_window", lambda pid, desktop=None: 1)
     r = vb.sync(wd)
     assert r["status"] == "unchanged" and r["viewer"] == "running" and r["pid"] == 4242 and r["reload"] == "none"
     (wd / "animations.json").write_text('{"idle": {}, "walk": {}}', encoding="utf-8")
@@ -454,7 +465,136 @@ def test_jvm_reads_quoted_user_home_with_spaces(tmp_path, monkeypatch):
     assert f"user.home = {home}" in [line.strip() for line in out.stderr.splitlines()], out.stderr
 
 
-def test_send_to_back_reports_no_window_for_a_process_without_one():
-    import os
-    from character_to_spine import viewer_bridge
-    assert viewer_bridge._send_to_back(os.getpid(), timeout=0.2) is False  # 測試行程沒有可見視窗：不會誤動別人的視窗
+# ---------- 前景與工作階段（v1.5.1 Final Consolidation，審查第 2、4 項） ----------
+
+ROOT = Path(__file__).resolve().parents[1]
+JAVAW = "C:/java/bin/javaw.exe"
+
+
+def _record(wd, **session):
+    """寫一筆 Viewer 工作階段紀錄（保留已有的發佈紀錄）。"""
+    vb.save_json(vb._state_path(wd), {**vb._state(wd), "pid": 4242, "exe": JAVAW, "created": 123, **session})
+
+
+def test_background_open_runs_on_the_given_isolated_desktop_and_returns_when_the_window_shows(wd, monkeypatch):
+    """背景（自動化）開啟：Viewer 只開在呼叫端以參數指定的隔離桌面，不在使用者桌面啟動；視窗一出現就回傳，沒有固定等待。"""
+    started, slept = [], []
+    monkeypatch.setattr(vb.subprocess, "Popen", lambda *a, **k: pytest.fail("背景模式不可在使用者桌面啟動 Viewer"))
+    monkeypatch.setattr(vb, "_start_on_desktop", lambda cmd, cwd, env, desk, job=None: started.append((cmd[-1], cwd, desk)) or 4242)
+    monkeypatch.setattr(vb, "_window", lambda pid, desktop=None: 77 if (pid, desktop) == (4242, "c2s_test") else None)
+    monkeypatch.setattr(vb.time, "sleep", slept.append)
+    monkeypatch.setattr(vb, "_alive", lambda pid: pid == 4242)
+    monkeypatch.setattr(vb, "_proc_image", lambda pid: (JAVAW, 123))
+    r = vb.open_viewer(wd, desktop="c2s_test")
+    assert r["status"] == "PASS" and r["pid"] == 4242 and r["desktop"] == "c2s_test"
+    assert started == [("character.json", wd / "spine", "c2s_test")]
+    assert not slept
+
+
+def test_src_never_calls_foreground_switching_apis():
+    """使用者明確禁止「前景被搶走再切回去」：src 裡不能有改變前景視窗的系統功能。"""
+    src = Path(vb.__file__).resolve().parents[1]
+    hits = [f"{p.relative_to(src)}：{name}" for p in sorted(src.rglob("*.py"))
+            for name in ("SetForegroundWindow", "AttachThreadInput") if name in p.read_text(encoding="utf-8")]
+    assert not hits
+
+
+def test_isolated_viewer_is_not_reported_open_on_the_user_desktop(wd, monkeypatch):
+    """擷取腳本在隔離桌面開著同一專案的 Viewer：使用者按開啟時不回報「已開啟」，而是在使用者桌面開一個看得到的。"""
+    vb.sync(wd)
+    _record(wd, desktop="c2s_test", managed=True)
+    launched = []
+    monkeypatch.setattr(vb.subprocess, "Popen", lambda *a, **k: launched.append(a) or FakeProc(5151))
+    monkeypatch.setattr(vb.time, "sleep", lambda s: None)
+    monkeypatch.setattr(vb, "_alive", lambda pid: pid in (4242, 5151))
+    monkeypatch.setattr(vb, "_proc_image", lambda pid: (JAVAW, {4242: 123, 5151: 456}[pid]))
+    monkeypatch.setattr(vb, "_window", lambda pid, desktop=None: 1 if (pid, desktop) == (5151, None) else None)
+    r = vb.sync(wd)
+    assert r["viewer"] != "running" and r.get("desktop") == "c2s_test"
+    r = vb.open_viewer(wd)
+    assert r["status"] == "PASS" and r["reused"] is False and r["pid"] == 5151 and len(launched) == 1
+    assert vb.sync(wd)["viewer"] == "running" and vb._state(wd)["desktop"] is None
+
+
+def test_reused_pid_reports_not_open_and_clears_the_record_without_touching_the_process(wd, monkeypatch):
+    vb.sync(wd)
+    _record(wd, desktop=None, managed=True)
+    monkeypatch.setattr(vb, "_alive", lambda pid: True)
+    monkeypatch.setattr(vb, "_proc_image", lambda pid: ("C:/other.exe", 999))  # 4242 現在是別的程式
+    monkeypatch.setattr(vb, "_window", lambda pid, desktop=None: 1)
+    touched = []
+    monkeypatch.setattr(vb.subprocess, "run", lambda *a, **k: touched.append(a))
+    r = vb.sync(wd)
+    assert r["viewer"] == "not_running" and "pid" not in r
+    state = vb._state(wd)
+    assert "pid" not in state and state["published"]["files"]  # 只清工作階段，發佈紀錄留著
+    assert vb.close(wd)["closed"] is None and not touched
+
+
+@pytest.mark.parametrize("alive, why", [(False, "結束"), (True, "視窗")])
+def test_open_without_a_window_is_not_a_pass(wd, monkeypatch, alive, why):
+    """行程在視窗出現前結束，或等不到視窗：回報非通過與原因，不回報已開啟。"""
+    monkeypatch.setattr(vb.subprocess, "Popen", lambda *a, **k: FakeProc())
+    monkeypatch.setattr(vb, "_alive", lambda pid: alive)
+    monkeypatch.setattr(vb, "_proc_image", lambda pid: (JAVAW, 123) if alive else (None, None))
+    monkeypatch.setattr(vb, "_window", lambda pid, desktop=None: None)
+    monkeypatch.setattr(vb, "WINDOW_WAIT", 0)
+    monkeypatch.setattr(vb.time, "sleep", lambda s: None)
+    r = vb.open_viewer(wd)
+    assert r["status"] not in ("PASS", "unchanged") and why in r["detail"]
+    assert vb.sync(wd)["viewer"] == "not_running"
+
+
+def test_close_leaves_a_viewer_this_program_did_not_start(wd, monkeypatch):
+    """紀錄裡的行程不是本程式啟動的（沒有 managed：舊版紀錄或使用者自己開的）：close 不結束它，open 也不沿用它。"""
+    vb.sync(wd)
+    _record(wd, desktop=None)
+    monkeypatch.setattr(vb, "_alive", lambda pid: True)
+    monkeypatch.setattr(vb, "_proc_image", lambda pid: (JAVAW, 123))
+    monkeypatch.setattr(vb, "_window", lambda pid, desktop=None: 1)
+    killed = []
+    monkeypatch.setattr(vb.subprocess, "run", lambda *a, **k: killed.append(a))
+    assert vb.close(wd)["closed"] is None and not killed
+
+
+def _kill_if(pid, ident):
+    """只結束身分（執行檔＋建立時間）相符的那一個行程：測試自己開的，不碰別人的。"""
+    if pid and ident[0] and vb._proc_image(pid) == ident:
+        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+
+
+def test_killed_capture_takes_its_viewer_down_but_not_the_users(workcopy, tmp_path):
+    """真實行程、隔離桌面（不在使用者桌面開任何視窗）：擷取腳本被強制結束時，它開的 Viewer 跟著結束；
+    使用者自己開的 Viewer（同一個執行檔、不是擷取腳本啟動的）不受影響；之後查詢狀態為未開啟。"""
+    info = vb.detect()
+    if not (info.get("java") and info.get("jar_ok")):
+        pytest.skip("沒有 Java 或官方 Skeleton Viewer 3.8.99")
+    pytest.importorskip("PySide6")  # 隔離桌面用 PySide6 附的 Mesa 軟體 OpenGL
+    desk = "c2s_test"
+    wd = workcopy("synth_a")
+    env = {**os.environ, "JAVA_TOOL_OPTIONS": f'"-Duser.home={tmp_path / "home"}"'}  # 不動使用者的 Viewer 偏好檔
+    javaw = str(Path(info["java"]).with_name("javaw.exe"))
+    users = vb._start_on_desktop([javaw, "-jar", info["jar"]], tmp_path, env, desk)
+    users_id, viewer = vb._proc_image(users), (None, (None, None))
+    cap = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "release" / "viewer_evidence.py"), "--chars", str(wd),
+                            "--out", str(tmp_path / "ev"), "--desktop", desk], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        end = time.time() + 180
+        while time.time() < end and cap.poll() is None and not viewer[0]:
+            st = vb._state(wd)
+            if st.get("pid") and st.get("desktop") == desk and vb._alive(st["pid"]):
+                viewer = (st["pid"], vb._proc_image(st["pid"]))
+            time.sleep(0.2)
+        assert viewer[0], f"擷取腳本沒有開出 Viewer（exit={cap.poll()}）"
+        cap.kill()  # 強制結束：腳本自己的清理程式碼一行都不會執行
+        cap.wait()
+        end = time.time() + 15
+        while time.time() < end and vb._proc_image(viewer[0]) == viewer[1]:
+            time.sleep(0.2)
+        assert vb._proc_image(viewer[0]) != viewer[1], "擷取腳本被強制結束後，它開的 Viewer 還在"
+        assert vb._proc_image(users) == users_id, "使用者自己開的 Viewer 被結束了"
+        assert vb.sync(wd)["viewer"] == "not_running" and "pid" not in vb._state(wd)
+    finally:
+        cap.kill()
+        _kill_if(*viewer)
+        _kill_if(users, users_id)
