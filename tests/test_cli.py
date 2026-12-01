@@ -281,7 +281,7 @@ def test_mesh_command_passes_settings_through_and_keeps_unchanged_ones(tmp_path,
     calls = _fake_mesh(monkeypatch)
     assert cli.main(["mesh", "-w", str(wd), "--on", "--target", "3000", "--mode", "adaptive", "--part", "arm_l=0.5"]) == 0
     assert calls[-1] == ("configure", wd, True, 3000, "adaptive",
-                         {"hair_back": {"enabled": True, "density": 2.0}, "arm_l": {"enabled": True, "density": 0.5}})
+                         {"hair_back": {"enabled": True, "density": 2.0}, "arm_l": {"density": 0.5}})  # 只給密度不強制開啟（道具類維持 region）
     assert cli.main(["mesh", "-w", str(wd), "--off"]) == 0
     assert calls[-1] == ("configure", wd, False, 4000, "uniform", {"hair_back": {"enabled": True, "density": 2.0}})
     assert c2s("mesh", "--mode", "dense", cwd=tmp_path)[0] == 2  # argparse 拒絕
