@@ -75,7 +75,7 @@ def main():
     ap.add_argument("--replace-runs", type=int, default=1)
     ap.add_argument("--pipeline-rounds", type=int, default=0)
     ap.add_argument("--pipeline-chars", default=None)
-    ap.add_argument("--work", type=Path, default=perf.ROOT.parent / "perf_work" / "agent_b" / "ab")
+    ap.add_argument("--work", type=Path, default=perf.ROOT / "output" / "work" / "perf_work" / "agent_b" / "ab")
     ap.add_argument("--out", required=True, type=Path)
     a = ap.parse_args()
     a.work.mkdir(parents=True, exist_ok=True)

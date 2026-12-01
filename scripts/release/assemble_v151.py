@@ -1,6 +1,6 @@
 """組出 v1.5.1 的發布版資料夾（不壓縮）：APP、Skills、Documentation、Characters、Acceptance、Source 與根目錄文件。
 
-    python scripts/release/assemble_v151.py [--art C:\\Project\\char_spine\\art_work] [--name Character-to-Spine-v1.5.1-RC]
+    python scripts/release/assemble_v151.py [--art output/work/art_work] [--name Character-to-Spine-v1.5.1-RC]
     python scripts/release/assemble_v151.py --layout human-acceptance --commit <release commit>
 
 每個檔案都複製自實際輸出或證據；不存在的來源會列在結尾的「缺少」清單，不放替代檔。
@@ -362,7 +362,7 @@ def human_acceptance(commit, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--art", default=r"C:\Project\char_spine\art_work")
+    ap.add_argument("--art", default=str(ROOT / "output" / "work" / "art_work"))
     ap.add_argument("--layout", choices=("rc", "human-acceptance"), default="rc")
     ap.add_argument("--name", help="輸出資料夾名稱（預設依版面）")
     ap.add_argument("--commit", default="HEAD", help="Source/ 要放的 commit（與安裝檔相同的 release commit）")

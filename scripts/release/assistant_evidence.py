@@ -170,7 +170,7 @@ def main(argv=None):
         stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", help="來源角色工作目錄（只讀；full 模式複製一份私有複本）")
-    ap.add_argument("--work", default=r"C:\Project\char_spine\ui_work")
+    ap.add_argument("--work", default=str(ROOT / "output" / "work" / "ui_work"))
     ap.add_argument("--name", help="no-ai／no-tools：沿用 <work>/<name> 這份複本")
     ap.add_argument("--mode", choices=("full", "no-ai", "no-tools", "generate"), default="full")
     ap.add_argument("--part", help="局部補圖的部件（預設 hat，沒有就用 head）")

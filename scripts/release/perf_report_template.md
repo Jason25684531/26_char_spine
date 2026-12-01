@@ -9,12 +9,12 @@
 
 ## 怎麼量的
 
-- 優化前＝基準程式 `C:\Project\char_spine\c2s_v151_base\src`（commit 0ef6b91，未修改），優化後＝本分支。
+- 優化前＝基準程式 基準工作樹的 `src`（commit 0ef6b91，未修改），優化後＝本分支。
 - 同一台電腦（i7-13620H，10 核 16 執行緒，記憶體可用約 2～3 GB），同一支量測腳本（`scripts/release/perf.py`，由 `perf_ab.py` 驅動）。
 - **交錯量測**：每一輪先跑一個「優化前」子程序，再跑一個「優化後」子程序（A、B、A、B…），兩邊遇到同樣的背景負載。
   量測時這台電腦另有其他代理的基準量測在跑（每個子程序開始前記下的 CPU 負載列在表的最後一欄），
   所以絕對秒數比安靜的電腦慢；前後比較以交錯的成對結果為準。
-- 每個角色都是 `output/v1.5.0/acceptance` 的新副本（在 `C:\Project\char_spine\perf_work\agent_b\`），原資料沒有被寫到。
+- 每個角色都是 `output/v1.5.0/acceptance` 的新副本（在 `output/work/perf_work/agent_b/`），原資料沒有被寫到。
 - 不開 Skeleton Viewer，同步走「發佈到資料夾」的路徑；官方 3.8 runtime 的驗證（`viewer._check`）照常執行。
 - 失敗的執行不計入耗時，失敗次數列在 n 旁邊。
 - 「冷」＝新副本第一次套用：優化後的程式還沒有增量紀錄與快取，等於全部重做。之後的套用是「暖」。

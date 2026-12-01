@@ -645,7 +645,7 @@ def main():
     ap.add_argument("--child-profile", help=argparse.SUPPRESS)
     a = ap.parse_args()
     a.src = a.src.resolve()
-    a.work = (a.work or ROOT.parent / "perf_work" / a.label).resolve()
+    a.work = (a.work or ROOT / "output" / "work" / "perf_work" / a.label).resolve()
     for mode, fn in (("child", child_assistant), ("child_pipeline", child_pipeline), ("child_profile", child_profile)):
         if getattr(a, mode):
             a.child = getattr(a, mode)

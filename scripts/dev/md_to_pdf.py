@@ -20,13 +20,15 @@ python scripts/dev/md_to_pdf.py docs/reference/Character-to-Spine_Iteration_Repo
 shortcut: 不是完整的 Markdown 解析器，巢狀清單與 HTML 區塊不支援；報告需要時再換成 markdown 套件。
 """
 import html
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-BROWSERS = (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+BROWSERS = tuple(str(Path(os.environ.get(v, "")) / rel) for v, rel in (
+    ("ProgramFiles(x86)", r"Microsoft\Edge\Application\msedge.exe"), ("ProgramFiles", r"Microsoft\Edge\Application\msedge.exe"),
+    ("ProgramFiles", r"Google\Chrome\Application\chrome.exe")) if os.environ.get(v))
 CSS = """
 @page { size: A4; margin: 16mm 14mm; }
 body { font-family: "Microsoft JhengHei", "Noto Sans TC", sans-serif; font-size: 10.5pt; line-height: 1.55; color: #1c1c1c; }

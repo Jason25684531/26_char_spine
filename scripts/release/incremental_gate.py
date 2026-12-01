@@ -47,7 +47,7 @@ def edit_layer(wd):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--chars", default="01_magician,人物 拷贝")
-    ap.add_argument("--work", type=Path, default=perf.ROOT.parent / "perf_work" / "agent_b" / "gate")
+    ap.add_argument("--work", type=Path, default=perf.ROOT / "output" / "work" / "perf_work" / "agent_b" / "gate")
     ap.add_argument("--out", type=Path, default=None)
     a = ap.parse_args()
     os.environ.setdefault("C2S_ASSISTANT_CONFIG", str(a.work / "assistant.json"))

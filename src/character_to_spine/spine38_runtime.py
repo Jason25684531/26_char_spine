@@ -35,8 +35,8 @@ def _find_java(env):
     found = shutil.which("java", path=env.get("PATH"))
     if found:
         return found
-    pf = env.get("ProgramFiles") or env.get("PROGRAMFILES") or r"C:\Program Files"
-    for pattern in (r"Eclipse Adoptium\*\bin\java.exe", r"Java\*\bin\java.exe"):
+    pf = env.get("ProgramFiles") or env.get("PROGRAMFILES")
+    for pattern in (r"Eclipse Adoptium\*\bin\java.exe", r"Java\*\bin\java.exe") if pf else ():
         hits = sorted(glob.glob(os.path.join(pf, pattern)), reverse=True)  # 新版號排前面
         if hits:
             return hits[0]
