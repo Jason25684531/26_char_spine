@@ -186,3 +186,63 @@ def test_quality_option_on_run_and_prepare_defaults_to_standard_and_is_passed_on
         assert cli.main(["run", "x.png", "-w", str(tmp_path / "w"), *extra]) == 0
         assert cli.main(["prepare", "-w", str(tmp_path / "w"), *extra]) == 0
     assert seen == ["standard", "high"]
+
+
+ROUTES = ("c2s update", "c2s prepare", "--replace", "c2s check", "c2s viewer sync --restore", "c2s export", "c2s mesh",
+          "--regenerate")
+
+
+def _tree(wd):
+    return {p.relative_to(wd).as_posix(): p.read_bytes() for p in Path(wd).rglob("*") if p.is_file()}
+
+
+def test_run_refuses_a_finished_project_and_changes_nothing(synth, tmp_path, monkeypatch, capsys):
+    """spec skill-operation-routing：已完整產生過的工作目錄，完整生成要 --regenerate；拒絕時不改任何檔案、列出各操作的指令。
+    --resume 在輸入變了（這裡是加了一段動畫）時也不能無聲重生。"""
+    monkeypatch.chdir(tmp_path)
+    img, wd = synth("synth_a")[0], tmp_path / "w"
+    cli.pipeline.run(img, "happy", workdir=wd)
+    before = _tree(wd)
+    capsys.readouterr()
+    for extra in ([], ["--resume", "--motion", "happy,shake"]):
+        assert cli.main(["run", str(img), "-w", str(wd), *extra]) == 1, extra
+        out = json.loads(capsys.readouterr().out)
+        assert out["status"] == "refused", out
+        assert all(r in json.dumps(out, ensure_ascii=False) for r in ROUTES), out
+        assert _tree(wd) == before, extra
+
+
+def test_resume_on_a_finished_project_skips_everything(synth, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    img, wd = synth("synth_a")[0], tmp_path / "w"
+    cli.pipeline.run(img, "happy", workdir=wd)
+    capsys.readouterr()
+    assert cli.main(["run", str(img), "-w", str(wd), "--resume"]) == 0
+    assert json.loads(capsys.readouterr().out)["skipped"] == [n for n, _ in cli.pipeline.STAGES]
+
+
+def test_interrupted_project_still_resumes_but_plain_run_points_to_resume(synth, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    img, wd = synth("synth_a")[0], tmp_path / "w"
+    cli.pipeline.run(img, "happy", workdir=wd)
+    state = json.loads((wd / "run_state.json").read_text(encoding="utf-8"))
+    state.pop("report")  # 中斷在最後一個階段：已發布的成果還在
+    (wd / "run_state.json").write_text(json.dumps(state), encoding="utf-8")
+    capsys.readouterr()
+    assert cli.main(["run", str(img), "-w", str(wd)]) == 1
+    assert "--resume" in json.loads(capsys.readouterr().out)["message"]
+    assert cli.main(["run", str(img), "-w", str(wd), "--resume"]) == 0
+    assert "report" not in json.loads(capsys.readouterr().out)["skipped"]
+
+
+def test_regenerate_backs_up_the_finished_project_first(synth, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    img, wd = synth("synth_a")[0], tmp_path / "w"
+    cli.pipeline.run(img, "happy", workdir=wd)
+    published = (wd / "spine" / "character.json").read_bytes()
+    capsys.readouterr()
+    assert cli.main(["run", str(img), "-w", str(wd), "--regenerate"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "skipped" not in out
+    assert (wd / out["backup"] / "spine" / "character.json").read_bytes() == published
+    assert (wd / out["backup"] / "run_state.json").exists()

@@ -76,17 +76,26 @@ def _files(*paths):
 
 def run(image, motion="happy", workdir=None, parts=None, preset=None,
         spine_exe=None, resume=False, engine="auto", references=(), viewer=False,
-        before_stage=None, no_cache=False, quality="standard"):
+        before_stage=None, no_cache=False, quality="standard", guard=False):
     """analyze → prepare → rig → animate → expose → refine（含 export）→ validate → preview → report。缺資料時停在那一步並回報接續方式。
     viewer：流程完成後開啟官方 Skeleton Viewer（已開啟則同步）；結果放在 steps["viewer"]，失敗或 BLOCKED 不影響整體狀態。
     resume：讀 run_state.json，跳過指紋相同（輸入與參數都沒變）而且輸出還在的階段；中斷後接續用。
     每個階段的指紋＝前一階段的指紋＋它自己的外部輸入，所以上游改了，下游一定重做。
     before_stage(名稱)：每個階段開始前呼叫（進度回報；丟出例外＝在階段之間取消，已完成的階段不受影響）。
-    quality：standard／high（設計 D8），決定純度檢查的目標輪廓。"""
+    quality：standard／high（設計 D8），決定純度檢查的目標輪廓。
+    guard：CLI 用（設計 D6）。已有發布成果時不重新生成：沒有 resume 就拒絕；resume 只能接續中斷的專案，
+    已完整的專案有階段要重做時也拒絕。拒絕時丟出 Blocked、不寫任何檔案。Assistant 的一鍵生成不帶 guard。"""
     wd = resolve_workdir(image, workdir)
     image = Path(image)
     state_path = wd / "run_state.json"
-    state = load_json(state_path) if resume and state_path.exists() else {}
+    saved = load_json(state_path) if state_path.exists() else {}
+    state = saved if resume else {}
+    # 中斷：run_state 只記到一半。沒有 run_state 但有成果（逐步指令做的專案）視為已完整
+    interrupted = bool(saved) and not all(n in saved for n, _ in STAGES)
+    guarded = guard and (wd / "spine" / "character.json").is_file()
+    if guarded and not resume:
+        raise Blocked(_refusal(wd, image, "這個工作目錄已有成果，c2s run 不會覆寫" +
+                               ("；它上一次中斷了，要接續請加 --resume" if interrupted else "")))
     sidecar = image.with_name(image.stem + ".parts.json")
     extra = {  # 各階段在前一階段之外，還會讀到的外部輸入。輪到該階段時才計算（前面的階段會寫出它們）
         # 工作目錄的 parts.json 是 analyze 寫出的正規化複本；只有沒有其他來源時它才是輸入
@@ -110,6 +119,9 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
             steps[name] = done["result"]
             skipped.append(name)
             return steps[name]
+        if guarded and not interrupted:
+            raise Blocked(_refusal(wd, image, f"這個工作目錄已有完整成果，但「{name}」階段的輸入或程式變了，"
+                                              "--resume 會重新生成之後的所有階段，所以沒有執行"))
         for later in [n for n, _ in STAGES][[n for n, _ in STAGES].index(name):]:
             state.pop(later, None)  # 這一階段與之後的都要重做；中斷在這裡時，續跑會從這裡開始
         steps[name] = call()
@@ -143,6 +155,35 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
     if resume:
         out["skipped"] = skipped
     return out
+
+
+ROUTES = {  # 既有角色的每種操作各用一個指令（spec skill-operation-routing）
+    "調整動畫參數（速度、幅度，可一次多個）": "c2s update -w {wd}",
+    "只重做或替換一個部件": "c2s prepare -w {wd} --replace 部件=修好的.png",
+    "品質檢查（唯讀）": "c2s check -w {wd}",
+    "還原上一個發布版本": "c2s viewer sync --restore -w {wd}",
+    "匯出交付資料夾": "c2s export -w {wd} --to 資料夾",
+    "Mesh 開關與密度": "c2s mesh -w {wd} --on --target 面數",
+    "確定要整個重新生成（先備份現有成果）": "c2s run {image} -w {wd} --regenerate",
+}
+
+
+def _refusal(wd, image, why):
+    return {"status": "refused", "workdir": str(wd), "message": why + "；沒有改動任何檔案",
+            "commands": {k: v.format(wd=f'"{wd}"', image=f'"{image}"') for k, v in ROUTES.items()},
+            "next": "依要做的事改用 commands 裡對應的指令"}
+
+
+def backup(wd):
+    """--regenerate 前把交易範圍內的檔案（與失敗還原同一個範圍）複製到 backups/<時間>/，回傳相對路徑。"""
+    from .workdir_snapshot import in_scope
+    wd = Path(wd)
+    out = wd / "backups" / time.strftime("%Y%m%d-%H%M%S")
+    for f in in_scope(wd):
+        if f.is_relative_to(wd):  # 圖片旁的 overrides/ 是輸入，重新生成不會改它
+            (out / f.relative_to(wd)).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, out / f.relative_to(wd))
+    return out.relative_to(wd).as_posix()
 
 
 class Blocked(C2SError):

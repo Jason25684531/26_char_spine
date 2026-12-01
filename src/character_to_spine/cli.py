@@ -142,7 +142,11 @@ def _parser():
     s.add_argument("--engine", default="auto", choices=list(ENGINES),
                    help="拆補圖引擎：auto（預設，See-through 結果較好的部件才採用）、legacy（v1.2.1 原有引擎）、seethrough（A/B 用）")
     s.add_argument("--spine-exe")
-    s.add_argument("--resume", action="store_true", help="中斷後接續：跳過輸入沒變、輸出還在的階段（run_state.json）")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--resume", action="store_true",
+                   help="中斷後接續：跳過輸入沒變、輸出還在的階段（run_state.json）；已完整的專案有階段要重做時拒絕")
+    g.add_argument("--regenerate", action="store_true",
+                   help="已有成果的工作目錄仍要整個重新生成：先把現有成果備份到 backups/<時間>/。調參數用 c2s update、補圖用 c2s prepare --replace")
     s.add_argument("--reference", action="append", default=[], metavar="WORKDIR",
                    help="同角色、已處理過的工作目錄（可重複）：被遮住的部件以它看得見的像素對位補上，只在本機處理")
     s.add_argument("--viewer", action="store_true", help="完成後在官方 Skeleton Viewer 顯示（已開啟則同步）")
@@ -236,8 +240,10 @@ def _dispatch(a, wd):
         if a.action == "sync":
             return viewer_bridge.sync(wd, restore=a.restore)
         return getattr(viewer_bridge, {"open": "open_viewer"}.get(a.action, a.action))(wd)
-    return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, spine_exe=a.spine_exe, resume=a.resume, engine=a.engine,
-                        references=a.reference, viewer=a.viewer, no_cache=a.no_cache, quality=a.quality)
+    kept = pipeline.backup(wd) if a.regenerate and (wd / "spine" / "character.json").is_file() else None
+    out = pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, spine_exe=a.spine_exe, resume=a.resume, engine=a.engine,
+                       references=a.reference, viewer=a.viewer, no_cache=a.no_cache, quality=a.quality, guard=not a.regenerate)
+    return {**out, "backup": kept} if kept else out
 
 
 def main(argv=None):
