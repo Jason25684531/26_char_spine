@@ -25,6 +25,8 @@ from release_gate import ABS_PATH, OWN_JARS, SECRET, TEXT  # noqa: E402
 
 NAME = "Character-to-Spine-Assistant"
 FORBIDDEN_FILES = {"java.exe", "javaw.exe", "jvm.dll"}
+QT_OPENSSL = ("libssl-3-x64", "libcrypto-3-x64")  # 給 Qt 的 OpenSSL：assistant.spec 排除，沒有附它的授權
+QT_NOTICES = ROOT / "packaging" / "licenses" / "Qt-third-party"
 WEIGHTS = (".safetensors", ".onnx", ".ckpt", ".pt", ".pth", ".gguf")
 BINARY = (".dll", ".pyd", ".exe")
 OWN_MODULES = ("character_to_spine", "launch")
@@ -85,6 +87,8 @@ def scan_onedir(onedir, extra_paths=()):
             problems.append(f"不得包含 Java 執行環境：{rel}")
         elif low.endswith(WEIGHTS):
             problems.append(f"不得包含模型權重：{rel}")
+        elif low.startswith(QT_OPENSSL):
+            problems.append(f"不得包含給 Qt 用的 OpenSSL（沒有附它的授權，見 packaging/assistant.spec）：{rel}")
         elif low.endswith(TEXT):
             check_bytes(rel, f.read_bytes(), strict=True)
         elif low.endswith(BINARY + (".pyc",)):
@@ -142,11 +146,13 @@ def _license_files(dist):
 def collect_licenses(onedir):
     """把要隨程式散布的授權全文放進 <onedir>/licenses/：LGPLv3 與它引用的 GPLv3（packaging/licenses/，Qt／PySide6 用）、
     Python 的 LICENSE.txt（含 Python 內附的 OpenSSL、libffi 等）、PyInstaller 的 bootloader 授權，以及 onedir 實際收錄的
-    每個第三方套件在本機安裝中的授權檔。回傳 {"components": [...], "missing": [...]}，同時寫成 licenses/INDEX.txt。"""
+    每個第三方套件在本機安裝中的授權檔；Qt DLL 內含的第三方元件授權是 packaging/collect_qt_notices.py 事先收好的
+    Qt-third-party/。回傳 {"components": [...], "missing": [...]}，同時寫成 licenses/INDEX.txt；missing 不是空的，建置就失敗。
+    檢查：onedir 裡每個 Qt DLL 都要在 Qt-third-party/components.json 判斷過，每個收錄的套件都要列在 LICENSES.md。"""
     from importlib.metadata import distribution, packages_distributions
     dest = Path(onedir) / "licenses"
     shutil.rmtree(dest, ignore_errors=True)
-    shutil.copytree(ROOT / "packaging" / "licenses", dest)
+    shutil.copytree(ROOT / "packaging" / "licenses", dest, ignore=shutil.ignore_patterns(".gitattributes"))
     shutil.copy2(ROOT / "LICENSES.md", dest / "LICENSES.md")
     missing = []
     py_license = Path(sys.base_prefix) / "LICENSE.txt"
@@ -172,11 +178,19 @@ def collect_licenses(onedir):
                      "files": [f"{folder}/{Path(*f.parts[1:]).as_posix()}" for f in files]})
         if not files:
             missing.append(f"{meta['Name']} {dist.version}：安裝內容裡沒有授權檔")
-    if any(r["name"].lower().startswith("pyside6") for r in rows):
-        missing.append("Qt 第三方元件聲明（Qt 內附的 freetype、harfbuzz、libpng、zlib、PCRE2 等）：PySide6 的 wheel 沒有附這份檔案，"
-                       "請見 https://doc.qt.io/qt-6/licenses-used-in-qt.html")
+    qt_dir = Path(onedir) / "_internal" / "PySide6"
+    qt_files = [p.relative_to(qt_dir).as_posix() for p in qt_dir.rglob("*.dll")
+                if p.name.startswith("Qt6") or p.name == "opengl32sw.dll" or p.parts[-3] == "plugins"]
+    reviewed = json.loads((QT_NOTICES / "components.json").read_text(encoding="utf-8"))["binaries"]
+    missing += [f"{rel}：Qt-third-party/components.json 沒有判斷這個 Qt 檔內含的第三方元件（換 Qt 版本後重跑 "
+                "packaging/collect_qt_notices.py）" for rel in sorted(qt_files) if rel not in reviewed]
+    listed = re.sub(r"[^a-z0-9]", "", (ROOT / "LICENSES.md").read_text(encoding="utf-8").lower())
+    missing += [f"LICENSES.md 沒有列出隨附的 {r['name']} {r['version']}" for r in rows
+                if re.sub(r"[^a-z0-9]", "", r["name"].lower()) not in listed]
     lines = ["Character-to-Spine Assistant 隨附的第三方元件授權（建置時由 scripts/release/build_assistant.py 從建置環境收集）", "",
              "LGPL-3.0.txt、GPL-3.0.txt：Qt 6／PySide6／Shiboken6 以 LGPLv3 授權使用（LGPLv3 引用 GPLv3 的條款）。",
+             "Qt-third-party/：Qt DLL 內含的第三方元件（zlib、FreeType、HarfBuzz、libpng、PCRE2 等）與 opengl32sw.dll"
+             "（Mesa llvmpipe、LLVM）的授權全文，清單與收錄理由見 Qt-third-party/NOTICE.md。",
              "Python-LICENSE.txt：Python 與它內附的第三方元件。", ""]
     lines += [f"{r['name']} {r['version']}（{r['license']}）：" + ("、".join(r["files"]) or "沒有授權檔") for r in rows]
     lines += ["", "缺少的授權檔：", *(f"- {m}" for m in missing or ["（無）"])]
@@ -209,6 +223,9 @@ def main(argv=None):
     onedir = work / "dist" / NAME
     t_pyi = time.time() - t0
     licenses = collect_licenses(onedir)  # 放在掃描之前：授權檔一樣要通過內容掃描
+    if licenses["missing"]:
+        print("授權檢查 FAIL：\n" + "\n".join(licenses["missing"]))
+        return 2
     if problems := scan_onedir(onedir):
         print("內容掃描 FAIL：\n" + "\n".join(problems))
         return 2

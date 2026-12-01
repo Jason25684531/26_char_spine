@@ -9,13 +9,22 @@
 | 元件 | 授權 | 全文 |
 |---|---|---|
 | Qt 6、PySide6 Essentials、Shiboken6 | LGPLv3（使用的選項；另可選 GPLv2／GPLv3 或 Qt 商業授權） | `LGPL-3.0.txt`、它引用的 `GPL-3.0.txt`；PySide6 wheel 附的 `LicenseRef-Qt-Commercial.txt` |
+| Qt DLL 內含的第三方元件（zlib、FreeType、HarfBuzz、libpng、libjpeg-turbo、libtiff、libwebp、PCRE2 等）、`opengl32sw.dll`（Mesa llvmpipe 與 LLVM） | 各元件自己的授權（MIT、BSD、Zlib、FTL、IJG、Apache-2.0、CC0-1.0、NCSA 等） | `Qt-third-party\`，清單、版本、著作權行與收錄理由見 `Qt-third-party\NOTICE.md` |
 | Python 3.12 與它內附的元件（OpenSSL、libffi、zlib、expat 等） | PSF License 與各元件的授權 | `Python-LICENSE.txt` |
 | numpy | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | `numpy-<版本>\` |
 | opencv-python | Apache-2.0；內附第三方元件見 `LICENSE-3RD-PARTY.txt` | `opencv-python-<版本>\` |
 | Pillow | MIT-CMU | `pillow-<版本>\` |
 | PyInstaller bootloader | GPLv2 或更新版本，附允許散布以它建置之程式的例外條款 | `pyinstaller-<版本>\` |
+| typing_extensions 4.16.0 | PSF-2.0 | `typing_extensions-<版本>\` |
 
-Qt 以動態連結的 DLL 放在 `_internal\PySide6\`，使用者可以換成自己編譯的相容版本（LGPLv3 第 4 節）。PySide6 的 wheel 沒有附 Qt 內部第三方元件（freetype、harfbuzz、libpng、zlib、PCRE2 等）的聲明檔，這份清單請見 https://doc.qt.io/qt-6/licenses-used-in-qt.html。
+Qt 以動態連結的 DLL 放在 `_internal\PySide6\`，使用者可以換成自己編譯的相容版本（LGPLv3 第 4 節）。
+
+PySide6 的 wheel 沒有附 Qt 內部第三方元件的聲明檔，`Qt-third-party\` 由 `packaging/collect_qt_notices.py` 從 Qt 6.12.0 官方原始碼的 `qt_attribution.json` 與它們指到的授權檔收集（原樣內容），Mesa 與 LLVM 的授權取自各自專案在 `opengl32sw.dll` 內版本的原始碼。哪些元件編進了隨附的 DLL 是依 Qt 的說明與對 DLL 的檢查所做的判斷，理由逐項寫在 `NOTICE.md`；無法確認的也一併附上。Qt 官方的清單：https://doc.qt.io/qt-6/licenses-used-in-qt.html。
+
+依 FreeType License 與 IJG License 的要求：
+
+- Portions of this software are copyright © 2026 The FreeType Project (www.freetype.org).  All rights reserved.（本軟體部分基於 FreeType Team 的成果，FreeType 2.14.3）
+- This software is based in part on the work of the Independent JPEG Group.（libjpeg-turbo 3.2.0，用在 Qt 的 JPEG 與 TIFF 外掛）
 
 ## 不隨包散布、由使用者自行取得的元件
 
@@ -33,3 +42,5 @@ Qt 以動態連結的 DLL 放在 `_internal\PySide6\`，使用者可以換成自
 
 - 唯一隨包的 `.jar` 是本專案自己的取樣器 `spine38-sampler.jar`，只含本專案程式；執行時連結使用者自行取得的 Viewer jar。
 - 建置腳本會掃描安裝內容：出現第三方 jar、Java、模型權重、金鑰或開發機路徑就失敗。
+- 建置腳本會核對授權：有 Qt DLL 沒在 `Qt-third-party\` 判斷過、有隨附的套件沒列在本文件，或套件沒有授權檔，就失敗。
+- 不隨包給 Qt 用的 OpenSSL（`libssl-3-x64.dll`、`libcrypto-3-x64.dll`）：建置時排除，出現就失敗。Python 自己的 `libssl-3.dll`、`libcrypto-3.dll` 隨 Python 散布，見 `Python-LICENSE.txt`。

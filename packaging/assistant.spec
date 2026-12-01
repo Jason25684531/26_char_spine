@@ -31,8 +31,11 @@ EXCLUDES = ["tkinter", "_tkinter", "unittest", "pydoc_data", "pytest", "matplotl
 
 a = Analysis([str(ROOT / "packaging" / "launch.py")], pathex=PATHEX, datas=datas, hiddenimports=hidden,
              excludes=EXCLUDES, noarchive=False)
-# 核心與 Assistant 不讀寫影片、不用 AVIF：拿掉 OpenCV 的 ffmpeg（39 MB）與 Pillow 的 AVIF 外掛（7.5 MB）
-a.binaries = [b for b in a.binaries if not Path(b[0]).name.startswith(("opencv_videoio_ffmpeg", "_avif"))]
+# 核心與 Assistant 不讀寫影片、不用 AVIF：拿掉 OpenCV 的 ffmpeg（39 MB）與 Pillow 的 AVIF 外掛（7.5 MB）。
+# PyInstaller 的 QtNetwork hook 會把建置機 PATH 上的 OpenSSL（libssl-3-x64 等，例如 Git for Windows 附的）收進來給
+# qopensslbackend 用：內容隨建置機而變、也沒有附它的授權，拿掉（Qt 另有 Schannel 後端；Python 的 libssl-3.dll 不受影響）
+a.binaries = [b for b in a.binaries
+              if not Path(b[0]).name.startswith(("opencv_videoio_ffmpeg", "_avif", "libssl-3-x64", "libcrypto-3-x64"))]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Character-to-Spine-Assistant", console=False,
           upx=False, debug=False, strip=False)
