@@ -23,6 +23,7 @@ from .workdir_snapshot import restore_on_error
 
 
 READ_ONLY = {"check"}  # 不取專案鎖：別的工作進行中也能檢查。validate 會寫 validation_report.json，要取鎖
+READ_ONLY_ACTIONS = {("viewer", "validate"), ("repair-log", "list"), ("repair-log", "allowed")}
 REPORT_HINT = ("照 SKILL.md 第 4～7 步檢查 layer_preview.png、report/visual_check.png 後回報；"
                "回報整份使用使用者提問的語言（中文提問就用中文），檔名與部件名稱是英文也一樣。")
 
@@ -242,7 +243,7 @@ def main(argv=None):
     wd = None
     try:
         wd = pipeline.resolve_workdir(getattr(a, "image", None), a.workdir)
-        if a.command in READ_ONLY or (a.command == "viewer" and a.action == "validate"):
+        if a.command in READ_ONLY or (a.command, getattr(a, "action", None)) in READ_ONLY_ACTIONS:
             result = _dispatch(a, wd)
         else:
             with project_lock(wd, f"c2s {a.command}"):
