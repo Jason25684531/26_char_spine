@@ -4,7 +4,7 @@
 
 | 項目 | 內容 |
 |---|---|
-| 版本 | **1.5.1**：桌面程式 Character-to-Spine Assistant 與 Skill 使用同一版核心；一次套用多個參數、只修一個部件、唯讀檢查、精簡的交付資料夾（見 [v1.5.1 改了什麼](#v151-改了什麼)） |
+| 版本 | **1.5.2**（PoC）：Skill 改為輕量版，透過 APP 或可攜版附的 `c2s` 執行；每種操作一條固定指令，`c2s run` 不再覆寫已有成果；解析快取按需載入。v1.5.1 的內容見 [v1.5.1 改了什麼](#v151-改了什麼) |
 | 用法 | 美術：安裝 `Character-to-Spine-Assistant-v1.5.1-Setup.exe`。Agent：在 Codex／Claude Code 對 Skill 說一句話。指令：`c2s run <圖片> --resume --viewer` |
 | 交付 | 交付資料夾：Spine 3.8.99 JSON＋Atlas＋貼圖頁、分層 PNG、預覽 GIF、原圖、總覽圖、`驗收摘要.md` |
 | 環境 | Windows；Assistant 不需要安裝 Python，Skill 需要 Python 3.11 以上；不需要 API Key |
@@ -142,33 +142,23 @@ flowchart LR
 | Codex 生圖 | Codex 內建 image_gen | 要，需先 `c2s consent <圖片>` | 呼叫 7 次，0 次採用 |
 | 人工補畫／覆寫圖 | `--replace <部件>=<png>` | 不用 | 3 個部件用程式產生的覆寫圖 |
 
-逐部件紀錄見 [docs/acceptance/v1.4.1/repair_sources.md](docs/acceptance/v1.4.1/repair_sources.md)。
+逐部件紀錄在 v1.4.1 的驗收資料（`docs/acceptance/v1.4.1/repair_sources.md`，不在版控內）。
 
 ## 安裝
 
 **美術（桌面程式）**：執行 `Character-to-Spine-Assistant-v1.5.1-Setup.exe`，不需要系統管理員、不需要 Python。預設裝在 `%LOCALAPPDATA%\Programs\Character-to-Spine Assistant`，從開始功能表啟動時，沒選輸出位置的新專案建在「文件\Character-to-Spine」底下。Skeleton Viewer 與 Java 不在安裝包裡，在「環境設定」按一下就從官方下載並核對。解除安裝不會刪掉你的專案。第三方授權全文在安裝資料夾的 `licenses\`。
 
-**Agent（Skill）**：
+**Agent（Skill）**：Skill 是輕量版，只有說明與啟動器；`c2s` 由桌面程式的安裝檔（安裝資料夾內的 `c2s.exe`）或可攜版提供，所以先裝好其中一個。啟動器依序找環境變數 `C2S_CLI`、安裝程式登記的 `%LOCALAPPDATA%\character-to-spine\cli.json`、可攜版資料夾裡的 `c2s.exe`，版本與 Skill 不同時不執行並說明原因。
 
 ```powershell
-# 1. 產生 Skill 安裝包（在本專案內）：dist\character-to-spine-v1.5.1.zip，打包後自動掃描內容
-.venv\Scripts\python.exe scripts\release\build_skill.py
+# 發佈資料夾裡的 Skills\character-to-spine（路徑可以有中文與空白）；不需要系統管理員權限
+powershell -ExecutionPolicy Bypass -File Skills\character-to-spine\install.ps1
 
-# 2. 安裝（不需要系統管理員權限）
-powershell -ExecutionPolicy Bypass -File dist\character-to-spine\install.ps1
-
-# 3. 檢查環境
-c2s doctor
+# 確認 Skill 找得到 c2s、版本相同
+python "$HOME\.agents\skills\character-to-spine\scripts\c2s.py" --version
 ```
 
-拿到的是發佈資料夾時，改用裡面的 zip（路徑可以有中文與空白）：
-
-```powershell
-Expand-Archive character-to-spine-v1.5.1.zip -DestinationPath skill
-powershell -ExecutionPolicy Bypass -File skill\character-to-spine\install.ps1
-```
-
-安裝程式會把 Skill 放到 `~/.agents/skills`（Codex）與 `~/.claude/skills`（Claude Code），並在 `%LOCALAPPDATA%\character-to-spine\runtime` 建立執行環境。
+安裝程式會把 Skill 放到 `~/.agents/skills`（Codex）與 `~/.claude/skills`（Claude Code）。目的地已有舊版時，先把它整個複製到 `%LOCALAPPDATA%\character-to-spine\skill-backups\<時間>\`，不刪除既有資料夾裡的 `.venv`；`-Restore` 回到最近一次備份。開發時在本專案內用 `scripts\release\build_skill.py` 產生 `dist\character-to-spine\`，並把 `C2S_CLI` 設為 `.venv\Scripts\python.exe -m character_to_spine.cli` 直接執行原始碼。
 
 | 選項 | 用途 |
 |---|---|
@@ -176,7 +166,7 @@ powershell -ExecutionPolicy Bypass -File skill\character-to-spine\install.ps1
 | `-SeeThrough` | 另外安裝本機拆補圖模型 See-through（NVIDIA 顯卡 8 GB 以上，約 14 GB 磁碟） |
 | `-Viewer` | 另外安裝官方 Skeleton Viewer 3.8.99 與可攜式 Java（已有 Java 就沿用；核對 SHA-256，不改 PATH） |
 | `-ViewerJar <路徑>` | 搭配 `-Viewer`，用自己已有的 Viewer jar（一樣核對雜湊），不下載 |
-| `-SkipRuntime` | 只放 Skill，不建立執行環境 |
+| `-Restore` | 回到最近一次備份的 Skill（目前的版本也先備份） |
 | `-Uninstall` | 移除（含 viewer 與 java 資料夾） |
 
 ## 使用
@@ -289,7 +279,7 @@ python skills\character-to-spine\scripts\summary.py output\hero
 | 類別 | 內容 |
 |---|---|
 | 一次套用多個參數 | 速度、幅度、頭髮擺動、彈性可以一次改好再套用，只產生一個新版本，Viewer 只重新載入一次 |
-| 更新變快 | 只改速度時不重算圖片與露出範圍；沒變的階段沿用上一次的結果。〔待填：最終量測的前後秒數〕 |
+| 更新變快 | 只改速度時不重算圖片與露出範圍；沒變的階段沿用上一次的結果。實測（角色「人物 拷贝」，中位數）：只改速度 107.7 → 1.05 秒、幅度調回算過的值 99.2 → 2.94 秒、沒算過的幅度 102.1 → 44.4 秒 |
 | 只修一個部件 | 替換一個部件時，其他部件的圖檔不變；會受影響的相鄰部件列出來，由你決定要不要一併更新（`--expand`） |
 | 共用專案鎖 | Assistant、`c2s` 與 Agent 不會同時改同一個角色；被擋下的一方回報 BLOCKED，什麼都不改 |
 | 唯讀檢查 | `c2s check` 與 Assistant 的「品質檢查」只看不改 |
@@ -385,7 +375,7 @@ python scripts/release/assemble_v151.py --layout human-acceptance --commit <rele
 | 03_cyber_gambler | 2 | 0 | 0 | 右袖揮動時與身體分離、髮絲旁有補圖痕跡；修三輪仍不通過 |
 | 合計 | 18 | **7** | 15 | |
 
-完整紀錄：[ACCEPTANCE_REPORT.md](docs/acceptance/v1.4.1/ACCEPTANCE_REPORT.md)、[visual_review.md](docs/acceptance/v1.4.1/visual_review.md)。
+完整紀錄在 v1.4.1 的驗收資料（`docs/acceptance/v1.4.1/` 的 `ACCEPTANCE_REPORT.md`、`visual_review.md`，不在版控內）。
 
 ## 發佈資料夾
 
@@ -459,14 +449,9 @@ Character-to-Spine-Deliverables-v1.4.1/
 
 | 文件 | 內容 |
 |---|---|
-| [docs/USAGE.md](docs/USAGE.md) | 安裝、指令、Skill 用法、補畫與排錯 |
-| [交付報告](docs/reference/Character-to-Spine_Delivery_Report.md)（[PDF](docs/reference/Character-to-Spine_Delivery_Report.pdf)） | 製作邏輯、流程、成品清單 |
-| [迭代報告](docs/reference/Character-to-Spine_Iteration_Report.md)（[PDF](docs/reference/Character-to-Spine_Iteration_Report.pdf)） | 各版本的做法與取捨 |
-| [docs/acceptance/v1.4.1/](docs/acceptance/v1.4.1/) | v1.4.1 驗收與量測紀錄 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架構摘要 |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | 設計決策與理由 |
 | [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) | 已知問題 |
-| [docs/CONVENTIONS.md](docs/CONVENTIONS.md) | 目錄與命名規範 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本紀錄 |
 
 ## 開發者
@@ -490,4 +475,4 @@ uv venv .venv --python 3.11
 | `openspec/` | 規格與變更提案 |
 | `docs/` | 文件、驗收紀錄、README 用圖 |
 
-批次驗收與發佈指令見 [docs/USAGE.md](docs/USAGE.md) 第 7 節。
+發佈資料夾的組法見上面「發佈資料夾」一節。

@@ -31,7 +31,7 @@ def mentions(text):
     spans = re.findall(r"```[^\n]*\n(.*?)```", text, re.S) + re.findall(r"(?<!`)`([^`\n]+)`(?!`)", text)
     for span in spans:
         for line in span.splitlines():
-            line = re.sub(r'python\s+"[^"]*c2s\.py"', "c2s", line)
+            line = re.sub(r"""python\s+(["'])[^"']*c2s\.py\1""", "c2s", line)
             for cmd in re.findall(r"(?:^|[\s(→])c2s\s+([^→|；;，、]+)", line):
                 yield "cmd", cmd.split()
             if re.fullmatch(r"--[a-z][a-z-]*", line.strip()):
@@ -81,7 +81,9 @@ def test_main_flow_is_short_and_advanced_options_live_in_references():
     """spec handoff-export「主要說明的長度」：日常情境各一條指令；生成式補圖的進階選項只在 references。"""
     text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
     table = text.split("## 日常操作", 1)[1].split("\n\n", 2)[1]
-    assert len([ln for ln in table.splitlines() if ln.startswith("| ") and "---" not in ln]) - 1 == 6
+    # spec skill-operation-routing：新角色、調參數、Mesh、只修一個部件、品質檢查、還原、匯出，各一列
+    assert len([ln for ln in table.splitlines() if ln.startswith("| ") and "---" not in ln]) - 1 == 7
+    assert "尚未併入" not in text
     for flag in ("--begin", "--reopen", "--rollback", "--unavailable", "--strategy", "--engine", "--reference", "--spine-exe"):
         assert flag not in text, flag
     assert "--spine-version" not in "".join(d.read_text(encoding="utf-8") for d in DOCS)
@@ -109,3 +111,10 @@ def test_versions_agree():
 def test_docs_reference_existing_skill_files(doc):
     for ref in re.findall(r"references/[\w.-]+\.md", doc.read_text(encoding="utf-8")):
         assert (SKILL / ref).is_file(), f"{doc.name} 提到不存在的 {ref}"
+
+
+def test_skill_paths_are_single_quoted():
+    """C1 S-06：PowerShell 會展開雙引號裡的 $() 與反引號，Skill 指引的路徑一律用單引號。"""
+    for doc in (SKILL / "SKILL.md", *sorted((SKILL / "references").glob("*.md"))):
+        text = doc.read_text(encoding="utf-8")
+        assert not re.search(r'"<SKILL_DIR>', text), doc.name

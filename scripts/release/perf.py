@@ -9,6 +9,10 @@ output/v1.5.0/acceptance/<角色> 複製到 <work>/<label>/<角色>，output/v1.
 複製到 <work>/<label>/_src/<角色>/，副本內 JSON 的絕對路徑改指向副本（否則 replace_part 會寫進 v1.4.1 的 .overrides）。
 不開 Skeleton Viewer、不呼叫 AI Agent；Viewer 同步走「發佈到資料夾、沒有開著的 Viewer」路徑。
 可續跑：輸出 JSON 已有的角色跳過（--force 重跑）。
+
+同一組效能工具：perf_ab.py（優化前後對照）→ perf_final.py（PERFORMANCE_FINAL.json）→ perf_report.py（報告，敘述在
+perf_report_template.md）與 perf_charts.py（圖）；增量與完整重做的逐位元一致性 Gate 是 incremental_gate.py；
+報告引用的 3.8 關鍵格簡化原型是 keyframe_prototype.py。
 """
 import argparse
 import cProfile

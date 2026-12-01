@@ -444,3 +444,59 @@ def test_extension_closes_thin_gaps_but_not_large_lookalike_areas():
     poly2 = np.zeros((h, w), bool); poly2[20:80, 20:30] = True
     above2 = np.zeros((h, w), bool); above2[20:80, 30:80] = True  # 50 px 寬的一大片
     assert (seethrough.extend(src, poly2, above2, cand) == poly2).all()
+
+
+def test_cached_decomposition_does_not_query_the_gpu(fake_repo, tmp_path, monkeypatch):
+    """spec cache-reuse：命中快取的解析不重新推論；GPU 查詢（nvidia-smi 子程序，實測約 4 秒）只在要推論時做。"""
+    img = src_png(tmp_path / "a.png")
+    monkeypatch.setattr(seethrough, "hardware", lambda: GPU8)
+    first = seethrough.decompose(img, tmp_path / "cache")
+
+    def no_gpu_query():
+        raise AssertionError("命中快取時不該查 GPU")
+    monkeypatch.setattr(seethrough, "hardware", no_gpu_query)
+    again = seethrough.decompose(img, tmp_path / "cache")
+    assert again["cached"] and again["dir"] == first["dir"] and len(calls(fake_repo)) == 1
+
+
+def _padded_layers(d):
+    lay = np.zeros((96, 96, 4), np.uint8)
+    lay[30:60, 20:50] = (10, 200, 10, 255)
+    for tag in ("topwear", "handwear"):
+        Image.fromarray(lay).save(d / f"{tag}.png")
+    Image.fromarray(np.full((96, 96), 51, np.uint8)).save(d / "topwear_depth.png")
+    Image.fromarray(np.zeros((96, 96, 4), np.uint8)).save(d / "objects.png")  # 空圖層：不會用到
+
+
+def _same(a, b):
+    return list(a) == list(b) and all(np.array_equal(a[t][0], b[t][0]) and np.array_equal(a[t][1], b[t][1]) for t in a)
+
+
+def test_second_load_reads_the_unpadded_cache_without_decoding_layers(tmp_path, monkeypatch):
+    """spec cache-reuse：命中時不解碼用不到的圖層；unpad 的結果存回快取，第二次讀到的與重算的逐位元相同。"""
+    _padded_layers(tmp_path)
+    first = seethrough.load_layers(tmp_path, (60, 80))
+    assert list(first) == ["handwear", "topwear"]
+
+    def no_decode(*a, **k):
+        raise AssertionError("命中快取時不該解碼圖層")
+    with monkeypatch.context() as m:
+        m.setattr(seethrough, "unpad", no_decode)
+        m.setattr(seethrough.Image, "open", no_decode)
+        again = seethrough.load_layers(tmp_path, (60, 80))
+    assert _same(again, first)
+
+
+def test_corrupt_unpadded_cache_is_a_miss(tmp_path):
+    """spec cache-reuse：快取檔內容與紀錄的雜湊不同 → 視為未命中並重算，不使用損毀的資料。"""
+    _padded_layers(tmp_path)
+    first = seethrough.load_layers(tmp_path, (60, 80))
+    cached = [p for p in tmp_path.iterdir() if p.suffix == ".npz"]
+    assert len(cached) == 1
+    data = bytearray(cached[0].read_bytes())
+    data[len(data) // 2] ^= 0xFF
+    cached[0].write_bytes(bytes(data))
+    assert _same(seethrough.load_layers(tmp_path, (60, 80)), first)
+    (tmp_path / "topwear.png").write_bytes((tmp_path / "handwear.png").read_bytes())  # 來源圖層變了：不沿用
+    Image.fromarray(np.zeros((96, 96, 4), np.uint8)).save(tmp_path / "handwear.png")
+    assert list(seethrough.load_layers(tmp_path, (60, 80))) == ["topwear"]

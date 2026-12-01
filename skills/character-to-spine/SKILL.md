@@ -13,29 +13,32 @@ metadata:
 
 ## 執行 c2s
 
-指令一律寫成（`<SKILL_DIR>` 是載入本 Skill 時顯示的 Base directory，路徑要加引號）：
+指令一律寫成（`<SKILL_DIR>` 是載入本 Skill 時顯示的 Base directory）。路徑一律用**單引號**：PowerShell 會展開雙引號裡的 `$(...)`、`$變數` 與反引號，檔名含這些字元時會執行到別的東西。圖片路徑等參數也一樣用單引號：
 
 ```
-python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
+python '<SKILL_DIR>/scripts/c2s.py' <子命令> [參數]
 ```
 
-- 先單獨執行一次 `python "<SKILL_DIR>/scripts/c2s.py" --version`，timeout 設 10 分鐘：用 `install.ps1` 安裝過時直接使用共用執行環境，不需要網路；沒有時第一次使用會自動安裝（需要網路，約 1～3 分鐘）。不要自己複製 c2s，不要另外 `pip install`。環境有問題時執行 `c2s doctor`，照它的中文提示處理。
-- Windows 找不到 `python` 時改用 `py -3`。需要 Python 3.11 以上；沒有就請使用者安裝 Python，這是唯一需要使用者動手的情況。
+- 它只找已安裝的 c2s（Character-to-Spine APP 或可攜版附的 `c2s.exe`），核對版本與本 Skill 相同後轉呼叫，不安裝任何東西、不需要網路。先單獨執行一次 `python '<SKILL_DIR>/scripts/c2s.py' --version`。
+- 「找不到已安裝的 c2s」：請使用者安裝 Character-to-Spine（安裝檔或可攜版）。「版本不符」：把訊息裡的兩個版本告訴使用者，請他安裝同一版。不要自己 `pip install`、複製或建置 c2s。環境有問題時執行 `c2s doctor`，照它的中文提示處理。
+- Windows 找不到 `python` 時改用 `py -3`；沒有 Python 就請使用者安裝。
 
 以下用 `c2s` 代表上面那一整串。任何指令都可加 `-w <工作目錄>`；不加時用上一次的角色（`output/<圖名>/`）。輸出一律是 Spine 3.8.99 JSON＋Atlas。
 
-## 日常操作：每種情境一條指令
+## 日常操作：每種操作一條固定指令
 
-| 使用者要的 | 你執行 |
+| 使用者要的 | 你執行（只用這一條，不要改用 `c2s run` 重新生成） |
 |---|---|
-| 生成新角色並顯示 | `c2s run <圖片> --resume --viewer`。第一次結束碼 2：照「流程」第 2 步寫 parts.json 後，同一條指令再跑一次 |
-| 一次調整多個動畫參數（速度、幅度、頭髮擺動、彈性）後同步 | 把要改的值**一次全部**寫進圖片旁 `<圖名>.parts.json` 的 `motion_overrides`（`references/parts-format.md`），再 `c2s update --viewer`：只重做受影響的階段（只改速度約 1 秒），Viewer 只同步一次。只有一邊改的參數自動採用那一邊；結束碼 2 是兩邊（正式檔與工作目錄，例如在 Assistant 調的）都改了同一個參數且值不同：把訊息給使用者看，照使用者選的加 `--keep-workdir`（衝突的鍵用工作目錄的值）或 `--from-source`（全部照正式檔）再跑。要把參數清回預設用 `c2s update --reset happy.speed ...`，全部清掉用 `--reset --all`。交付前再 `c2s run <圖片> --resume --viewer` 補做品質修正與驗收 |
+| 新角色：生成並顯示 | `c2s run <圖片> --resume --viewer`。第一次結束碼 2：照「流程」第 2 步寫 parts.json 後，同一條指令再跑一次 |
+| 調整動畫參數（一個或多個：速度、幅度、頭髮擺動、彈性）後同步 | 把要改的值**一次全部**寫進圖片旁 `<圖名>.parts.json` 的 `motion_overrides`（`references/parts-format.md`），再 `c2s update --viewer`：只重做受影響的階段（只改速度約 1 秒），Viewer 只同步一次。只有一邊改的參數自動採用那一邊；結束碼 2 是兩邊（正式檔與工作目錄，例如在 Assistant 調的）都改了同一個參數且值不同：把訊息給使用者看，照使用者選的加 `--keep-workdir`（衝突的鍵用工作目錄的值）或 `--from-source`（全部照正式檔）再跑。要把參數清回預設用 `c2s update --reset happy.speed ...`，全部清掉用 `--reset --all`。交付前 `c2s validate` 更新驗收報告 |
+| Mesh 開關與密度 | `c2s mesh --on --target <面數>`（整個角色的面數，上限 10,000）；`--off` 關閉，`c2s mesh status` 查看目前設定 |
 | 只修正一個部件 | `c2s prepare --replace <部件>=<修好的.png>`：只改寫這個部件並重新輸出。結果的 `affected` 列出相鄰部件、或結束碼 2 要求擴大時，告訴使用者，同意後加 `--expand` 再跑一次 |
-| 自己檢查美術問題並修正 | `c2s check`（唯讀，不改任何檔案）→ 照結果改 parts.json → `c2s run <圖片> --resume --viewer` → 再 `c2s check` |
+| 品質檢查 | `c2s check`（唯讀，不改任何檔案）。要修時照結果改 parts.json → `c2s run <圖片> --resume --regenerate --viewer`（先備份，只重做受影響的階段）→ 再 `c2s check` |
 | 還原到上一版 | `c2s viewer sync --restore` |
 | 交出成果 | `c2s export --to <資料夾>`：只含 `spine/`、`layers/`、`preview/`、原圖、總覽圖與 `驗收摘要.md`。`c2s run` 結束時也會在 `<工作目錄>/deliver/` 產生一份 |
 
-- `c2s run`、`c2s prepare` 有 `--quality standard|high`，預設 standard。high 的處理還在開發、尚未併入，目前只用 standard。
+- 已有成果的角色，`c2s run` 會拒絕（`status` 為 `refused`，不改任何檔案），`commands` 列出各操作該用的指令，照它改用。只有使用者要加動作（`--motion happy,walk`）或你改了 parts.json 時才加 `--resume --regenerate`：先把現有成果備份到工作目錄的 `backups/<時間>/`，沒變的階段照樣跳過。
+- `c2s run`、`c2s prepare` 有 `--quality standard|high`，預設 standard；high 重建完整部件輪廓、遮擋處走候選階梯，較慢。
 - 角色原本有 Walk 或 Shake 時，`c2s run` 要帶同樣的 `--motion`（例如 `--motion happy,walk`）；少列的動畫會被移除。
 - Viewer 開著時，任何修改之後執行 `c2s viewer sync`（`c2s run … --viewer` 會自己做）。
 - 結束碼：0 完成（仍要看驗收報告）、1 失敗（看輸出 JSON 與 `validation_report.json`）、2 還缺資料或要使用者決定（照 `message`／`next` 處理）、3 超出支援範圍（照實回報）、4 **BLOCKED：專案正被 Assistant 或另一個 c2s 寫入**，沒有寫任何檔案；等對方完成後重跑同一條指令，不要刪 `.c2s.lock`。
@@ -47,11 +50,11 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
 - 永久素材放在圖片旁：`<圖名>.parts.json`、遮罩、人工修補圖 `<圖名>.overrides/`。`output/<圖名>/` 只放可重建的產物。
 - 回報狀態只用 PASS／FAIL／BLOCKED／NOT_TESTED，以 `validation_report.json` 的每一項為準，不要看結束碼就說成功。`BLOCKED`、`NOT_TESTED` 不是完成。
 - 預覽 GIF 是 **Python Simulation Preview**，不是 Spine 算圖，回報時要這樣稱呼。
-- 被遮住的區域只補了**交付動畫會露出的那一圈**：補圖只對這次產生的動畫有效，新增動作、加大幅度、改圖層順序之後要重跑 `c2s run --resume`，回報時要說明。
+- 被遮住的區域只補了**交付動畫會露出的那一圈**：補圖只對這次產生的動畫有效，新增動作、改圖層順序之後要 `c2s run <圖片> --resume --regenerate`（調幅度用 `c2s update`，它會自己重算），回報時要說明。
 - `needs_manual` 的部件要列給使用者，不能說已修好。不要為了讓露出消失而縮小動作或改圖層順序。
 - `st_repaired` 與 `ai_repaired` 的部件都**必須目視判定**並以 `c2s review` 記錄（`references/generative-repair.md`），沒判定的是 NOT_TESTED。
 - 只看這張圖本身判斷部件，不要讀專案裡其他角色的 `parts.json` 或輸出。
-- 做不到的事（Mesh、IK、表情；沒有 Spine 3.8 授權時的 `.spine` 專案）照 `references/providers-and-limits.md` 照實說明。
+- 做不到的事（IK、表情；沒有 Spine 3.8 授權時的 `.spine` 專案）照 `references/providers-and-limits.md` 照實說明。
 
 ## 流程（新角色）
 
@@ -66,9 +69,9 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
    - 破圖：`gap` 是關節縫隙（讓相鄰部件互相重疊幾個到十幾個像素）；`exposure` 是補得不可靠的露出圈，已列入補畫清單。`layer_cleanliness` 要是 PASS。
    - 坐姿、躺姿或只剩整體跳動：照實告訴使用者 Happy 不適用。
    - 開 `preview/*.gif` 用正常速度連續看 3 個循環：循環接縫不停頓、腳不沉進地面、頭髮與裙擺比身體晚一點才擺。數值通過不代表畫面合格，兩者分開寫。
-6. **修正**：改 parts.json 重跑。同一個問題最多改三輪，仍不行就改用 `mask`，或列為人工修補並說明。
+6. **修正**：改 parts.json 後 `c2s run <圖片> --resume --regenerate --viewer`。同一個問題最多改三輪，仍不行就改用 `mask`，或列為人工修補並說明。
 7. **彙整與獨立驗收**（回報前，不可省略）：
-   - 執行 `python "<SKILL_DIR>/scripts/summary.py" output/<圖名>`，整體狀態、各檢查項目、逐動作結論、人工補畫清單都以它的輸出為準。
+   - 執行 `python '<SKILL_DIR>/scripts/summary.py' output/<圖名>`，整體狀態、各檢查項目、逐動作結論、人工補畫清單都以它的輸出為準。
    - 啟動一個獨立的 Subagent（乾淨的上下文），只給它 `references/qa-checklist.md` 的完整內容與輸出資料夾的絕對路徑，不要告訴它你的看法。它判「不通過」或「不確定」的每一項都要列進回報；你不同意時兩邊都寫出來。
    - 宿主不能啟動 Subagent 時，寫明「未做獨立驗收：宿主不支援 Subagent」，並自己照清單逐項檢查、標明是自我檢查。
 8. **回報**：用使用者提問的語言寫，固定包含：
