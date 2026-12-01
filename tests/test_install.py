@@ -281,6 +281,20 @@ def test_launcher_uses_the_registered_cli_and_forwards_the_exit_code(tmp_path):
     assert launch(tmp_path, "-c", "import sys; sys.exit(7)")[0] == 7
 
 
+def test_launcher_reads_a_registry_written_in_the_system_code_page(tmp_path, monkeypatch):
+    """安裝程式用系統字碼頁寫 cli.json：安裝路徑含中文（例如中文使用者名稱）時不是 UTF-8，仍要讀得到。"""
+    monkeypatch.delenv("C2S_CLI", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
+    exe = tmp_path / "使用者" / "c2s.exe"
+    exe.parent.mkdir()
+    exe.write_bytes(b"MZ")
+    reg = tmp_path / "appdata" / "character-to-spine" / "cli.json"
+    reg.parent.mkdir(parents=True)
+    reg.write_bytes(json.dumps({"cli": str(exe), "version": "9"}, ensure_ascii=False).encode("mbcs"))
+    cmd, version, _ = _launcher(SKILL).find_cli(tmp_path / "nowhere" / "character-to-spine")
+    assert cmd == [str(exe)] and version == "9"
+
+
 def test_launcher_checks_the_version_of_a_cli_without_a_registered_version(tmp_path):
     """C2S_CLI 沒有登記版本：問 c2s --version，不符就不執行並說出兩個版本。"""
     fake = tmp_path / "fake_c2s.py"

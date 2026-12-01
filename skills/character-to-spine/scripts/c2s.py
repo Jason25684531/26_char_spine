@@ -36,7 +36,11 @@ def find_cli(skill=SKILL):
     if env:
         return [t.strip('"') for t in shlex.split(env, posix=False)], None, "環境變數 C2S_CLI"
     try:
-        reg = json.loads(registry().read_text(encoding="utf-8"))
+        raw = registry().read_bytes()
+        try:
+            reg = json.loads(raw.decode("utf-8-sig"))
+        except UnicodeDecodeError:  # 安裝程式用系統字碼頁寫檔：安裝路徑含中文時不是 UTF-8
+            reg = json.loads(raw.decode("mbcs" if os.name == "nt" else "utf-8", "replace"))
         if Path(reg["cli"]).is_file():
             return [reg["cli"]], reg.get("version"), str(registry())
     except (OSError, ValueError, KeyError, TypeError):
