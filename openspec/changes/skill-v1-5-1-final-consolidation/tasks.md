@@ -11,11 +11,11 @@
 ## 2. 規格進版控與核對（S 線）
 
 - [x] 2.1 `.gitignore` 的 `openspec/*` 改為只排除圖片、影片與壓縮檔；以 `git add --dry-run openspec` 檢查清單後加入並 commit（追蹤的檔案只有 `.md` 與 `.yaml`；以金鑰樣式掃描無命中）
-- [ ] 2.2 依實際程式補齊 29 份主規格的用途段落（`openspec validate --all --strict` 沒有用途佔位警告）
-- [ ] 2.3 處理 strict 驗證剩下的非用途問題，或逐項記錄不處理的原因（`openspec validate --all --strict` 結果附在 `openspec_reconcile.md`）
-- [ ] 2.4 核對 FO 第 9 節 19 個承接項與目前 34 個未完成項：每項標明由本提案哪個工項處理、仍在 FO、或延後；兩個封存的 change 維持封存與原有警告（`openspec_reconcile.md` 的列數等於 34，沒有一項同時出現在兩處計數）
-- [ ] 2.5 確認兩處規格一致：3.8.99 是唯一輸出格式；手動批次套用為預設、自動同步才有 1.5 秒。只檢查主規格與現行操作文件（SKILL.md、references、README、`--help`），封存的歷史紀錄保留原文（現行文件中搜尋 `--spine-version`、`--format` 無命中；與 `test_sliders_only_change_pending_until_apply_runs_one_job` 相符）
-- [ ] 2.6 FO 的 design.md 依實測改寫 Open Questions 與「依實測」段落 → FO 1.4（`openspec validate skill-v1-5-1-full-optimization --strict` 通過）
+- [x] 2.2 依實際程式補齊 29 份主規格的用途段落（`openspec validate --all --strict` 沒有用途佔位警告）
+- [x] 2.3 處理 strict 驗證剩下的非用途問題，或逐項記錄不處理的原因（`openspec validate --all --strict` 結果附在 `openspec_reconcile.md`）
+- [x] 2.4 核對 FO 第 9 節 19 個承接項與目前 34 個未完成項：每項標明由本提案哪個工項處理、仍在 FO、或延後；兩個封存的 change 維持封存與原有警告（`openspec_reconcile.md` 的列數等於 34，沒有一項同時出現在兩處計數）
+- [x] 2.5 確認兩處規格一致：3.8.99 是唯一輸出格式；手動批次套用為預設、自動同步才有 1.5 秒。只檢查主規格與現行操作文件（SKILL.md、references、README、`--help`），封存的歷史紀錄保留原文（現行文件中搜尋 `--spine-version`、`--format` 無命中；與 `test_sliders_only_change_pending_until_apply_runs_one_job` 相符）
+- [x] 2.6 FO 的 design.md 依實測改寫 Open Questions 與「依實測」段落 → FO 1.4（`openspec validate skill-v1-5-1-full-optimization --strict` 通過）
 
 ## 3. Viewer 前景與工作階段（V 線；審查第 2、4 項）
 
@@ -87,13 +87,13 @@
 - [ ] 10.1 修正 `scripts/release/generalization.py` 以資料夾名判斷的兩處，或記錄保留原因 → FO 2.2（`scan_paths.py` 通過）
 - [ ] 10.2 刪除本輪後不再有引用的程式與入口（每項附引用搜尋結果；受影響測試通過）；確認 APP、CLI、兩個 Skill 都呼叫同一份核心
 - [ ] 10.3 整併各線的文件需求到 SKILL.md、references、`API.md`、README、CHANGELOG（`tests/test_skill_docs.py` 通過；文件中的指令逐一存在）
-- [ ] 10.4 授權：補 Qt 內部第三方元件聲明、`LICENSES.md` 補 typing_extensions → FO 7.3
+- [ ] 10.4 授權：補 Qt 內部第三方元件聲明、`LICENSES.md` 補 typing_extensions → FO 7.3、9.6
 - [ ] 10.5 `assemble_v151.py` 加 `--layout human-acceptance`：不壓縮、不覆蓋既有 RC、前置檢查（受測 commit、資料安全測試）、動畫預覽解碼檢查、模擬預覽與 Viewer 擷取分開、`Source/` 含 `openspec/`（測試：資料安全測試失敗時不輸出安裝包；輸出中沒有 `.zip`；單張 PNG 改名的 GIF 被拒）
 - [ ] 10.6 對整合分支的全部變更跑 deslop、ponytail-review、獨立程式審查（另一個模型）；必須修正的項目修完（三份報告存檔；必須修正項為 0 或逐項列為未解決）→ FO 8.1、8.8 的程式審查部分、8.9 的 ponytail 部分
 
 ## 11. 定版與驗收（全部對同一個 release commit）
 
-- [ ] 11.1 固定 release commit（工作樹乾淨）；之後只允許工項與驗收紀錄的文件 commit 並另外記錄；任何影響執行或建置的修改都要重新固定並重跑本組（受測 commit 寫入 `gates.json`）
+- [ ] 11.1 固定 release commit（工作樹乾淨）；之後只允許工項與驗收紀錄的文件 commit 並另外記錄；任何影響執行或建置的修改都要重新固定並重跑本組（受測 commit 寫入 `gates.json`） → FO 10.9
 - [ ] 11.2 整輪回歸，結果含 commit；與 1.3 的基準比較，沒有新增失敗 → FO 8.2、9.1（失敗數 0；資料安全相關測試檔逐一列出為通過）
 - [ ] 11.3 重建 Setup.exe 與 Portable、未壓縮的 Skill 目錄；內容掃描；舊安裝包保留 → FO 8.4（`assistant_build.json` 的 commit 等於 release commit；`--selftest` 通過）
 - [ ] 11.4 Clean Install（安裝、首次啟動、開啟角色、Viewer、批次同步、局部補圖、還原、匯出、解除安裝）與 Skill 安裝 → FO 8.5、9.3、9.4（逐項 PASS／FAIL 表；中文與空白路徑；第二顆磁碟實測或記 BLOCKED → FO 7.4）
