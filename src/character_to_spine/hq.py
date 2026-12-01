@@ -134,7 +134,7 @@ def refine_owner(rgba, vis, z, st):
 
 def _keep_floating_moves(before, after):
     """歸屬精修搬進來的像素在新部件裡自成一塊、又小於主體的 FRAGMENT_FRAC（零星碎點）：撤回，留在原本的部件。
-    實測人物 拷贝：搬移留下的 1～5 px 碎點是 c2s check 多出的 fragment 的主要來源。回傳 (新 vis, {部件: 撤回 px})。"""
+    v1.5.2 先導角色實測：搬移留下的 1～5 px 碎點是 c2s check 多出的 fragment 的主要來源。回傳 (新 vis, {部件: 撤回 px})。"""
     out = {n: m.copy() for n, m in after.items()}
     reverted = {}
     for q, m in after.items():
@@ -169,7 +169,7 @@ def regions(fg, vis, amodal, repair, unknown, zown, z):
 def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals, own_pixels_only=False):
     """候選的對位後檢查：覆蓋、純度（照抄遮擋者、或像遮擋者的材質）、接縫。回傳 (配色後的 RGB, 缺陷清單, 量測值)。
     own_pixels_only：候選的每個像素都是從這個部件自己看得見的像素搬來的（紋理合成），不查顏色像不像遮擋物
-    （實測自己少見的顏色碰巧和吉他同色，33～111 px 的誤判；v1.5.2 人物 拷贝 實測拿掉這個例外，後髮與裙子被審查判 BETTER 的補圖
+    （實測自己少見的顏色碰巧和吉他同色，33～111 px 的誤判；v1.5.2 先導角色實測拿掉這個例外，後髮與裙子被審查判 BETTER 的補圖
     全被擋下，頭頂的拼貼卻仍通過：拼貼不是顏色污染，這道檢查量不到）。
     缺陷格式與 quality.check 相同：kind、part、from、basis、px、bbox。"""
     src = rgba[..., :3].astype(np.float32)

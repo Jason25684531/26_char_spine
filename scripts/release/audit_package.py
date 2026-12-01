@@ -20,7 +20,8 @@ from release_gate import ABS_PATH, SECRET  # noqa: E402  共用同一組路徑�
 
 PKG = "character_to_spine"
 EXEMPT_STEMS = {"__init__", "__main__"}  # 入口可保留為最小 .py（見 build_core.py）
-PEM = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+# 要有實際的金鑰內容才算：TLS 程式庫（Qt6Network 等）內含用來解析 PEM 的標頭字串，後面沒有金鑰
+PEM = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----\s*[A-Za-z0-9+/]{3,}")
 TEXT_EXT = (".md", ".py", ".txt", ".json", ".ps1", ".cfg", ".ini", ".toml", ".spec",
             ".atlas", ".java", ".csv", ".html", ".xml", ".cmd", ".bat")  # 嚴格掃：通用開發機路徑與全部金鑰樣式
 
@@ -110,7 +111,9 @@ def audit(folder, src_dir=None, pyz_entries=default_pyz_entries):
             if mod and mod.split(".")[0] == PKG and mod.split(".")[-1] in core:
                 findings.append({"category": "core_source", "path": label,
                                  "detail": f"專有核心模組 {mod} 以 bytecode 壓在 exe 的 PYZ 裡"})
-            _scan_strings(label, data, byte_pats, strict=True, findings=findings)
+            # 通用的開發機路徑與金鑰樣式只查自家模組與進入點：第三方 bytecode 帶著它們自己建置機的路徑（numpy.__config__）
+            ours = mod is None or mod.split(".")[0].startswith(PKG)
+            _scan_strings(label, data, byte_pats, strict=ours, findings=findings)
     methods.append(f"展開 exe 內嵌封存：檢查 {pyz_seen} 個 PYZ／bootstrap 模組的模組名與字串"
                    if pyz_seen else "未發現 exe 內嵌封存（或 PyInstaller 不可用，只能掃副檔名）")
     return {"folder": str(folder), "files_scanned": scanned, "methods": methods,

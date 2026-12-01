@@ -85,3 +85,14 @@ def test_passes_as_exit_code(clean_pkg, tmp_path, capsys):
     (clean_pkg / "character_to_spine" / "analyzer.py").parent.mkdir(parents=True, exist_ok=True)
     (clean_pkg / "character_to_spine" / "analyzer.py").write_text("x=1", encoding="utf-8")
     assert ap.main([str(clean_pkg)]) == 1
+
+
+def test_pem_header_without_key_is_not_a_secret_but_a_real_key_is(tmp_path):
+    """Qt 的 TLS 程式庫只有 PEM 標頭字串、沒有金鑰內容：不算。標頭後面有金鑰內容的要抓到。"""
+    d = tmp_path / "pkg"
+    d.mkdir()
+    (d / "Qt6Network.dll").write_bytes(b"x-----BEGIN RSA PRIVATE KEY-----x-----END RSA PRIVATE KEY-----x")
+    assert ap.audit(d)["passed"]
+    (d / "leak.bin").write_bytes(b"-----BEGIN PRIVATE KEY-----" + bytes([10]) + b"QUJD" * 40)
+    hits = ap.audit(d)["findings"]
+    assert [h["category"] for h in hits] == ["secret"] and hits[0]["path"].endswith("leak.bin")

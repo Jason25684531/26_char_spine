@@ -19,6 +19,30 @@ datas += collect_data_files("character_to_spine", includes=["tools/spine38-sampl
 datas += collect_data_files("character_to_spine_assistant", excludes=["**/*.md", "**/__pycache__/*"])
 hidden = collect_submodules("character_to_spine") + collect_submodules("character_to_spine_assistant")
 
+
+def core_imports():
+    """核心原始碼用到的外部模組。核心編成 .pyd 後 PyInstaller 看不到它的 import（實測 c2s.exe 找不到 PIL.Image），
+    所以從 src 的原始碼列出來當 hiddenimports；`from PIL import Image` 這種子模組也要列。"""
+    import ast
+    import importlib.util
+    names = set()
+    for f in (ROOT / "src" / "character_to_spine").rglob("*.py"):
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names |= {a.name for a in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names |= {node.module, *(f"{node.module}.{a.name}" for a in node.names)}
+
+    def exists(name):
+        try:
+            return importlib.util.find_spec(name) is not None
+        except (ImportError, ValueError, AttributeError):
+            return False
+    return sorted(n for n in names if not n.startswith("character_to_spine") and exists(n))
+
+
+hidden += core_imports()
+
 # Essentials 版本身沒有 WebEngine／3D，列出來是防止日後換成完整 PySide6 時被帶進來
 EXCLUDES = ["tkinter", "_tkinter", "unittest", "pydoc_data", "pytest", "matplotlib", "scipy", "pandas", "torch", "IPython",
             "PySide6.Qt3DCore", "PySide6.Qt3DRender", "PySide6.Qt3DInput", "PySide6.Qt3DLogic", "PySide6.Qt3DAnimation",
@@ -44,7 +68,7 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Character-to-Spine-As
 # 兩個 Analysis 收到的相同第三方二進位在 COLLECT 時以目的檔名去重，不會重複佔空間。
 cli_a = Analysis([str(ROOT / "packaging" / "c2s_launch.py")], pathex=PATHEX,
                  datas=collect_data_files("character_to_spine", includes=["tools/spine38-sampler.jar"]),
-                 hiddenimports=collect_submodules("character_to_spine"), excludes=EXCLUDES, noarchive=False)
+                 hiddenimports=collect_submodules("character_to_spine") + core_imports(), excludes=EXCLUDES, noarchive=False)
 cli_a.binaries = [b for b in cli_a.binaries
                   if not Path(b[0]).name.startswith(("opencv_videoio_ffmpeg", "_avif", "libssl-3-x64", "libcrypto-3-x64"))]
 cli_exe = EXE(PYZ(cli_a.pure), cli_a.scripts, [], exclude_binaries=True, name="c2s", console=True,
