@@ -432,7 +432,7 @@ def test_v152_clean_build_puts_app_in_poc_and_nothing_forbidden(v152):
     assert not (dm / "APP-Internal").exists()
     for rel in ("Source/openspec/tasks.md", "OpenSpec/tasks.md", "Build/Build-Manifest.json", "Security-Reports/findings.json",
                 "Acceptance/ui/acceptance.md", "Documentation/Visual-Report.pdf", "Documentation/source/Architecture.md",
-                f"Tests/v1.5.2_release_{commit[:7]}.json", "Build-Manifest.json", "SHA256SUMS.txt",
+                f"Tests/v1.5.2_release_{commit[:7]}.json", "BUILD_MANIFEST.json", "SHA256SUMS.txt",
                 "Characters/Additional/hero/previews/python-simulation/idle_python_simulation_preview.gif"):
         assert (dm / rel).is_file(), rel
     assert "PoC Completed" in (dm / "README.md").read_text(encoding="utf-8")
