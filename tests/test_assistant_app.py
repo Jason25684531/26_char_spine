@@ -256,6 +256,17 @@ def test_apply_without_viewer_marks_params_applied(win, monkeypatch):
     assert state(win, "speed") == "已套用" and not win.pending and win.params["happy"]["speed"] == 1.5
 
 
+def test_generate_progress_marks_finished_stages(win, tmp_path):
+    win.workdir = str(tmp_path)
+    win._t0 = time.time() - 1
+    for s in ("analyze", "prepare", "rig"):
+        (tmp_path / service.OUTPUTS[s]).write_text("{}", encoding="utf-8")
+    win._poll_stages()
+    marks = {k: win.findChild(QtWidgets.QLabel, f"labelStageState_{k}").text() for k, _ in app.STAGE_ACTIONS}
+    assert marks == {"analyze": "已完成", "prepare": "已完成", "rig": "已完成", "animate": "未完成", "validate": "未完成"}
+    assert "第 4/7 步" in win.labelStatus.text()
+
+
 def test_speed_note_warns_below_quality_minimum(win, monkeypatch):
     monkeypatch.setattr(service, "speed_note", lambda wd, m, v: "此速度下 Happy 為 1.2 秒，低於品質檢查的 2.0 秒" if v > 1.6 else "")
     note = win.findChild(QtWidgets.QLabel, "labelSpeedNote")

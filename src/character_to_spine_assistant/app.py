@@ -833,13 +833,16 @@ class MainWindow(QtWidgets.QMainWindow):
     def _refresh_stages(self, stages=None):
         if stages is None:
             stages = service.stages(self.workdir) if self.workdir else {}
-        for key, (mark, state) in self.stage_marks.items():
-            done = bool(stages.get(key))
-            mark.setText("✔" if done else "○")
-            mark.setStyleSheet(f"color:{'#8fd18f' if done else '#8a8a8a'};")
-            state.setText("已完成" if done else "未完成")
-            state.setStyleSheet(f"color:{'#8fd18f' if done else '#9a9a9a'};")
+        for key in self.stage_marks:
+            self._mark_stage(key, bool(stages.get(key)))
         self._update_enabled()
+
+    def _mark_stage(self, key, done):
+        mark, state = self.stage_marks[key]
+        mark.setText("✔" if done else "○")
+        mark.setStyleSheet(f"color:{'#8fd18f' if done else '#8a8a8a'};")
+        state.setText("已完成" if done else "未完成")
+        state.setStyleSheet(f"color:{'#8fd18f' if done else '#9a9a9a'};")
 
     def _refresh_preview(self):
         if not self.workdir:
@@ -1076,6 +1079,8 @@ class MainWindow(QtWidgets.QMainWindow):
         done = [s for s in service.STAGES
                 if (wd / service.OUTPUTS[s]).exists() and (wd / service.OUTPUTS[s]).stat().st_mtime >= self._t0 - 1]
         current = next((s for s in service.STAGES if s not in done), None)
+        for key in self.stage_marks.keys() & set(done):
+            self._mark_stage(key, True)
         self.labelStatus.setText(f"{STAGE_PLAIN[current]}（第 {len(done) + 1}/{len(service.STAGES)} 步）" if current
                                  else STAGE_PLAIN["viewer"])
         self.progress.setRange(0, 100)
