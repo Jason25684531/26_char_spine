@@ -70,7 +70,6 @@ def calls(monkeypatch, qapp):
         return {"status": "ok", "message": "已套用參數"}
 
     monkeypatch.setattr(service, "set_param", lambda *a, **k: pytest.fail("批次套用只寫一次：交給 apply_params"))
-    monkeypatch.setattr(service, "set_params", lambda *a, **k: pytest.fail("在交易外寫參數，失敗或取消時還原不了"))
     monkeypatch.setattr(service, "apply_params", apply_params)
     monkeypatch.setattr(agent, "detect", lambda: {"claude": {"available": False, "detail": "找不到 claude"},
                                                   "codex": {"available": False, "detail": "找不到 codex"}})

@@ -370,19 +370,6 @@ def _write_params(wd, changes):
     _write_overrides(wd, ov)
 
 
-@_safe
-def set_params(workdir, changes):
-    """批次寫入：changes＝{motion: {name: 數值或 None（回到預設）}}，數值夾在範圍內，一次寫入 parts.json；不重算動畫。
-    要重算並同步時改用 apply_params(changes=...)：參數在同一個交易裡寫，失敗或取消時一起還原。"""
-    wd = Path(workdir)
-    refused = _refuse_params(wd, changes)
-    if refused:
-        return refused
-    with _lock(wd):
-        _write_params(wd, changes)
-    return {"status": "ok", "message": f"已寫入 {sum(map(len, changes.values()))} 項參數", "params": get_params(wd)}
-
-
 # ---------- 工作 ----------
 
 def _mark_published(wd, history=None):
@@ -497,7 +484,7 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
 
 def apply_params(workdir, progress=None, cancelled=None, no_cache=False, changes=None):
     """改過的參數一次套用：一個交易、一次匯出、一次 Viewer 同步。輸入沒變的階段沿用（incremental）；no_cache＝全部重做。
-    changes（同 set_params）在交易裡寫入 parts.json：失敗或取消時 parts.json 跟著快照回到操作前。"""
+    changes＝{motion: {name: 數值或 None（回到預設）}}，數值夾在範圍內，在交易裡寫入 parts.json：失敗或取消時 parts.json 跟著快照回到操作前。"""
     if changes:
         refused = _refuse_params(Path(workdir), changes)
         if refused:
