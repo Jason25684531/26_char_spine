@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.2 PoC（進行中）
+
+### Skill 路由與 CLI 契約
+- **`c2s run` 不再覆寫已有成果**：工作目錄已有 `spine/character.json` 時，沒有 `--resume` 就拒絕（`status: refused`，不改任何檔案），並在 `commands` 列出各操作的固定指令：調參數 `c2s update`、補圖 `c2s prepare --replace`、檢查 `c2s check`、還原 `c2s viewer sync --restore`、匯出 `c2s export`、Mesh `c2s mesh`。`--resume` 只接續沒做完的專案（中斷，或 `c2s prepare` 換圖後刪了驗收報告）；已完整的專案輸入沒變時全部跳過，有階段要重做時拒絕。
+- **`--regenerate`**：明確允許改寫，先把現有成果複製到工作目錄的 `backups/<時間>/`；搭配 `--resume` 時沒變的階段照樣跳過（加動作、改 parts.json 用這個）。Assistant 的一鍵生成不受影響。
+- **Skill 改為輕量版**：不再附核心的 wheel、不再自建執行環境。`scripts/c2s.py` 依序找 `C2S_CLI`、安裝程式登記的 `%LOCALAPPDATA%\character-to-spine\cli.json`、可攜版的 `c2s.exe`，版本與 Skill 不同就不執行並說明兩個版本；找不到時說明要先安裝 APP 或可攜版。
+- **`install.ps1` 先備份**：更新前把目的地既有的 Skill 整個複製到 `%LOCALAPPDATA%\character-to-spine\skill-backups\<時間>\`，`-Restore` 還原；不刪除既有 Skill 資料夾裡的 `.venv`。移除 `-SkipRuntime`。
+- **SKILL.md**：日常操作改成每種操作一條固定指令（新角色、調參數、Mesh、只修一個部件、品質檢查、還原、匯出）；`--quality high` 已接上。
+
+### 快取
+- **解析快取按需載入**：See-through 圖層第一次縮放回原圖座標後存回快取（附 SHA-256，損毀就重算），之後不再逐層解碼；命中快取時不查 GPU。實測（兩個 seed、35 層，n=1，機器同時有其他工作）：12.06 → 1.29 秒，結果逐位元相同。
+- **補圖快取**：幅度 1.2 → 1.4 → 1.2 第三次不補圖、圖層改變不沿用、超過上限先淘汰最久沒用的，三項都有測試。v1.5.1 效能報告裡的一次未命中來自量測腳本（兩個腳本以不同模組名稱替換補圖函式，快取鍵跟著不同），不是快取只記一個值。
+
 ## 1.5.1 Final Consolidation
 
 ### 已完成
@@ -14,7 +27,7 @@
 
 ### 進行中（尚未併入）
 - **多來源純度 Gate**：foreign、overfill、review 三類問題的檢查與擋下發布。目前只併入角色檢視圖與缺陷盤點的量測腳本，Gate 本身還沒併入。
-- **`--quality high`**：`c2s run`、`c2s prepare` 已有 `--quality standard|high` 選項（預設 standard），high 的處理還沒併入，目前只用 standard。
+- **`--quality high`**：`c2s run`、`c2s prepare` 的 `--quality standard|high`（預設 standard）。high 的處理已在 v1.5.2 接上（完整部件輪廓、遮擋處走候選階梯）。
 
 ## 1.5.1 — 桌面 Assistant 與 Skill 同一版核心
 
@@ -30,7 +43,7 @@
 - **唯讀檢查**：新指令 `c2s check`（Assistant 的「品質檢查」）只看不改；加 `--part`／`--motion` 是只看部分範圍的快速檢查。
 - **精簡的交付資料夾**：`c2s export --to <資料夾>`、Assistant 的「匯出」與 `c2s run` 的結尾都產生同一種資料夾，只有 `spine/`、`layers/`、`preview/`、原圖、總覽圖與一份白話的 `驗收摘要.md`。
 - **動畫參數**：`motion_overrides.<動作>.speed`（0.5～2.0）只改播放速度；幅度、各部位倍率與 `squash` 照舊。
-- **Walk**：原地踏步加上重心左右移、身體傾斜，頭髮與裙擺跟著晚一點擺。
+- **Walk**：原地踏步加上重心左右移、身體傾斜，頭髮與裙擺跟著晚一點擺。人工驗收時四個角色的兩腳落地高度不一致，未通過（見已知限制）。
 - **AI 設定**（Assistant）：可選 Claude Code、Codex 或自動，設定逾時與重試次數。第一次把角色圖交給 Claude Code／Codex 前會詢問，不同意就不送；同一張圖的解析結果會快取，不重複呼叫。
 - **一鍵生成可以取消**：在階段之間取消，已完成的階段保留。
 - **安裝**：Assistant 安裝資料夾附第三方授權全文（`licenses\`：LGPLv3、GPLv3、Python 與各套件）；從開始功能表啟動時，新專案預設建在「文件\Character-to-Spine」；解除安裝不刪使用者的專案。Assistant 呼叫外部程式（Claude Code、Codex、Java、git）時不再跳出黑色命令列視窗。
@@ -49,6 +62,7 @@
 - 沒有網格變形（Mesh）、IK 與表情。
 - 原生 `.spine` 專案需要 Spine 3.8 授權；本機只有試用版，維持 BLOCKED。
 - 原圖是跳在半空中的姿勢時，Walk 會變成原地小跳步。
+- Walk 在四個角色上兩腳落地高度不一致，人工驗收未通過。
 
 ### 驗收
 - 見交付資料夾的 `ACCEPTANCE_REPORT.md`。

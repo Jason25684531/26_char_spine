@@ -28,7 +28,7 @@ RESOURCE_MARK = "可用記憶體不足"  # seethrough.ResourceShort 的訊息開
 
 
 def run_one(image, wd, engine, references=(), motion="happy"):
-    cmd = [sys.executable, "-m", "character_to_spine.cli", "run", str(image), "-w", str(wd), "--engine", engine, "--resume",
+    cmd = [sys.executable, "-m", "character_to_spine.cli", "run", str(image), "-w", str(wd), "--engine", engine, "--resume", "--regenerate",
            "--motion", motion]
     for r in references:
         cmd += ["--reference", str(r)]

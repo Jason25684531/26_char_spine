@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 
@@ -69,6 +70,24 @@ def test_licenses_are_collected_from_the_build_environment(onedir):
     assert all(r["files"] for r in result["components"]), result["missing"]
     assert all((lic / f).is_file() for r in result["components"] for f in r["files"])
     assert ba.scan_onedir(onedir) == []
+
+
+def test_manifest_records_commit_tools_and_protection(tmp_path):
+    report = {"portable": {"file": "p.zip", "sha256": "a" * 64}, "setup": {"status": "BLOCKED"}}
+    m = ba.write_manifest(tmp_path, ba.version(), "cython", report)
+    assert m["core_protection"] == "cython" and m["version"] == ba.version()
+    assert "python" in m["tools"] and "unsigned" in m["code_signing"]
+    assert m["artifacts"]["portable"]["sha256"] == "a" * 64 and "setup" not in m["artifacts"]
+    saved = json.loads((tmp_path / "Build-Manifest.json").read_text(encoding="utf-8"))
+    assert saved["core_protection"] == "cython"
+
+
+def test_components_list_written_from_build_environment(tmp_path):
+    rows = [{"name": "numpy", "version": "2.5.5", "license": "BSD-3-Clause", "files": ["numpy-2.5.5/LICENSE"]}]
+    ba.write_components(rows, tmp_path, ba.version())
+    data = json.loads((tmp_path / "third_party_components.json").read_text(encoding="utf-8"))
+    assert data["components"][0]["name"] == "numpy"
+    assert "numpy" in (tmp_path / "third_party_components.md").read_text(encoding="utf-8")
 
 
 def test_packaged_app_starts_children_without_a_console_window(monkeypatch):

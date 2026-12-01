@@ -16,6 +16,9 @@ from character_to_spine_assistant import agent, app, service  # noqa: E402
 
 WD = "C:/fake/project"
 DEFAULTS = {k: 1.0 for k in service.PARAMS}
+MESH_OFF = {"status": "ok", "enabled": False, "target": 2000, "triangles": 0, "vertices": 0,
+            "parts": {"head": {"triangles": 0, "vertices": 0, "type": "region"},
+                      "body": {"triangles": 0, "vertices": 0, "type": "region"}}, "warnings": []}
 REAL_RECENT = service.recent
 
 
@@ -59,18 +62,29 @@ def calls(monkeypatch, qapp):
         "params": {"idle": dict(DEFAULTS), "happy": dict(DEFAULTS)},
         "viewer": {"running": True, "pid": 4321, "last_sync": "2026-11-30T10:00:00", "reload": "hot"}})
 
-    def apply_params(wd, progress=None, cancelled=None, changes=None):
+    def apply_params(wd, progress=None, cancelled=None, changes=None, mesh=None):
         if changes:  # 參數在 apply_params 的交易裡一次寫入
             log["set_param"] += [(wd, m, k, v) for m, t in changes.items() for k, v in t.items()]
             log.setdefault("writes", []).append(changes)
+        if mesh:
+            log.setdefault("mesh", []).append(mesh)
         log["apply_params"] += 1
         gate = log.get("apply_gate")
         if gate:
             gate.wait(5)
-        return {"status": "ok", "message": "已套用參數"}
+        out = {"status": "ok", "message": "已套用參數"}
+        if mesh:
+            out["mesh"] = {**MESH_OFF, **mesh, "status": "ok", "triangles": 1874, "vertices": 1020,
+                           "parts": {"head": {"triangles": 1200, "vertices": 640, "type": "mesh"},
+                                     "body": {"triangles": 674, "vertices": 380, "type": "mesh"}},
+                           "warnings": ["頭髮的面數低於目標：部件太小"]}
+        return out
 
     monkeypatch.setattr(service, "set_param", lambda *a, **k: pytest.fail("批次套用只寫一次：交給 apply_params"))
     monkeypatch.setattr(service, "apply_params", apply_params)
+    monkeypatch.setattr(service, "mesh_status", lambda wd: dict(MESH_OFF))
+    monkeypatch.setattr(service, "mesh_preview", lambda wd: {
+        "head": {"vertices": [[0, 0], [30, 0], [0, 20]], "triangles": [0, 1, 2]}})
     monkeypatch.setattr(agent, "detect", lambda: {"claude": {"available": False, "detail": "找不到 claude"},
                                                   "codex": {"available": False, "detail": "找不到 codex"}})
     return log
@@ -1161,6 +1175,10 @@ def _main(backend, monkeypatch):
 
 def _prep_main(w, name, backend):
     """有些控制項要在特定狀態才有作用（例如有尚未套用的修改、有工作在跑、上一個工作失敗）：先把畫面帶到那個狀態。"""
+    if "Mesh" in name and name != "btnMeshToggle":  # 進階網格設定預設收合：先展開
+        w.btnMeshToggle.setChecked(True)
+    if name.startswith("btnMeshPreset"):  # 目前就是這個面數時按了不會變：先換成別的值
+        w.spinMeshTarget.setValue(700)
     if name in ("btnApply", "btnDiscard", "btnDefaults") or name.startswith("btnReset"):
         key = name[len("btnReset"):].lower() if name.startswith("btnReset") else "energy"
         drag(w.sliders[key], w.sliders[key].value() + 7)
@@ -1212,6 +1230,7 @@ def test_every_main_window_control_reaches_the_backend_or_changes_the_view(backe
                                       lambda w, n: _prep_main(w, n, backend), backend)
     assert {"btnResplit", "btnRepair", "btnApplyCandidate", "comboZoom", "comboBg", "comboQuality", "comboSource",
             "btnShowPart", "btnAdvanced", "listCandidates", "btnCancel", "btnRetry"} <= set(names)
+    assert set(MESH_CONTROLS) <= set(names)
     assert idle == []
     assert all(disabled.values()), disabled  # 停用的控制項都說明原因
     assert set(disabled) <= {"btnAnim_idle", "btnStage_animate", "btnStage_validate"}, disabled  # 停用原因都在提示裡
@@ -1285,3 +1304,134 @@ def test_selftest_opens_viewer_on_isolated_desktop_but_user_click_opens_normally
         win.btnViewer.click()
         assert wait(lambda: win.job is None and len(desks) == [True, False].index(automated) + 1)
     assert desks[0] and desks[1] is None, desks
+
+
+# ---------- 5.8 進階網格設定 ----------
+
+MESH_CONTROLS = ("btnMeshToggle", "checkMeshEnabled", "sliderMeshTarget", "spinMeshTarget", "btnMeshPreset100",
+                 "btnMeshPreset500", "btnMeshPreset2000", "btnMeshPreset5000", "btnMeshPreset10000", "comboMeshMode",
+                 "checkMeshLines", "checkMeshPart", "spinMeshDensity", "btnMeshRegen", "btnMeshRestore")
+
+
+def test_mesh_settings_start_collapsed_and_off(win):
+    assert not win.btnMeshToggle.isChecked() and not win.boxMesh.isVisibleTo(win)
+    win.btnMeshToggle.click()
+    assert win.boxMesh.isVisibleTo(win) and not win.checkMeshEnabled.isChecked()
+    assert win.spinMeshTarget.value() == 2000 and win.sliderMeshTarget.value() == 2000
+
+
+def test_dragging_mesh_slider_starts_no_job_only_pending(win, calls):
+    win.btnMeshToggle.click()
+    drag(win.sliderMeshTarget, 3000, 4000, 4500)
+    settle(0.3)
+    assert win.job is None and calls["apply_params"] == 0
+    assert win.spinMeshTarget.value() == 4500 and "1 項" in win.labelPending.text() and win.btnApply.isEnabled()
+
+
+def test_mesh_target_out_of_range_is_held_at_the_limits(win):
+    from PySide6.QtTest import QTest
+    win.btnMeshToggle.click()
+    seen = []
+    win.spinMeshTarget.valueChanged.connect(seen.append)
+    for typed in ("50", "20000", "0", "-300"):
+        win.spinMeshTarget.selectAll()
+        QTest.keyClicks(win.spinMeshTarget, typed)
+        QTest.keyClick(win.spinMeshTarget, app.Qt.Key_Return)
+    assert all(100 <= v <= 10000 for v in seen), seen  # 範圍外的數字打不進去，也不會進到待套用
+    assert 100 <= win.mesh_pending.get("target", 2000) <= 10000
+    win.spinMeshTarget.setValue(20000)
+    assert win.spinMeshTarget.value() == 10000 and win.mesh_pending["target"] == 10000
+    win.sliderMeshTarget.setValue(50)
+    assert win.spinMeshTarget.value() == 100 and win.mesh_pending["target"] == 100
+    assert (win.sliderMeshTarget.minimum(), win.sliderMeshTarget.maximum()) == (100, 10000)
+
+
+def test_presets_set_the_target(win):
+    win.btnMeshToggle.click()
+    for n in (100, 500, 2000, 5000, 10000):
+        win.findChild(QtWidgets.QPushButton, f"btnMeshPreset{n}").click()
+        assert win.spinMeshTarget.value() == n
+    assert win.findChild(QtWidgets.QPushButton, "btnMeshPreset10000").text() == "10,000"
+
+
+def test_mesh_and_two_params_apply_in_one_transaction_then_show_actual_counts(win, calls):
+    win.comboAnim.setCurrentIndex(win.comboAnim.findData("happy"))
+    win.btnMeshToggle.click()
+    win.checkMeshEnabled.click()
+    win.comboMeshMode.setCurrentIndex(win.comboMeshMode.findData("uniform"))
+    win.spinMeshTarget.setValue(5000)
+    drag(win.sliders["energy"], 150)
+    drag(win.sliders["hair"], 80)
+    assert calls["apply_params"] == 0
+    win.btnApply.click()
+    assert wait(lambda: win.job is None and calls["apply_params"] == 1)
+    assert calls["writes"] == [{"happy": {"energy": 1.5, "hair": 0.8}}]
+    assert calls["mesh"] == [{"enabled": True, "target": 5000, "mode": "uniform", "per_part": {}}]
+    text = win.labelMeshStats.text()
+    assert all(s in text for s in ("5,000", "1,874", "1,020", "頭", "身體", "面數低於目標")), text
+    assert not win.mesh_pending and not win.pending
+
+
+def test_failed_mesh_apply_stays_pending_for_retry(win, calls, monkeypatch):
+    monkeypatch.setattr(service, "apply_params", lambda wd, **k: calls.__setitem__("apply_params", 1) or
+                        {"status": "FAIL", "message": "網格產生失敗", "mesh": dict(MESH_OFF)})
+    win.btnMeshToggle.click()
+    win.spinMeshTarget.setValue(500)
+    win.btnApply.click()
+    assert wait(lambda: win.job is None and calls["apply_params"] == 1)
+    assert win.mesh_pending == {"target": 500} and win.spinMeshTarget.value() == 500
+
+
+def test_per_part_mesh_and_density_are_sent(win, calls):
+    win.btnMeshToggle.click()
+    win.listParts.setCurrentRow(1)  # head
+    win.checkMeshPart.click()
+    win.spinMeshDensity.setValue(150)
+    win.btnApply.click()
+    assert wait(lambda: win.job is None and calls["apply_params"] == 1)
+    assert calls["mesh"][0]["per_part"] == {"head": {"enabled": True, "density": 1.5}}
+
+
+def test_regenerate_applies_current_settings_and_restore_uses_version_restore(win, calls, monkeypatch):
+    restored = []
+    monkeypatch.setattr(service, "restore", lambda wd: restored.append(wd) or {"status": "ok", "message": "已還原"})
+    win.btnMeshToggle.click()
+    win.btnMeshRegen.click()
+    assert wait(lambda: win.job is None and calls["apply_params"] == 1)
+    assert calls["mesh"] == [{"enabled": False, "target": 2000, "mode": "adaptive", "per_part": {}}]
+    win.btnMeshRestore.click()
+    assert wait(lambda: win.job is None and restored == [WD])
+
+
+def test_mesh_lines_drawn_on_preview(win, views):
+    win.btnShowLayers.setChecked(True)
+    before = win.preview.pixmap().toImage()
+    win.btnMeshToggle.click()
+    win.checkMeshLines.click()
+    assert win.preview.pixmap().toImage() != before
+
+
+def test_core_without_mesh_disables_the_section_and_says_why(calls, monkeypatch):
+    monkeypatch.setattr(service, "mesh_status", lambda wd: {"status": "unavailable", "message": service.NO_MESH})
+    monkeypatch.setattr(service, "get_params", lambda wd: {})
+    w = app.MainWindow()
+    assert wait(lambda: w.agent_info is not None)
+    w.open_project(WD)
+    w.btnMeshToggle.click()
+    for name in MESH_CONTROLS[1:]:
+        assert not w.findChild(QtWidgets.QWidget, name).isEnabled(), name
+    assert w.labelMeshNote.isVisibleTo(w) and "網格" in w.labelMeshNote.text()
+    w.close()
+
+
+def test_blocked_part_repair_never_says_updated_when_asking_about_neighbours(win, monkeypatch):
+    """獨立審查應修正第 6 項：被擋下且已還原時，問相鄰部件的對話框不能說「已更新」。"""
+    monkeypatch.setattr(service, "repair_part", lambda wd, part, **k: {
+        "status": "BLOCKED", "message": "沒有套用", "affected": ["hair"],
+        "defects": [{"kind": "uncovered", "part": "head", "px": 30, "bbox": [5, 6, 3, 3]}]})
+    asked = []
+    monkeypatch.setattr(win, "_ask", lambda title, text, yes, no: asked.append(text) or False)
+    win.listParts.setCurrentRow(1)
+    win.btnRepair.click()
+    assert wait(lambda: win.job is None and asked)
+    assert "已更新" not in asked[0] and "沒有套用" in asked[0], asked[0]

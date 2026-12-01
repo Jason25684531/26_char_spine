@@ -5,7 +5,7 @@
 ## Claude Code 與 Codex
 
 - 兩者用同一份 Skill 與同一個 `c2s`，結果相同。`install.ps1` 會安裝到 `~/.agents/skills`（Codex）與已存在的 `~/.claude/skills`（Claude Code）。
-- Codex 沙盒裡 Skill 資料夾是唯讀時，`c2s` 自動改用共用執行環境，沒有時裝在目前專案的 `.c2s-runtime/`。
+- `c2s` 由 Character-to-Spine APP（安裝檔）或可攜版提供，Skill 只負責找到它並核對版本；Skill 資料夾唯讀（Codex 沙盒）也能用。
 - 雲端生圖補畫只有 Codex 內建的 `image_gen` 可以用；Claude Code 沒有，照流程回報人工補畫清單即可，不要改用其他 API 或模型。
 - Character-to-Spine Assistant（桌面程式）在「AI 設定」裡選 Claude Code、Codex 或自動，用它們產生 parts.json；兩邊都沒有登入時，Assistant 會說明下一步。
 

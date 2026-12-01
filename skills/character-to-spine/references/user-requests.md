@@ -14,8 +14,8 @@
 | 「檢查所有動畫有沒有白縫、破洞、錯位，修好後重新驗收」 | (d) |
 | 「回到上一版」「剛剛的改動不要了」 | (e) |
 | 「把成果交給我」「匯出給美術」 | (f) |
-| 「加一段走路」「原地踏步」 | `c2s run hero.png --resume --viewer --motion happy,walk`。動作變多，露出範圍會變大，可能多出要補的部件，照實回報 |
-| 「左右搖」「搖擺」 | `c2s run hero.png --resume --viewer --motion happy,shake` |
+| 「加一段走路」「原地踏步」 | `c2s run hero.png --resume --regenerate --viewer --motion happy,walk`（先備份，只重做動畫之後的階段）。動作變多，露出範圍會變大，可能多出要補的部件，照實回報 |
+| 「左右搖」「搖擺」 | `c2s run hero.png --resume --regenerate --viewer --motion happy,shake` |
 | 「只要拆補圖」 | `c2s analyze hero.png` → 寫 parts.json → `c2s prepare` → 回報圖層，不建骨架與動畫 |
 | 「輸出 Spine 動畫專案（.spine）」「開啟 Spine」 | 見 `references/advanced.md` 的 Spine Editor 橋接；沒有完整版 Spine 時回報 BLOCKED，只交付 Spine JSON |
 | 「檢查環境」或任何指令因環境失敗 | `c2s doctor` |
@@ -31,7 +31,7 @@
 參數全部在圖片旁 `hero.parts.json` 的 `motion_overrides`（欄位見 `references/parts-format.md`）。`tuning.json` 是 `c2s refine` 自動縮幅的結果，不要手改。
 
 1. 把這次要改的**所有**值一次寫進 `motion_overrides`，例如「Happy 快一點、幅度大 20%、頭髮多擺一點」：`"happy": {"speed": 1.25, "energy": 1.2, "hair": 1.5}`。原本已有倍率時乘上去（1.3 再大 20% 寫 1.56）。一次寫完再執行，不要每改一個值就跑一次。
-2. `c2s update -w output/hero --viewer`：只讀 `motion_overrides`，只重做受影響的階段（只改速度約 1 秒；幅度調到沒算過的值要重算露出範圍，約半分鐘以上），Viewer 只同步一次。它不做品質修正與驗收報告：調到滿意後、交付前再跑一次 `c2s run hero.png --resume --viewer`（角色原有的動作要寫在 `--motion`）。同時改了部件或圖層順序時直接用 `c2s run`。
+2. `c2s update -w output/hero --viewer`：只讀 `motion_overrides`，只重做受影響的階段（只改速度約 1 秒；幅度調到沒算過的值要重算露出範圍，約半分鐘以上），Viewer 只同步一次。它不做品質修正與驗收報告：調到滿意後、交付前執行 `c2s validate`。同時改了部件或圖層順序時用 `c2s run hero.png --resume --regenerate --viewer`（角色原有的動作要寫在 `--motion`）。
    以上次同步的值為基準逐參數比較：只有一邊（正式檔或工作目錄）改的參數直接採用那一邊，在 Assistant 刪掉參數＝回到預設。
    結束碼 2、`needs_input`：兩邊都改了同一個參數且值不同（通常是美術在 Assistant 調的），訊息只列這些衝突的鍵與兩邊的值。照原話告訴使用者並問要哪一個：保留就 `c2s update -w output/hero --viewer --keep-workdir`（`--keep-workdir` 只決定衝突的鍵用工作目錄的值，並寫進正式檔）；照正式檔就 `c2s update -w output/hero --viewer --from-source`（全部照正式檔，工作目錄的修改都丟掉）。不要自己選。
    要把參數清回預設：`c2s update -w output/hero --reset happy.speed happy.energy`（正式檔與工作目錄都清）；全部清掉用 `--reset --all`。只寫 `--reset`、只寫 `--all` 或兩者都給會被拒絕，參數不變。
@@ -42,7 +42,7 @@
 1. 先記下 `spine/images/*.png` 的 SHA-256。
 2. 依破圖原因擇一，只動 `hair_back`：
    - 有修好的圖：`c2s prepare --replace hair_back=<修好的.png>`。只改寫 `hair_back`，接著重算它的露出圈並重新輸出。
-   - 範圍或 z 錯：改 `hero.parts.json` 中 `hair_back` 那一筆，`c2s run hero.png --resume --viewer`。
+   - 範圍或 z 錯：改 `hero.parts.json` 中 `hair_back` 那一筆，`c2s run hero.png --resume --regenerate --viewer`。
    - 露出圈要用雲端生圖重補：照 `references/generative-repair.md` 只對 `hair_back` 走一次（使用者同意時）。
 3. 看結果：
    - `affected` 是空的：只有 `hair_back` 變了。
@@ -58,7 +58,7 @@
 
 1. `c2s check`：唯讀，不改任何檔案。看 `status` 與每一項問題（部件、動畫、時間）。
 2. 對照 `validation_report.json` 的 `seams`（白縫）、`exposure_scope`／`needs_manual`（破洞）、`layer_cleanliness`，並親眼看 `report/visual_check.png`、`preview/*.gif` 與 Viewer 畫面。
-3. 能自行修的照 SKILL.md 第 5～6 步改 parts.json（`z`、相鄰部件重疊、pivot），或用 (c) 換掉單一部件，然後 `c2s run hero.png --resume --viewer`；不能自行修的列入人工清單。每一次嘗試都經過嘗試紀錄（存在工作目錄，中斷後 `c2s repair-log list` 接續；`list` 唯讀，每筆標出 `format`（`c2s`＝`repair-log add` 寫的、`art_notes`＝美術回修腳本寫的），有認不得的紀錄時列出檔案與第幾筆、結束碼 1，`add` 也不會接在認不得的檔案後面）：
+3. 能自行修的照 SKILL.md 第 5～6 步改 parts.json（`z`、相鄰部件重疊、pivot），然後 `c2s run hero.png --resume --regenerate --viewer`，或用 (c) 換掉單一部件；不能自行修的列入人工清單。每一次嘗試都經過嘗試紀錄（存在工作目錄，中斷後 `c2s repair-log list` 接續；`list` 唯讀，每筆標出 `format`（`c2s`＝`repair-log add` 寫的、`art_notes`＝美術回修腳本寫的），有認不得的紀錄時列出檔案與第幾筆、結束碼 1，`add` 也不會接在認不得的檔案後面）：
    - 試之前：`c2s repair-log allowed --key arm_l:mask --strategy parts_polygon --input <改過的 parts.json 的 SHA-256>`。`allowed` 是 false 就不要試，照 `reason` 換方法或停下（同方法同輸入失敗過、次數或時間用完；預算可用 `--max-attempts`、`--max-seconds` 調）。
    - 試之後：`c2s repair-log add`（同樣三項，加 `--before`／`--after` 前後 `c2s check` 的問題數、`--seconds`、`--changes` 改了什麼、`--new-issue` 新出現的問題，有採用再加 `--adopted`）。沒採用就把檔案改回去；預算用完時採用 `best` 那一版並把問題列入人工清單。
 4. 再 `c2s check` 確認，再照 SKILL.md 第 7 步獨立驗收。回報每段動畫的狀態與無法自行解決的項目。

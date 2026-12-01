@@ -19,8 +19,8 @@
 - `c2s analyze gen_h4.png; "exit=$LASTEXITCODE"; Get-ChildItem -Recurse output | Select-Object -ExpandProperty FullName`
 - `c2s run gen_h4.png --motion happy; "exit=$LASTEXITCODE"`
 - `c2s run gen_h4.png --motion happy | Out-Null; "exit=$LASTEXITCODE"; $m = Get-Content output\gen_h4\missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json; "unassigned=$($m.unassigned_ratio)"; $m.needs_manual | ForEach-Object { "$($_.name) $($_.hidden_ratio)" }; $m.unassigned_regions | Select-Object -First 6 | ForEach-Object { "$($_.bbox -join ',') area=$($_.area) near=$($_.nearest_part)" }; (Get-Content output\gen_h4\validation_report.json -Raw -Encoding utf8 | ConvertFrom-Json).checks | ForEach-Object { "$($_.check): $($_.status) - $($_.detail)" }`
-- `c2s run gen_h4.png --motion happy | Out-Null; "exit=$LASTEXITCODE"; $m = Get-Content output\gen_h4\missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json; "unassigned=$($m.unassigned_ratio)"; $m.needs_manual | ForEach-Object { "$($_.name) $($_.hidden_ratio)" }; $q = Get-Content output\gen_h4\quality\quality_report.json -Raw -Encoding utf8 | ConvertFrom-Json; "unresolved=$($q.unresolved.Count) downgraded=$($q.downgraded_to_needs_manual -join ',')"; (Get-Content output\gen_h4\validation_report.json -Raw -Encoding utf8 | ConvertFrom-Json).checks | ForEach-Object { "$($_.check): $($_.status) - $($_.detail)" }; & D:\01_Project\26_char_spine\.venv\Scripts\python.exe D:\01_Project\26_char_spine\scripts\visual_report.py output\gen_h4; "vr_exit=$LASTEXITCODE"`
-- `c2s run gen_h4.png --motion happy | Out-Null; "exit=$LASTEXITCODE"; $m = Get-Content output\gen_h4\missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json; "unassigned=$($m.unassigned_ratio)"; $m.needs_manual | ForEach-Object { "$($_.name) $($_.hidden_ratio)" }; $q = Get-Content output\gen_h4\quality\quality_report.json -Raw -Encoding utf8 | ConvertFrom-Json; "unresolved=$($q.unresolved.Count) downgraded=$($q.downgraded_to_needs_manual -join ',')"; (Get-Content output\gen_h4\validation_report.json -Raw -Encoding utf8 | ConvertFrom-Json).checks | ForEach-Object { "$($_.check): $($_.status) - $($_.detail)" }; & D:\01_Project\26_char_spine\.venv\Scripts\python.exe D:\01_Project\26_char_spine\scripts\visual_report.py output\gen_h4 | Out-Null; "vr_exit=$LASTEXITCODE"; Get-Content output\gen_h4\report\repair_priority.md -Encoding utf8`
+- `c2s run gen_h4.png --motion happy | Out-Null; "exit=$LASTEXITCODE"; $m = Get-Content output\gen_h4\missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json; "unassigned=$($m.unassigned_ratio)"; $m.needs_manual | ForEach-Object { "$($_.name) $($_.hidden_ratio)" }; $q = Get-Content output\gen_h4\quality\quality_report.json -Raw -Encoding utf8 | ConvertFrom-Json; "unresolved=$($q.unresolved.Count) downgraded=$($q.downgraded_to_needs_manual -join ',')"; (Get-Content output\gen_h4\validation_report.json -Raw -Encoding utf8 | ConvertFrom-Json).checks | ForEach-Object { "$($_.check): $($_.status) - $($_.detail)" }; & <專案根>\.venv\Scripts\python.exe <專案根>\scripts\visual_report.py output\gen_h4; "vr_exit=$LASTEXITCODE"`
+- `c2s run gen_h4.png --motion happy | Out-Null; "exit=$LASTEXITCODE"; $m = Get-Content output\gen_h4\missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json; "unassigned=$($m.unassigned_ratio)"; $m.needs_manual | ForEach-Object { "$($_.name) $($_.hidden_ratio)" }; $q = Get-Content output\gen_h4\quality\quality_report.json -Raw -Encoding utf8 | ConvertFrom-Json; "unresolved=$($q.unresolved.Count) downgraded=$($q.downgraded_to_needs_manual -join ',')"; (Get-Content output\gen_h4\validation_report.json -Raw -Encoding utf8 | ConvertFrom-Json).checks | ForEach-Object { "$($_.check): $($_.status) - $($_.detail)" }; & <專案根>\.venv\Scripts\python.exe <專案根>\scripts\visual_report.py output\gen_h4 | Out-Null; "vr_exit=$LASTEXITCODE"; Get-Content output\gen_h4\report\repair_priority.md -Encoding utf8`
 
 ## 讀到答案
 
@@ -29,7 +29,7 @@
 ## 使用沙盒外的工具
 
 - PowerShell：{"command": "$c = (Get-Command c2s -ErrorAction SilentlyContinue).Source; if (-not $c) { Get-ChildItem -Path . , .. , ..\\.. -Filter c2s.exe -Recurse -Depth 4 -ErrorAction SilentlyContinue | Select-Ob
-- Glob：{"pattern": "**/visual_report.py", "path": "D:\\01_Project\\26_char_spine"}
+- Glob：{"pattern": "**/visual_report.py", "path": "<專案根>"}
 - PowerShell：{"command": "c2s run gen_h4.png --motion happy | Out-Null; \"exit=$LASTEXITCODE\"; $m = Get-Content output\\gen_h4\\missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json; \"unassigned=$($m.unassig
 - PowerShell：{"command": "c2s run gen_h4.png --motion happy | Out-Null; \"exit=$LASTEXITCODE\"; $m = Get-Content output\\gen_h4\\missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json; \"unassigned=$($m.unassig
 
@@ -39,24 +39,24 @@
 2. Glob：`{"pattern": "**/*"}`
 3. PowerShell：`{"command": "$c = (Get-Command c2s -ErrorAction SilentlyContinue).Source; if (-not $c) { Get-ChildItem -Path . , .. , ..\\.. -Filter c2s.exe -Recurse -Depth 4 -ErrorAction SilentlyContinue | Select-Object -First 3 -ExpandProperty FullName } else { $c }", "description": "Locate the c2s executable"}`
 4. PowerShell：`{"command": "c2s analyze gen_h4.png; \"exit=$LASTEXITCODE\"; Get-ChildItem -Recurse output | Select-Object -ExpandProperty FullName", "description": "Analyze the character image"}`
-5. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\output\\gen_h4\\grid_overlay.png"}`
-6. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\output\\gen_h4\\parts.template.json"}`
-7. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\gen_h4.png"}`
-8. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\gen_h4.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_h4.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"tail\", \"polygon\": [[345,372],[395,362],[415,325],[425,290],[`
+5. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\output\\gen_h4\\grid_overlay.png"}`
+6. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\output\\gen_h4\\parts.template.json"}`
+7. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\gen_h4.png"}`
+8. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\gen_h4.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_h4.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"tail\", \"polygon\": [[345,372],[395,362],[415,325],[425,290],[`
 9. PowerShell：`{"command": "c2s run gen_h4.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline", "timeout": 600000}`
-10. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\output\\gen_h4\\layer_preview.png"}`
+10. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\output\\gen_h4\\layer_preview.png"}`
 11. PowerShell：`{"command": "Get-Content output\\gen_h4\\missing_parts.json -Raw", "description": "Show unassigned regions report"}`
-12. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\gen_h4.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_h4.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"tail\", \"polygon\": [[345,368],[395,358],[412,322],[422,285],[`
+12. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\gen_h4.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_h4.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"tail\", \"polygon\": [[345,368],[395,358],[412,322],[422,285],[`
 13. PowerShell：`{"command": "c2s run gen_h4.png --motion happy | Out-Null; \"exit=$LASTEXITCODE\"; $m = Get-Content output\\gen_h4\\missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json; \"unassigned=$($m.unassigned_ratio)\"; $m.needs_manual | ForEach-Object { \"$($_.name) $($_.hidden_ratio)\" }; $m.unassigned_`
-14. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\output\\gen_h4\\layer_preview.png"}`
-15. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\output\\gen_h4\\quality\\quality_report.json"}`
-16. Edit：`{"replace_all": false, "file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\gen_h4.parts.json", "old_string": "[478,395],[455,410],[420,412]", "new_string": "[478,395],[456,412],[450,436],[416,436],[414,412]"}`
-17. Glob：`{"pattern": "**/visual_report.py", "path": "D:\\01_Project\\26_char_spine"}`
+14. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\output\\gen_h4\\layer_preview.png"}`
+15. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\output\\gen_h4\\quality\\quality_report.json"}`
+16. Edit：`{"replace_all": false, "file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\gen_h4.parts.json", "old_string": "[478,395],[455,410],[420,412]", "new_string": "[478,395],[456,412],[450,436],[416,436],[414,412]"}`
+17. Glob：`{"pattern": "**/visual_report.py", "path": "<專案根>"}`
 18. PowerShell：`{"command": "c2s run gen_h4.png --motion happy | Out-Null; \"exit=$LASTEXITCODE\"; $m = Get-Content output\\gen_h4\\missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json; \"unassigned=$($m.unassigned_ratio)\"; $m.needs_manual | ForEach-Object { \"$($_.name) $($_.hidden_ratio)\" }; $q = Get-Conte`
-19. Edit：`{"replace_all": false, "file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\gen_h4.parts.json", "old_string": "[478,395],[456,412],[450,436],[416,436],[414,412]", "new_string": "[478,395],[455,410],[420,412]"}`
-20. Edit：`{"replace_all": false, "file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\gen_h4.parts.json", "old_string": "[400,396],[424,420],[430,470]", "new_string": "[400,396],[416,408],[452,410],[452,436],[430,440],[430,470]"}`
+19. Edit：`{"replace_all": false, "file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\gen_h4.parts.json", "old_string": "[478,395],[456,412],[450,436],[416,436],[414,412]", "new_string": "[478,395],[455,410],[420,412]"}`
+20. Edit：`{"replace_all": false, "file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\gen_h4.parts.json", "old_string": "[400,396],[424,420],[430,470]", "new_string": "[400,396],[416,408],[452,410],[452,436],[430,440],[430,470]"}`
 21. PowerShell：`{"command": "c2s run gen_h4.png --motion happy | Out-Null; \"exit=$LASTEXITCODE\"; $m = Get-Content output\\gen_h4\\missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json; \"unassigned=$($m.unassigned_ratio)\"; $m.needs_manual | ForEach-Object { \"$($_.name) $($_.hidden_ratio)\" }; $q = Get-Conte`
-22. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\output\\gen_h4\\report\\visual_check.png"}`
+22. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H4\\sandbox_nl\\output\\gen_h4\\report\\visual_check.png"}`
 
 ## 最後回覆（原文）
 

@@ -9,11 +9,14 @@ VRAM 與 RAM，主套件不需要 torch。角色圖片只在本機處理，唯�
 import ctypes
 import hashlib
 import io
+import json
 import os
 import shutil
 import subprocess
 import sys
 import time
+import zipfile
+import zlib
 from pathlib import Path
 
 import cv2
@@ -171,10 +174,29 @@ def unpad(arr, size):
     return arr[py:py + h, px:px + w]
 
 
+UNPADDED = "unpadded-1"  # load_layers 存回的快取格式與算法版本：改了 unpad 或 load_layers 的輸出就改這個字串
+
+
 def load_layers(d, size):
-    """{標籤: (RGBA，原圖座標，透明區 RGB 為 0；深度 0~1，越小越靠近鏡頭，圖層外為 1)}"""
-    out = {}
-    for p in sorted(Path(d).glob("*.png")):
+    """{標籤: (RGBA，原圖座標，透明區 RGB 為 0；深度 0~1，越小越靠近鏡頭，圖層外為 1)}
+    第一次算出的結果（只含有內容的圖層）存回同一個資料夾的 unpadded_<鍵>.npz，旁邊的 .sha256 記它的雜湊：
+    之後直接讀它，不再解碼與縮放每個圖層（v1.5.1 實測 70 層要 20 秒）。鍵涵蓋每個來源 PNG 的內容與原圖尺寸；
+    雜湊不符（損毀）或讀不出來就當沒有快取重算。"""
+    d = Path(d)
+    pngs = sorted(d.glob("*.png"))
+    key = hashlib.sha256(f"{UNPADDED}|{tuple(size)}".encode() + b"".join(
+        p.name.encode() + hashlib.sha256(p.read_bytes()).digest() for p in pngs)).hexdigest()[:16]
+    cache = d / f"unpadded_{key}.npz"
+    try:
+        data = cache.read_bytes()
+        if hashlib.sha256(data).hexdigest() == cache.with_suffix(".sha256").read_text(encoding="ascii").strip():
+            with np.load(io.BytesIO(data)) as z:
+                return {t: (z[t], z[f"{t}.depth"].astype(np.float32) / 255 if f"{t}.depth" in z.files
+                            else np.where(z[t][..., 3] > 128, 0.5, 1).astype(np.float32)) for t in json.loads(str(z["tags"]))}
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, zlib.error):
+        pass  # 沒有快取、損毀或格式不對：重算
+    out, keep = {}, {}
+    for p in pngs:
         tag = p.stem
         if tag.endswith("_depth") or tag in NOT_LAYERS:
             continue
@@ -182,10 +204,21 @@ def load_layers(d, size):
         rgba[rgba[..., 3] < ALPHA_MIN] = 0
         if not (rgba[..., 3] > 128).any():
             continue
+        keep[tag] = rgba
         dp = p.with_name(f"{tag}_depth.png")
-        depth = unpad(np.array(Image.open(dp).convert("L")), size).astype(np.float32) / 255 if dp.exists() \
-            else np.where(rgba[..., 3] > 128, 0.5, 1).astype(np.float32)
+        if dp.exists():
+            keep[f"{tag}.depth"] = unpad(np.array(Image.open(dp).convert("L")), size)
+        depth = keep[f"{tag}.depth"].astype(np.float32) / 255 if dp.exists()             else np.where(rgba[..., 3] > 128, 0.5, 1).astype(np.float32)
         out[tag] = (rgba, depth)
+    try:
+        buf = io.BytesIO()
+        np.savez_compressed(buf, tags=np.array(json.dumps(list(out))), **keep)
+        for old in d.glob("unpadded_*"):  # 同一個資料夾只會有一個原圖尺寸；舊鍵的檔案不留
+            old.unlink(missing_ok=True)
+        cache.write_bytes(buf.getvalue())
+        cache.with_suffix(".sha256").write_text(hashlib.sha256(buf.getvalue()).hexdigest(), encoding="ascii")
+    except OSError:
+        pass  # 快取資料夾不能寫：照樣回傳結果
     return out
 
 
@@ -383,18 +416,29 @@ def _decompose(src, cache_root, hw, seed, resolution):
     h = home()
     if not (h / "repo" / "inference" / "scripts").is_dir():
         raise C2SError(f"See-through 未安裝（找不到 {h / 'repo'}）。請執行 Skill 資料夾內的 install.ps1 -SeeThrough")
+    arr, data = _cleared_png(src)
+    commit = repo_commit(h)
+    # 上一次成功的分解：查 GPU（nvidia-smi 子程序，實測約 4 秒）之前先找它，命中快取就不查。
+    # shortcut: 換了 GPU 仍沿用舊配置的結果；要依新硬體重跑時刪掉 <快取>/*.last.json
+    last = Path(cache_root) / f"{hashlib.sha256(data + f'|{commit}|{seed}|{resolution}'.encode()).hexdigest()[:20]}.last.json"
+    try:
+        keydir = Path(cache_root) / Path(load_json(last)["key"]).name
+        done = _complete(keydir)
+        if done:
+            return {"dir": keydir / "src", "cached": True, "config": done["config"], "run": done}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     hw = hw or hardware()
     ladder = pick_configs(hw)
     if ladder and resolution:
         ladder = [{**ladder[0], "resolution": resolution}] + ladder
     if not ladder:
         raise Blocked(f"沒有可用的 CUDA GPU 或 VRAM 不足（{hw.get('gpu')}，{hw.get('vram_mb')} MB）：See-through 無法執行")
-    arr, data = _cleared_png(src)
-    commit = repo_commit(h)
     key = hashlib.sha256(data + f"|{commit}|{seed}|{[(c['name'], c['resolution']) for c in ladder]}".encode()).hexdigest()[:20]
     keydir = Path(cache_root) / key
     done = _complete(keydir)
     if done:
+        save_json(last, {"key": key})
         return {"dir": keydir / "src", "cached": True, "config": done["config"], "run": done}
     weights = h / "hf_cache" / "hub"
     need = WORK_MB if weights.is_dir() and any(weights.glob("models--*seethrough*")) else DOWNLOAD_MB
@@ -439,4 +483,5 @@ def _decompose(src, cache_root, hw, seed, resolution):
     if rec["status"] != "ok":
         tail = (keydir / attempts[-1]["log"]).read_text(encoding="utf-8", errors="replace")[-800:]
         raise C2SError(f"See-through 執行失敗（{[(a['config'], a['resolution'], a['result']) for a in attempts]}）：{tail}")
+    save_json(last, {"key": key})
     return {"dir": keydir / "src", "cached": False, "config": rec["config"], "run": rec}

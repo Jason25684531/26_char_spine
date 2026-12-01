@@ -44,6 +44,7 @@ def test_package_without_license_or_with_weights_fails(tmp_path):
             f.writestr(f"character-to-spine/{n}", t)
     status, note = release_gate.check_package(z)
     assert status == "FAIL" and "seethrough-licenses" in note and "模型權重" in note
+    assert "核心 wheel" in note  # v1.5.2：輕量 Skill 不得內含核心原始碼
 
 
 def test_package_scan_rejects_third_party_jar_secret_and_dev_path(tmp_path):

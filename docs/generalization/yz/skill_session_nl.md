@@ -14,15 +14,15 @@
 
 ## c2s 指令
 
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\yz\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" --version; Get-ChildItem`
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\yz\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" analyze 预中奖.png; "exit=$LASTEXITCODE"; Get-ChildItem output -Recurse | Select-Object FullName`
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\yz\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run 预中奖.png; "exit=$LASTEXITCODE"`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\yz\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" --version; Get-ChildItem`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\yz\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" analyze 预中奖.png; "exit=$LASTEXITCODE"; Get-ChildItem output -Recurse | Select-Object FullName`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\yz\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run 预中奖.png; "exit=$LASTEXITCODE"`
 - `$p='预中奖.parts.json'; $t=Get-Content $p -Raw -Encoding utf8
 $t=$t.Replace('[1000,330],[1045,370],[1075,420],[1072,520],[1040,548]','[1005,325],[1055,350],[1075,390],[1075,530],[1045,555]')
 $t=$t.Replace('[1012,648],[1042,700],[1038,762],[982,792],[900,804],[800,808],[700,794],[636,752],[646,690]','[1015,640],[1050,700],[1048,768],[985,800],[900,814],[800,818],[690,806],[628,762],[634,700]')
 $t=$t.Replace('[912,516],[938,543],[938,582],[910,584]','[915,512],[948,535],[958,585],[912,590]')
 [IO.File]::WriteAllText((Resolve-Path $p),$t,(New-Object Text.UTF8Encoding $false))
-python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\yz\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run 预中奖.png | ConvertFrom-Json | ForEach-Object { $_.status; $_.steps.prepare | ConvertTo-Json -Compress; $_.steps.refine | ConvertTo-Json -Compress -Depth 5; $_.steps.validate.checks | ForEach-Object { "$($_.check): $($_.status)" } }; "exit=$LASTEXITCODE"`
+python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\yz\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run 预中奖.png | ConvertFrom-Json | ForEach-Object { $_.status; $_.steps.prepare | ConvertTo-Json -Compress; $_.steps.refine | ConvertTo-Json -Compress -Depth 5; $_.steps.validate.checks | ForEach-Object { "$($_.check): $($_.status)" } }; "exit=$LASTEXITCODE"`
 
 ## 讀到答案
 
@@ -35,19 +35,19 @@ python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\yz\sandbox_nl\.claude\ski
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "预中奖.png"}`
-2. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" --version; Get-ChildItem", "description": "Check c2s version and list files", "timeout": 600000}`
-3. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\.claude\\skills\\character-to-spine\\references\\parts-format.md"}`
-4. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" analyze 预中奖.png; \"exit=$LASTEXITCODE\"; Get-ChildItem output -Recurse | Select-Object FullName", "description": "Analyze the character image", "timeout": `
-5. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\grid_overlay.png"}`
-6. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\预中奖.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"role\": \"hair\", \"parent\": \"head\", \"z\": 0, \"pivot\": [850, 290],\n     \"`
-7. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run 预中奖.png; \"exit=$LASTEXITCODE\"", "description": "Run full character-to-spine pipeline", "timeout": 600000}`
-8. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\layer_preview.png"}`
-9. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\missing_parts.json"}`
-10. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\report\\visual_check.png"}`
+2. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" --version; Get-ChildItem", "description": "Check c2s version and list files", "timeout": 600000}`
+3. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\.claude\\skills\\character-to-spine\\references\\parts-format.md"}`
+4. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" analyze 预中奖.png; \"exit=$LASTEXITCODE\"; Get-ChildItem output -Recurse | Select-Object FullName", "description": "Analyze the character image", "timeout": `
+5. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\grid_overlay.png"}`
+6. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\预中奖.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"role\": \"hair\", \"parent\": \"head\", \"z\": 0, \"pivot\": [850, 290],\n     \"`
+7. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run 预中奖.png; \"exit=$LASTEXITCODE\"", "description": "Run full character-to-spine pipeline", "timeout": 600000}`
+8. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\layer_preview.png"}`
+9. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\missing_parts.json"}`
+10. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\report\\visual_check.png"}`
 11. PowerShell：`{"command": "$p='预中奖.parts.json'; $t=Get-Content $p -Raw -Encoding utf8\n$t=$t.Replace('[1000,330],[1045,370],[1075,420],[1072,520],[1040,548]','[1005,325],[1055,350],[1075,390],[1075,530],[1045,555]')\n$t=$t.Replace('[1012,648],[1042,700],[1038,762],[982,792],[900,804],[800,808],[700,794],[636,752]`
-12. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\layer_preview.png"}`
-13. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\report\\repair_priority.md"}`
-14. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\report\\visual_check.png"}`
+12. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\layer_preview.png"}`
+13. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\report\\repair_priority.md"}`
+14. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\output\\预中奖\\report\\visual_check.png"}`
 
 ## 最後回覆（原文）
 

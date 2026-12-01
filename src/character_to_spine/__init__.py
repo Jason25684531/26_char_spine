@@ -20,8 +20,44 @@ class NeedsInput(C2SError):
     """流程需要 Agent 或人工補資料後才能接續（不是程式錯誤）。"""
 
 
+class BadJSON(C2SError, ValueError):
+    """專案 JSON 格式異常：是 ValueError，既有呼叫端照「不是合法的 JSON」處理。"""
+
+
 def load_json(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except RecursionError:  # 惡意或損毀的超深巢狀：不讓它變成未預期的錯誤
+        raise BadJSON(f"{path} 的巢狀層數過深，不是正常的專案檔") from None
+
+
+def inside(root, path):
+    """把 root 底下的相對路徑（或絕對路徑）解析成實際位置，連結與 Windows 重新解析點都先解析；落在 root 之外就拒絕。
+    專案資料（JSON、Atlas、資料夾連結）帶來、會被讀寫的路徑都經過這裡。使用者自己選的圖片、匯出位置與安裝目錄不經過這裡。"""
+    base = Path(root).resolve()
+    real = (base / path).resolve()
+    if not real.is_relative_to(base):
+        raise C2SError(f"{path} 指向專案資料夾之外（{real}），拒絕讀寫：專案資料可能被改過或資料夾是連到外部的連結")
+    return real
+
+
+def check_project(workdir):
+    """開始寫入前檢查專案資料夾：任何資料夾或檔案連結到專案外、metadata.json 的圖層路徑指到專案外，都拒絕。"""
+    wd = Path(workdir)
+    stack = [wd] if wd.is_dir() else []
+    while stack:
+        with os.scandir(stack.pop()) as entries:
+            for e in entries:
+                if e.is_symlink() or e.is_dir():  # junction 在 3.11 不算 symlink，但 resolve 會解析它
+                    rel = Path(e.path).relative_to(wd)
+                    if inside(wd, rel) == wd.resolve() / rel and not e.is_symlink():
+                        stack.append(Path(e.path))  # 不是連結的一般資料夾才往下找
+    meta = wd / "metadata.json"
+    if meta.is_file():
+        doc = load_json(meta)
+        for e in doc.get("parts", []) if isinstance(doc, dict) else []:
+            if isinstance(e, dict) and isinstance(e.get("file"), str):
+                inside(wd, e["file"])
 
 
 def _alive(pid):
@@ -98,9 +134,13 @@ def exclusive(path, what, op=""):
                 pass
 
 
+@contextmanager
 def project_lock(workdir, op):
-    """同一專案同時只有一個寫入者：CLI 的寫入指令、Assistant 與經由 CLI 操作的 Agent 共用 <workdir>/.c2s.lock，不同專案互不影響。"""
-    return exclusive(Path(workdir) / LOCK, "這個專案", op)
+    """同一專案同時只有一個寫入者：CLI 的寫入指令、Assistant 與經由 CLI 操作的 Agent 共用 <workdir>/.c2s.lock，不同專案互不影響。
+    取得鎖後先做 check_project：所有寫入指令都經過這裡，越界的專案在寫任何檔案前就被拒絕。"""
+    with exclusive(Path(workdir) / LOCK, "這個專案", op):
+        check_project(workdir)
+        yield
 
 
 def save_json(path, data):

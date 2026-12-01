@@ -21,6 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import audit_package  # noqa: E402  共用發布包稽核
+import build_core  # noqa: E402  Cython 核心編譯
 from release_gate import ABS_PATH, OWN_JARS, SECRET, TEXT  # noqa: E402
 
 NAME = "Character-to-Spine-Assistant"
@@ -210,16 +212,63 @@ def dir_size(path):
     return sum(p.stat().st_size for p in Path(path).rglob("*") if p.is_file())
 
 
+def tool_versions():
+    """建置用到的工具版本（可重現建置用）。"""
+    from importlib.metadata import PackageNotFoundError, version as pkgver
+    out = {"python": sys.version.split()[0]}
+    for pkg in ("Cython", "pyinstaller", "numpy", "opencv-python", "Pillow", "PySide6-Essentials", "shiboken6"):
+        try:
+            out[pkg] = pkgver(pkg)
+        except PackageNotFoundError:
+            pass
+    return out
+
+
+def git_commit():
+    r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def write_components(rows, out, ver):
+    """第三方元件清單（8.1／8.5）：由建置環境實際收錄的套件產生，JSON 與 Markdown 各一份。"""
+    (out / "third_party_components.json").write_text(
+        json.dumps({"version": ver, "components": rows}, ensure_ascii=False, indent=2), encoding="utf-8")
+    lines = [f"# 第三方元件清單 v{ver}", "", "由建置環境實際收錄的套件產生（名稱、版本、授權）；授權全文在安裝資料夾的 `licenses/`。", "",
+             "| 元件 | 版本 | 授權 |", "|---|---|---|"]
+    lines += [f"| {r['name']} | {r['version']} | {r['license']} |" for r in rows]
+    (out / "third_party_components.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def write_manifest(out, ver, core_protection, report):
+    """Build-Manifest.json（9.7）：commit、工具版本、產物雜湊、核心保護狀態、未簽章標示。"""
+    artifacts = {k: {"file": report[k]["file"], "sha256": report[k]["sha256"]}
+                 for k in ("portable", "setup") if report.get(k, {}).get("sha256")}
+    manifest = {"product": "Character-to-Spine Assistant", "version": ver, "commit": git_commit(),
+                "tools": tool_versions(), "core_protection": core_protection, "artifacts": artifacts,
+                "code_signing": "unsigned（本輪沒有程式碼簽章憑證）"}
+    (out / "Build-Manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return manifest
+
+
 def main(argv=None):
     ver = version()
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "output" / f"v{ver}"))
+    ap.add_argument("--core", choices=("none", "cython"), default="none",
+                    help="none：核心維持 bytecode（未保護）；cython：核心編成 .pyd（需 C 編譯器）")
+    ap.add_argument("--exclude-core", default="",
+                    help="--core cython 時這些模組維持 .py（目前 Cython 無法編譯者）")
     a = ap.parse_args(argv)
     out, work = Path(a.out).resolve(), ROOT / "build" / "assistant"
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
+    env = dict(os.environ)
+    core_info = None
+    if a.core == "cython":  # 先編譯核心，再讓 assistant.spec 從編譯後套件（C2S_BUILD_PATH）打包
+        core_info = build_core.compile_package(work / "core", exclude=a.exclude_core.split(",") if a.exclude_core else None)
+        env["C2S_BUILD_PATH"] = str(Path(core_info["out"]).parent)
     subprocess.run([sys.executable, "-m", "PyInstaller", str(ROOT / "packaging" / "assistant.spec"), "--noconfirm", "--clean",
-                    "--distpath", str(work / "dist"), "--workpath", str(work / "work")], check=True)
+                    "--distpath", str(work / "dist"), "--workpath", str(work / "work")], check=True, env=env)
     onedir = work / "dist" / NAME
     t_pyi = time.time() - t0
     licenses = collect_licenses(onedir)  # 放在掃描之前：授權檔一樣要通過內容掃描
@@ -229,17 +278,26 @@ def main(argv=None):
     if problems := scan_onedir(onedir):
         print("內容掃描 FAIL：\n" + "\n".join(problems))
         return 2
+    audit = audit_package.audit(onedir)  # 發布包稽核：核心保護下命中必須為 0
+    if a.core == "cython" and not audit["passed"]:
+        print("發布包稽核 FAIL（核心保護）：\n" + "\n".join(f"{x['category']}：{x['path']}" for x in audit["findings"]))
+        return 2
     zip_path = Path(shutil.make_archive(str(out / f"{NAME}-v{ver}-Portable"), "zip", onedir.parent, onedir.name))
     with zipfile.ZipFile(zip_path) as z:
         assert f"{NAME}/{NAME}.exe" in z.namelist(), "Portable ZIP 缺少主程式"
     status, setup = build_setup(onedir, out, ver)
-    report = {"version": ver, "seconds": {"pyinstaller": round(t_pyi), "total": round(time.time() - t0)},
+    report = {"version": ver, "core_protection": a.core, "seconds": {"pyinstaller": round(t_pyi), "total": round(time.time() - t0)},
               "onedir_bytes": dir_size(onedir), "scan": "PASS",
+              "core": {"compiled": len(core_info["compiled"]), "excluded": core_info["excluded"]} if core_info else None,
+              "audit": {"files_scanned": audit["files_scanned"], "findings": len(audit["findings"]),
+                        "passed": audit["passed"], "hits": audit["findings"]},
               "licenses": {"components": len(licenses["components"]), "missing": licenses["missing"]},
               "portable": {"file": zip_path.name, "bytes": zip_path.stat().st_size, "sha256": sha256(zip_path)},
               "setup": ({"status": status, "file": setup.name, "bytes": setup.stat().st_size, "sha256": sha256(setup)}
                         if status == "PASS" else {"status": status, "reason": setup})}
     (out / "assistant_build.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_components(licenses["components"], out, ver)
+    write_manifest(out, ver, a.core, report)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 

@@ -229,4 +229,4 @@ def update_from_source(workdir, no_cache=False, prefer=None, reset=(), reset_all
         write_overrides(wd, merged)  # 正式檔剛寫過時也要寫：工作目錄的 parts.json 要比它新
     save_json(wd / RECORD, {**_doc(wd), "source_overrides": merged})  # 下次比較的基準
     return {**update(wd, no_cache=no_cache), "motion_overrides": merged,
-            "note": "只套用了 motion_overrides，沒有重做品質修正與驗收報告；交付前執行 c2s run <圖片> --resume"}
+            "note": "只套用了 motion_overrides，沒有重做品質修正與驗收報告；交付前執行 c2s validate 更新驗收報告"}

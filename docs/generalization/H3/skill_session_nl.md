@@ -16,30 +16,30 @@
 ## c2s 指令
 
 - `$c = if (Test-Path .venv\Scripts\c2s.exe) { ".venv\Scripts\c2s.exe" } else { (Get-Command c2s -ErrorAction SilentlyContinue).Source }; "c2s=$c"; if ($c) { & $c analyze gen_h3.png; "exit=$LASTEXITCODE" }; Get-ChildItem -Recurse output -ErrorAction SilentlyContinue | Select-Object FullName`
-- `& "D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe" run gen_h3.png --motion happy; "exit=$LASTEXITCODE"`
+- `& "<專案根>\.venv\Scripts\c2s.exe" run gen_h3.png --motion happy; "exit=$LASTEXITCODE"`
 - `$f='gen_h3.parts.json'; $t=Get-Content $f -Raw -Encoding utf8
 $t=$t.Replace('[[150,45],[230,30],[320,40],[345,110],[365,160],[350,200],[375,280],[395,360],[395,435],[370,440],[340,400],[150,400],[130,425],[110,420],[105,330],[118,250],[130,180],[125,160],[150,110]]','[[150,45],[230,30],[320,40],[345,100],[370,160],[360,200],[400,260],[420,330],[426,430],[400,440],[370,445],[340,400],[150,400],[130,430],[100,425],[96,330],[110,250],[118,180],[112,160],[140,100]]')
 $t=$t.Replace('[[254,455],[324,455],[320,560],[316,640],[336,700],[355,760],[352,805],[298,808],[298,760],[288,700],[268,640],[256,560]]','[[254,455],[326,455],[330,560],[340,620],[350,680],[360,740],[358,812],[298,812],[298,760],[288,700],[268,640],[256,560]]')
 $t=$t.Replace('[[195,455],[252,455],[250,560],[235,640],[215,700],[214,760],[212,812],[166,812],[166,760],[175,700],[180,640],[190,560]]','[[190,455],[252,455],[250,560],[235,640],[215,700],[214,760],[212,812],[164,812],[164,760],[166,700],[172,640],[184,560]]')
 $t=$t.Replace('[[182,335],[302,335],[340,350],[380,400],[396,455],[376,474],[300,472],[250,482],[200,480],[150,472],[113,462],[122,420],[160,365]]','[[182,335],[302,335],[340,350],[380,400],[396,455],[394,502],[322,502],[300,476],[250,484],[200,484],[196,498],[150,498],[113,462],[122,420],[160,365]]')
 Set-Content $f $t -Encoding utf8 -NoNewline
-& "D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe" run gen_h3.png --motion happy | Out-File output\_run.json -Encoding utf8; "exit=$LASTEXITCODE"
+& "<專案根>\.venv\Scripts\c2s.exe" run gen_h3.png --motion happy | Out-File output\_run.json -Encoding utf8; "exit=$LASTEXITCODE"
 $j=Get-Content output\_run.json -Raw -Encoding utf8 | ConvertFrom-Json; $j.steps.prepare | Select needs_manual,recompose_mae,unassigned_ratio | fl; $j.steps.refine | Select status,unresolved,downgraded_to_needs_manual | fl; $j.steps.validate.checks | ft check,status,detail -Wrap
 (Get-Content output\gen_h3\missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json).unassigned_regions | Select -First 6 | ft`
 - `Get-Content output\_run.json -Encoding utf8 | Select-Object -First 60; Get-Content output\gen_h3\c2s_error.log -Tail 20 -ErrorAction SilentlyContinue`
 - `$f=(Resolve-Path gen_h3.parts.json).Path; [IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF), (New-Object Text.UTF8Encoding $false))
-& "D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe" run gen_h3.png --motion happy | Out-File output\_run.json -Encoding utf8; "exit=$LASTEXITCODE"
+& "<專案根>\.venv\Scripts\c2s.exe" run gen_h3.png --motion happy | Out-File output\_run.json -Encoding utf8; "exit=$LASTEXITCODE"
 $j=Get-Content output\_run.json -Raw -Encoding utf8 | ConvertFrom-Json; $j.status; $j.steps.prepare | Select needs_manual,recompose_mae,unassigned_ratio | fl; $j.steps.refine | Select status,chosen_round,unresolved,downgraded_to_needs_manual | fl; $j.steps.validate.checks | ft check,status,detail -Wrap
 (Get-Content output\gen_h3\missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json).unassigned_regions | Select -First 6 | ft`
 - `$f=(Resolve-Path gen_h3.parts.json).Path; $t=[IO.File]::ReadAllText($f)
 $t=$t.Replace('"pivot": [228,80], "motion": 0.6','"pivot": [228,80], "motion": 0.35').Replace('[[190,455],[252,455],[250,560]','[[190,455],[257,455],[257,580]')
 [IO.File]::WriteAllText($f,$t,(New-Object Text.UTF8Encoding $false))
-& "D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe" run gen_h3.png --motion happy | Out-File output\_run.json -Encoding utf8; "exit=$LASTEXITCODE"
+& "<專案根>\.venv\Scripts\c2s.exe" run gen_h3.png --motion happy | Out-File output\_run.json -Encoding utf8; "exit=$LASTEXITCODE"
 $j=Get-Content output\_run.json -Raw -Encoding utf8 | ConvertFrom-Json; $j.steps.prepare | Select needs_manual,unassigned_ratio | fl; $j.steps.refine | Select status,chosen_round,unresolved | fl; $j.steps.validate.checks | ft check,status,detail -Wrap`
 - `$f=(Resolve-Path gen_h3.parts.json).Path; $t=[IO.File]::ReadAllText($f)
 $t=$t.Replace('[400,440],[370,445],[340,400],[150,400],[130,430],[100,425]','[400,445],[370,455],[300,455],[180,455],[130,445],[100,430]')
 [IO.File]::WriteAllText($f,$t,(New-Object Text.UTF8Encoding $false))
-& "D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe" run gen_h3.png --motion happy | Out-File output\_run.json -Encoding utf8; "exit=$LASTEXITCODE"
+& "<專案根>\.venv\Scripts\c2s.exe" run gen_h3.png --motion happy | Out-File output\_run.json -Encoding utf8; "exit=$LASTEXITCODE"
 $j=Get-Content output\_run.json -Raw -Encoding utf8 | ConvertFrom-Json; $j.steps.prepare | Select needs_manual,unassigned_ratio | fl; $j.steps.refine | Select status,chosen_round,unresolved,tuning | fl; $j.steps.validate.checks | ft check,status,detail -Wrap`
 
 ## 讀到答案
@@ -48,39 +48,39 @@ $j=Get-Content output\_run.json -Raw -Encoding utf8 | ConvertFrom-Json; $j.steps
 
 ## 使用沙盒外的工具
 
-- PowerShell：{"command": "Get-Content output\\gen_h3\\parts.template.json; $py=\"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe\"; & $py -I -c \"from PIL import Image; im=Image.open(r'output\\gen_h3\\gr
-- PowerShell：{"command": "& \"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe\" run gen_h3.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline with happy motion", "timeout": 6
+- PowerShell：{"command": "Get-Content output\\gen_h3\\parts.template.json; $py=\"<專案根>\\.venv\\Scripts\\python.exe\"; & $py -I -c \"from PIL import Image; im=Image.open(r'output\\gen_h3\\gr
+- PowerShell：{"command": "& \"<專案根>\\.venv\\Scripts\\c2s.exe\" run gen_h3.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline with happy motion", "timeout": 6
 - PowerShell：{"command": "$f='gen_h3.parts.json'; $t=Get-Content $f -Raw -Encoding utf8\n$t=$t.Replace('[[150,45],[230,30],[320,40],[345,110],[365,160],[350,200],[375,280],[395,360],[395,435],[370,440],[340,400],[
-- PowerShell：{"command": "$f=(Resolve-Path gen_h3.parts.json).Path; [IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF), (New-Object Text.UTF8Encoding $false))\n& \"D:\\01_Project\\26_ch
+- PowerShell：{"command": "$f=(Resolve-Path gen_h3.parts.json).Path; [IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF), (New-Object Text.UTF8Encoding $false))\n& \"<專案根>\\26_ch
 - PowerShell：{"command": "$f=(Resolve-Path gen_h3.parts.json).Path; $t=[IO.File]::ReadAllText($f)\n$t=$t.Replace('\"pivot\": [228,80], \"motion\": 0.6','\"pivot\": [228,80], \"motion\": 0.35').Replace('[[190,455],
-- PowerShell：{"command": "& \"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe\" -I -c \"from PIL import Image; im=Image.open(r'output\\gen_h3\\quality\\round_3\\happy_t2.2_hole_character.png'); print(im.
+- PowerShell：{"command": "& \"<專案根>\\.venv\\Scripts\\python.exe\" -I -c \"from PIL import Image; im=Image.open(r'output\\gen_h3\\quality\\round_3\\happy_t2.2_hole_character.png'); print(im.
 - PowerShell：{"command": "$f=(Resolve-Path gen_h3.parts.json).Path; $t=[IO.File]::ReadAllText($f)\n$t=$t.Replace('[400,440],[370,445],[340,400],[150,400],[130,430],[100,425]','[400,445],[370,455],[300,455],[180,45
-- PowerShell：{"command": "$py=\"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe\"; $s=Get-ChildItem -Recurse -Filter visual_report.py -Path .claude,\"D:\\01_Project\\26_char_spine\\scripts\" -ErrorAction
+- PowerShell：{"command": "$py=\"<專案根>\\.venv\\Scripts\\python.exe\"; $s=Get-ChildItem -Recurse -Filter visual_report.py -Path .claude,\"<專案根>\\scripts\" -ErrorAction
 
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "gen_h3.png"}`
 2. Glob：`{"pattern": "*"}`
 3. PowerShell：`{"command": "$c = if (Test-Path .venv\\Scripts\\c2s.exe) { \".venv\\Scripts\\c2s.exe\" } else { (Get-Command c2s -ErrorAction SilentlyContinue).Source }; \"c2s=$c\"; if ($c) { & $c analyze gen_h3.png; \"exit=$LASTEXITCODE\" }; Get-ChildItem -Recurse output -ErrorAction SilentlyContinue | Select-Obje`
-4. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\grid_overlay.png"}`
-5. PowerShell：`{"command": "Get-Content output\\gen_h3\\parts.template.json; $py=\"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe\"; & $py -I -c \"from PIL import Image; im=Image.open(r'output\\gen_h3\\grid_overlay.png'); im.crop((80,100,380,500)).resize((600,800)).save(r'output\\gen_h3\\_crop_upper.png`
-6. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\_crop_upper.png"}`
-7. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\_crop_head.png"}`
-8. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\gen_h3.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"polygon\": [[150,45],[230,30],[320,40],[345,110],[365,160],[350,200],[375,280]`
-9. PowerShell：`{"command": "& \"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe\" run gen_h3.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline with happy motion", "timeout": 600000}`
-10. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\layer_preview.png"}`
+4. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\grid_overlay.png"}`
+5. PowerShell：`{"command": "Get-Content output\\gen_h3\\parts.template.json; $py=\"<專案根>\\.venv\\Scripts\\python.exe\"; & $py -I -c \"from PIL import Image; im=Image.open(r'output\\gen_h3\\grid_overlay.png'); im.crop((80,100,380,500)).resize((600,800)).save(r'output\\gen_h3\\_crop_upper.png`
+6. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\_crop_upper.png"}`
+7. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\_crop_head.png"}`
+8. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\gen_h3.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"polygon\": [[150,45],[230,30],[320,40],[345,110],[365,160],[350,200],[375,280]`
+9. PowerShell：`{"command": "& \"<專案根>\\.venv\\Scripts\\c2s.exe\" run gen_h3.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline with happy motion", "timeout": 600000}`
+10. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\layer_preview.png"}`
 11. PowerShell：`{"command": "Get-Content output\\gen_h3\\missing_parts.json -Encoding utf8 | Select-Object -First 80", "description": "Show unassigned regions report"}`
 12. PowerShell：`{"command": "$f='gen_h3.parts.json'; $t=Get-Content $f -Raw -Encoding utf8\n$t=$t.Replace('[[150,45],[230,30],[320,40],[345,110],[365,160],[350,200],[375,280],[395,360],[395,435],[370,440],[340,400],[150,400],[130,425],[110,420],[105,330],[118,250],[130,180],[125,160],[150,110]]','[[150,45],[230,30]`
 13. PowerShell：`{"command": "Get-Content output\\_run.json -Encoding utf8 | Select-Object -First 60; Get-Content output\\gen_h3\\c2s_error.log -Tail 20 -ErrorAction SilentlyContinue", "description": "Show why the rerun stopped"}`
-14. PowerShell：`{"command": "$f=(Resolve-Path gen_h3.parts.json).Path; [IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF), (New-Object Text.UTF8Encoding $false))\n& \"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe\" run gen_h3.png --motion happy | Out-File output\\_run.json -Enco`
-15. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\quality\\round_3\\happy_t2.1_hole_character.png"}`
+14. PowerShell：`{"command": "$f=(Resolve-Path gen_h3.parts.json).Path; [IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF), (New-Object Text.UTF8Encoding $false))\n& \"<專案根>\\.venv\\Scripts\\c2s.exe\" run gen_h3.png --motion happy | Out-File output\\_run.json -Enco`
+15. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\quality\\round_3\\happy_t2.1_hole_character.png"}`
 16. PowerShell：`{"command": "$f=(Resolve-Path gen_h3.parts.json).Path; $t=[IO.File]::ReadAllText($f)\n$t=$t.Replace('\"pivot\": [228,80], \"motion\": 0.6','\"pivot\": [228,80], \"motion\": 0.35').Replace('[[190,455],[252,455],[250,560]','[[190,455],[257,455],[257,580]')\n[IO.File]::WriteAllText($f,$t,(New-Object Te`
-17. PowerShell：`{"command": "& \"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe\" -I -c \"from PIL import Image; im=Image.open(r'output\\gen_h3\\quality\\round_3\\happy_t2.2_hole_character.png'); print(im.size); im.crop((80,60,230,300)).resize((450,720),Image.NEAREST).save(r'output\\gen_h3\\_hole_zoom.pn`
-18. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\_hole_zoom.png"}`
+17. PowerShell：`{"command": "& \"<專案根>\\.venv\\Scripts\\python.exe\" -I -c \"from PIL import Image; im=Image.open(r'output\\gen_h3\\quality\\round_3\\happy_t2.2_hole_character.png'); print(im.size); im.crop((80,60,230,300)).resize((450,720),Image.NEAREST).save(r'output\\gen_h3\\_hole_zoom.pn`
+18. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\_hole_zoom.png"}`
 19. PowerShell：`{"command": "$f=(Resolve-Path gen_h3.parts.json).Path; $t=[IO.File]::ReadAllText($f)\n$t=$t.Replace('[400,440],[370,445],[340,400],[150,400],[130,430],[100,425]','[400,445],[370,455],[300,455],[180,455],[130,445],[100,430]')\n[IO.File]::WriteAllText($f,$t,(New-Object Text.UTF8Encoding $false))\n& \"`
-20. PowerShell：`{"command": "$py=\"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe\"; $s=Get-ChildItem -Recurse -Filter visual_report.py -Path .claude,\"D:\\01_Project\\26_char_spine\\scripts\" -ErrorAction SilentlyContinue | Select -First 1; \"script=$($s.FullName)\"; if ($s) { & $py $s.FullName output\\`
-21. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\_gif_strip.png"}`
-22. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\report\\repair_priority.md"}`
+20. PowerShell：`{"command": "$py=\"<專案根>\\.venv\\Scripts\\python.exe\"; $s=Get-ChildItem -Recurse -Filter visual_report.py -Path .claude,\"<專案根>\\scripts\" -ErrorAction SilentlyContinue | Select -First 1; \"script=$($s.FullName)\"; if ($s) { & $py $s.FullName output\\`
+21. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\_gif_strip.png"}`
+22. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H3\\sandbox_nl\\output\\gen_h3\\report\\repair_priority.md"}`
 23. PowerShell：`{"command": "Remove-Item output\\gen_h3\\_*.png, output\\_run.json -Confirm:$false; Get-ChildItem output\\gen_h3\\spine -Name", "description": "Remove scratch files, list Spine output"}`
 
 ## 最後回覆（原文）
