@@ -134,6 +134,48 @@ def test_new_seam_during_animation_still_fails_with_a_replaced_layer(workcopy, t
     assert r["status"] == "FAIL" and any(a["subject"] == "arm_l+body" for a in r["seams"]["found"]), r["seams"]
 
 
+def test_transparency_backed_only_by_seethrough_is_not_passed(workcopy, tmp_path):
+    """final-consolidation 4.5：被遮範圍裡原圖不是背景、只有 See-through 候選說「這裡透明」的地方，被擦掉後動畫會露出：
+    See-through 是候選不是答案（設計 D5、D8），不得放行，回報待複核並擋下發布。"""
+    wd = workcopy("synth_b")
+    e, lay, ring = _ringed_part(wd, "arm_r")
+    lay[ring] = 0
+    png = tmp_path / "arm_r_fixed.png"
+    Image.fromarray(lay).save(png)
+    prepare(wd, replace={"arm_r": str(png)})
+    src = _arr(wd / "source_rgba.png")
+    box = np.s_[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]]
+    assert (src[box][..., 3][ring] > 8).all()  # 擦掉的地方原圖不是背景
+    cand = np.zeros_like(src)
+    cand[box][lay[..., 3] > 0] = (128, 128, 128, 255)  # 唯一的候選：擦掉的地方是透明
+    (wd / "seethrough_candidates").mkdir(exist_ok=True)
+    Image.fromarray(cand).save(wd / "seethrough_candidates" / "arm_r_seethrough_seed7.png")
+    meta = load_json(wd / "metadata.json")
+    meta.setdefault("seethrough", {}).setdefault("parts", {})["arm_r"] = {"attempts": [{"strategy": "seethrough", "seed": 7}]}
+    save_json(wd / "metadata.json", meta)
+    try:
+        r = pipeline.expose_part(wd, ["arm_r"])
+    except pipeline.Blocked as b:
+        r = b.result
+    assert r["status"] == "BLOCKED" and "review" in _kinds(r, "arm_r"), r["check"]["defects"]
+
+
+def test_area_newly_exposed_by_a_bigger_motion_is_checked_again(workcopy, tmp_path):
+    """final-consolidation 4.5：替換圖只補到當時的露出圈；之後動作變大（腿往下移開身體）、露出更多被遮住的地方，
+    檢查要對新的動畫重新量並回報 uncovered（不沿用替換當時的結果）。"""
+    wd = workcopy("synth_b")
+    e, lay, ring = _ringed_part(wd, "leg_l")
+    hidden = (_arr(wd / "masks" / "leg_l.repair.png") > 0)[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]]
+    assert (hidden & ~ring).sum() > quality.UNCOVERED_MAX * (lay[..., 3] > 0).sum()  # 露出圈外還有被遮住、沒補的地方
+    r = _replace(wd, tmp_path, "leg_l", lay)  # 外形不變的人工替換：補圖只有現在的露出圈
+    assert "uncovered" not in _kinds(r, "leg_l"), r["check"]["defects"]
+    anims = load_json(wd / "animations.json")
+    anims["happy"]["bones"]["leg_l"] = {"translate": [{"x": 0, "y": 0}, {"time": 1.0, "x": 0, "y": -60}, {"time": 2.0, "x": 0, "y": 0}]}
+    save_json(wd / "animations.json", anims)
+    after = quality.check(wd, parts=["leg_l"], motions=["happy"])
+    assert any(d["kind"] == "uncovered" and d["part"] == "leg_l" and d["animation"] == "happy" for d in after["defects"]), after["defects"]
+
+
 def test_projects_without_replaced_layers_check_the_same_as_before(built, monkeypatch):
     """沒有替換圖層的專案：新規則（允許透明、初始姿勢局部比對）不改變任何結果。"""
     def results():

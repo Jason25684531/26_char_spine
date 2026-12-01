@@ -470,7 +470,10 @@ def _setup_defects(wd, entries, names):
 
 def _uncovered(wd, meta, entries, skel, names):
     """動畫會露出、圖層卻沒有內容的地方（例如局部補圖沒有擴大時相鄰部件的露出圈），逐段動畫回報部件與位置。
-    透明是正確外形的像素（exposure.allowed_transparency：新外形的外側、髮絲間隙、原圖背景）不算。"""
+    透明是正確外形的像素（exposure.allowed_transparency：新外形的外側、髮絲間隙、原圖背景）不算 uncovered；
+    其中只有 See-through 候選支持、原圖那裡不是背景的透明，量超過同一個門檻時回報 review（See-through 是候選，不是答案：設計 D5、D8）。"""
+    from .analyzer import ALPHA_MIN
+    background = np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))[..., 3] <= ALPHA_MIN
     canvas, origin, scale = framing(meta, MAX_SIDE)
     layers = {n: np.array(Image.open(wd / e["file"]).convert("RGBA")) for n, e in entries.items()}
     hidden = {}
@@ -486,15 +489,16 @@ def _uncovered(wd, meta, entries, skel, names):
         one = {**skel, "animations": {anim: skel["animations"][anim]}}
         raw = rings(one, layers, hidden, canvas, origin, scale, 0)[1]
         for n, seen in raw.items():
-            opaque = layers[n][..., 3] > 0
-            bare = seen & ~opaque & ~allowed[n]
-            if bare.sum() > UNCOVERED_MAX * opaque.sum():
-                ys, xs = np.nonzero(bare)
-                e = entries[n]
-                out.append({"kind": "uncovered", "part": n, "animation": anim, "t": None, "px": int(bare.sum()),
-                            "ratio": round(float(bare.sum() / max(1, opaque.sum())), 4),
-                            "bbox": [e["x"] + int(xs.min()), e["y"] + int(ys.min()), int(xs.max() - xs.min()) + 1,
-                                     int(ys.max() - ys.min()) + 1]})
+            opaque, e = layers[n][..., 3] > 0, entries[n]
+            st_only = allowed[n] & _on_canvas(~background, {"x": -e["x"], "y": -e["y"]}, opaque.shape)  # 畫面外算背景
+            for kind, bare, extra in (("uncovered", seen & ~opaque & ~allowed[n], {}),
+                                      ("review", seen & ~opaque & st_only, {"from": None, "basis": ["seethrough_transparency"]})):
+                if bare.sum() > UNCOVERED_MAX * opaque.sum():
+                    ys, xs = np.nonzero(bare)
+                    out.append({"kind": kind, "part": n, "animation": anim, "t": None, **extra, "px": int(bare.sum()),
+                                "ratio": round(float(bare.sum() / max(1, opaque.sum())), 4),
+                                "bbox": [e["x"] + int(xs.min()), e["y"] + int(ys.min()), int(xs.max() - xs.min()) + 1,
+                                         int(ys.max() - ys.min()) + 1]})
     return out
 
 
@@ -503,6 +507,8 @@ PURITY_COLOR = 24  # 圖層與原圖每個色版的差都在這以內＝「與�
 PURITY_EDGE = 2  # 自己看得見的範圍外這幾 px 不投票：反鋸齒與切圖時的邊緣像素
 SEETHROUGH_EDGE = 3  # See-through 候選的輪廓與原圖差幾 px 是常態：自己的候選先放寬這麼多
 PURITY_MIN_PX = 30  # 一個部件、一種缺陷、一個來源部件合計少於這麼多像素不報
+PURITY_CONTRAST = 48  # 原圖那裡的顏色與部件自己附近的顏色差不到這麼多：補圖本來就可能補成這樣，「與原圖相同」不算複製的證據
+PURITY_SIGMA = 12  # 部件自己附近的顏色：看得見的像素以這個半徑（px）加權平均
 PURITY_KINDS = ("foreign", "overfill", "review")
 BLOCKING = ("uncovered", *PURITY_KINDS)  # 有這些缺陷的圖層不得發布
 
@@ -528,6 +534,18 @@ def _seethrough_masks(wd, meta, name):
     log = ((meta.get("seethrough") or {}).get("parts") or {}).get(name) or {}
     paths = dict.fromkeys(wd / "seethrough_candidates" / f"{name}_{a['strategy']}_seed{a['seed']}.png" for a in log.get("attempts", []))
     return [_png(p, "RGBA")[..., 3] > ALPHA_MIN for p in paths if p.exists()]
+
+
+def _own_colours(src, visible):
+    """每個像素離部件自己看得見的像素最近的顏色，與附近（PURITY_SIGMA）的平均色；附近沒有自己的像素時平均色為 None 的位置標 False。
+    回傳 (最近色, 平均色, 平均色有效)。"""
+    rgb = src[..., :3].astype(np.float32)
+    _, label = cv2.distanceTransformWithLabels((~visible).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    ys, xs = np.nonzero(visible)  # DIST_LABEL_PIXEL 依掃描順序替每個 0 像素編號
+    nearest = rgb[ys, xs][np.clip(label - 1, 0, len(ys) - 1)]
+    w = cv2.GaussianBlur(visible.astype(np.float32), (0, 0), PURITY_SIGMA)
+    mean = cv2.GaussianBlur(rgb * visible[..., None], (0, 0), PURITY_SIGMA) / np.maximum(w, 1e-6)[..., None]
+    return nearest, mean, w > 0.05
 
 
 def target_outline(wd, entry, quality, visible, repair):
@@ -576,36 +594,47 @@ def purity(workdir, parts=None, quality=None):
         if parts and n not in parts:
             continue
         e = entries[n]
-        lay = _on_canvas(_png(wd / e["file"], "RGBA"), e, shape)
+        full = _on_canvas(_png(wd / e["file"], "RGBA"), e, shape)
+        ys, xs = np.nonzero(full[..., 3] > 127)
+        if not len(ys):
+            continue
+        pad = 3 * PURITY_SIGMA  # 只算圖層附近：附近的平均色與 See-through 放寬都在這個距離內
+        win = np.s_[max(0, ys.min() - pad):ys.max() + pad + 1, max(0, xs.min() - pad):xs.max() + pad + 1]
+        lay, s, own, sto, mine_vis = full[win], src[win], owner[win], st_owner[win], vis[n][win]
         opaque = lay[..., 3] > 127
-        mine = _grow(vis[n], PURITY_EDGE)
+        mine = _grow(mine_vis, PURITY_EDGE)
         core = opaque & ~mine  # 不是自己原圖的像素
-        same = (np.abs(lay[..., :3].astype(np.int16) - src[..., :3]).max(axis=2) <= PURITY_COLOR) & (src[..., 3] > ALPHA_MIN)
-        other = (owner >= 0) & (owner != i)
-        repair = (m > 0) if (m := _png(wd / "masks" / f"{n}.repair.png")) is not None else np.zeros(shape, bool)
-        target = target_outline(wd, e, quality, vis[n], repair)
+        same = (np.abs(lay[..., :3].astype(np.int16) - s[..., :3]).max(axis=2) <= PURITY_COLOR) & (s[..., 3] > ALPHA_MIN)
+        if mine_vis.any():  # 原圖那裡的顏色與自己附近的顏色分不開時，補圖補成那樣也合理：不投「複製」票
+            nearest, mean, known = _own_colours(s, mine_vis)
+            near = lambda c: np.abs(s[..., :3] - c).max(axis=2) < PURITY_CONTRAST
+            same &= ~(near(nearest) | (known & near(mean)))
+        other = (own >= 0) & (own != i)
+        hidden = (m > 0) if (m := _png(wd / "masks" / f"{n}.repair.png")) is not None else np.zeros(shape, bool)
+        repair, target = hidden[win], target_outline(wd, e, quality, vis[n], hidden)[win]
         v_own = core & other & same
         v_fill = core & other & ~(repair | target)
         if st[n]:
-            v_st = opaque & ~_grow(np.logical_or.reduce(st[n]), SEETHROUGH_EDGE) & (st_owner >= 0) & (st_owner != i)
+            v_st = opaque & ~_grow(np.logical_or.reduce(st[n])[win], SEETHROUGH_EDGE) & (sto >= 0) & (sto != i)
         else:
-            v_st = np.zeros(shape, bool)
-        front = other & (z[owner] > e["z"])
+            v_st = np.zeros(opaque.shape, bool)
+        front = other & (z[own] > e["z"])
         # 反對票。seethrough：See-through 說這裡最前面看得見的是自己，而且歸屬圖說的那個部件也有候選（沒有候選的部件 See-through 無從比較）
-        c_own, c_st, c_occ = opaque & mine, opaque & (st_owner == i) & has_st[owner], core & repair & front & ~same
+        c_own, c_st, c_occ = opaque & mine, opaque & (sto == i) & has_st[own], core & repair & front & ~same
         votes = v_own.astype(np.uint8) + v_st + v_fill
         against = (v_own & c_st) | (v_st & (c_own | c_occ))
         foreign = v_fill | (votes >= 2) | ((votes == 1) & ~against)
         review = (votes == 1) & against & ~foreign
-        frm = np.where(v_own | v_fill, owner, st_owner)
+        frm = np.where(v_own | v_fill, own, sto)
         found = [("foreign", foreign, {"ownership": v_own, "seethrough": v_st, "fill_range": v_fill}, {}),
                  ("review", review, {"ownership": v_own, "seethrough": v_st},
                   {"ownership": c_own, "seethrough": c_st, "occlusion": c_occ})]
-        back = other & (z[owner] < e["z"])
+        back = other & (z[own] < e["z"])
         over = core & (~_grow(target, PURITY_EDGE) | back)
         found.append(("overfill", over, {f"outside_target:{quality}": over & ~back, "covers_visible": over & back}, {}))
+        oy, ox = int(win[0].start), int(win[1].start)
         for kind, mask, basis, contra in found:
-            src_idx = np.where(kind == "overfill", np.where(other, owner, -1), frm)
+            src_idx = np.where(other, own, -1) if kind == "overfill" else frm
             for j in np.unique(src_idx[mask]):
                 sel = mask & (src_idx == j)
                 if sel.sum() < PURITY_MIN_PX:
@@ -613,7 +642,7 @@ def purity(workdir, parts=None, quality=None):
                 ys, xs = np.nonzero(sel)
                 d = {"kind": kind, "part": n, "from": order[j] if j >= 0 else None,
                      "basis": [k for k, m in basis.items() if (m & sel).any()], "animation": None, "t": None,
-                     "px": int(sel.sum()), "bbox": [int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1]}
+                     "px": int(sel.sum()), "bbox": [ox + int(xs.min()), oy + int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1]}
                 if contra:
                     d["against"] = [k for k, m in contra.items() if (m & sel).any()]
                 out.append(d)

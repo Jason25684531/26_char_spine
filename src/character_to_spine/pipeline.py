@@ -13,7 +13,7 @@ from .animation_builder import build_animations
 from .exposure import expose
 from .image_processor import prepare
 from .preview import write_previews
-from .quality import PURITY_KINDS, check, refine
+from .quality import BLOCKING, check, refine
 from .report import report
 from .rig_builder import build_rig
 from .spine_exporter import DEFAULT_SPINE_VERSION
@@ -90,8 +90,10 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
     extra = {  # 各階段在前一階段之外，還會讀到的外部輸入。輪到該階段時才計算（前面的階段會寫出它們）
         # 工作目錄的 parts.json 是 analyze 寫出的正規化複本；只有沒有其他來源時它才是輸入
         "analyze": lambda: [__version__, CODE_ID, preset, engine, *_files(image, parts or (sidecar if sidecar.exists() else wd / "parts.json"))],
-        "prepare": lambda: [*([quality] if quality != "standard" else []), *_files(wd / "parts.json", sidecar.with_name(image.stem + ".overrides"), wd / "overrides",
-                                  *[Path(r) / "masks" for r in references])],
+        # 品質模式只有非 Standard 才進指紋：既有 Standard 專案續跑時不會重做
+        "prepare": lambda: [*([quality] if quality != "standard" else []),
+                            *_files(wd / "parts.json", sidecar.with_name(image.stem + ".overrides"), wd / "overrides",
+                                    *[Path(r) / "masks" for r in references])],
         # refine 的指紋保留輸出版本（已固定 3.8.99）：既有專案續跑時不會因為拿掉 --spine-version 而重做
         "rig": lambda: [preset], "animate": lambda: [motion], "refine": lambda: [motion, DEFAULT_SPINE_VERSION, spine_exe or ""],
     }
@@ -166,7 +168,8 @@ def expose_part(wd, names, expand=False, quality="standard"):
         r = {**expose(wd, only=[*names, *r["affected"]]), "expanded": r["affected"]}
     r["check"] = check(wd, parts=[*names, *r["affected"]], quality=quality)
     written = {*names, *r.get("expanded", [])}
-    bad = [d for d in r["check"]["defects"] if d["kind"] == "uncovered" or (d["kind"] in PURITY_KINDS and d["part"] in written)]
+    # 露出卻沒有內容看所有相接的部件（沒擴大就會露出）；純度只看這次寫到的部件，沒動的鄰居原有的問題不擋這次替換
+    bad = [d for d in r["check"]["defects"] if d["kind"] in BLOCKING and (d["kind"] == "uncovered" or d["part"] in written)]
     if bad:
         bare = [d for d in bad if d["kind"] == "uncovered"]
         r.update(status="BLOCKED", defects=bad, candidates=_keep_candidates(wd, sorted(written), bad),
