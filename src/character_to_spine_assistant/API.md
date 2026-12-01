@@ -61,7 +61,7 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 
 | 函式 | 回傳 |
 |---|---|
-| `environment(out_root=None)` | `[{name, status, detail, fix}]`（doctor 的檢查＋「輸出位置」可寫入）。也會把使用者設定的工具路徑套用到本行程；UI 啟動後在背景呼叫。`fix` 一律是 Assistant 內可做的操作（不要求開命令列） |
+| `environment(out_root=None)` | `[{name, status, detail, fix}]`（doctor 的檢查＋「輸出位置」可寫入）。也會把使用者設定的工具路徑套用到本行程；UI 啟動後在背景呼叫。`fix` 一律是 Assistant 內可做的操作（不要求開命令列）；缺 Viewer 那一列的 `detail` 換成白話（`APP_DETAIL`，doctor 的原文在講 c2s 指令） |
 | `install_viewer(progress=None, cancelled=None)` | 下載官方 Viewer 3.8.99 jar（SHA-256 核對後才落檔）；找不到 Java 時下載釘選的 Temurin 17 JRE |
 | `set_tool_paths(java=None, viewer_jar=None)` | 驗證後寫入使用者設定並設 `C2S_JAVA`／`C2S_SKELETON_VIEWER`；檔案不存在時回白話的 FAIL |
 

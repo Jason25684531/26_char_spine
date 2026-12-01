@@ -254,6 +254,16 @@ def test_environment_fixes_never_ask_for_command_line(monkeypatch, tmp_path):
     assert "下載並安裝" in service.environment(tmp_path)[0]["fix"]
 
 
+def test_environment_missing_viewer_row_has_a_plain_description(monkeypatch, tmp_path):
+    from character_to_spine.doctor import viewer_checks
+    monkeypatch.setattr(service, "doctor", lambda: viewer_checks({"java": None, "jar": None}))
+    rows = {c["name"]: c for c in service.environment(tmp_path)}
+    for name in ("Java", "Skeleton Viewer"):
+        shown = service.plain(rows[name]["detail"])
+        assert shown and "c2s" not in shown and "找不到" in shown, rows[name]
+        assert "「下載並安裝 Viewer／Java」" in rows[name]["fix"]
+
+
 def test_agent_adjust_motion_names_selected_motion(workcopy, monkeypatch):
     wd = workcopy("synth_a")
     monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.exe")

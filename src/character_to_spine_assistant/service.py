@@ -768,9 +768,14 @@ APP_FIX = {"Java": "按「下載並安裝 Viewer／Java」，或按「指定既�
            "See-through": "不需處理：使用原有拆補圖引擎", "本機補圖模型": "不需處理：露出圈補圖跳過這個來源"}
 
 
+# doctor 的說明是給 CLI 用的，缺 Viewer 時整句都在講 c2s 指令：Assistant 換成白話
+APP_DETAIL = {"Skeleton Viewer": "找不到 Skeleton Viewer（播放動畫預覽的程式）：無法開啟預覽（仍會輸出 Spine 檔）"}
+
+
 def environment(out_root=None):
     _apply_tools()
-    checks = [{**c, "fix": APP_FIX.get(c["name"], "請先安裝並登入 Claude Code，再回到這裡按「重新檢查」") if c.get("fix") else ""}
+    checks = [{**c, "fix": APP_FIX.get(c["name"], "請先安裝並登入 Claude Code，再回到這裡按「重新檢查」") if c.get("fix") else "",
+               **({"detail": APP_DETAIL[c["name"]]} if c.get("status") == "BLOCKED" and c.get("name") in APP_DETAIL else {})}
               for c in doctor()]
     root = Path(out_root or _output_root()).resolve()
     try:
