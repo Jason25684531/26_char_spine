@@ -676,6 +676,9 @@ def restore(workdir):
             h["published"] = ov
             save_json(hist, h)
         src = wd / "spine" / "history" / (r["restored_from"] + ".restored")
+        # 同步基準跟正式檔走、不跟版本走：還原後工作目錄與基準不同，下次 update 才認得是使用者改的而不是把正式檔的值帶回來
+        record = wd / incremental.RECORD
+        baseline = load_json(record).get("source_overrides") if record.is_file() else None
         roots = {WD_SAVED: wd, OV_SAVED: outside_overrides(wd)}
         for tag, base in roots.items():  # 這一版的圖層、metadata 與圖片旁的人工修補圖一起放回
             for f in (src / tag).rglob("*") if base and (src / tag).is_dir() else []:
@@ -686,6 +689,8 @@ def restore(workdir):
         for tag, rels in (created.items() if isinstance(created, dict) else [(WD_SAVED, created)]):  # 舊版紀錄是清單
             for rel in rels if roots.get(tag) else []:
                 (roots[tag] / rel).unlink(missing_ok=True)
+        if baseline is not None and record.is_file():
+            save_json(record, {**load_json(record), "source_overrides": baseline})
         stale = _stale_layers(wd)
     out = {**r, "status": "ok", "message": "已還原到上一個版本" + ("" if ov is not None else "（這一版沒有參數紀錄，參數維持現狀）"),
            "params": get_params(wd)}

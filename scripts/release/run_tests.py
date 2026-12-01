@@ -57,16 +57,21 @@ def main():
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
     ap.add_argument("--min-free-mb", type=int, default=400, help="開始下一批前的可用記憶體下限")
+    ap.add_argument("--shard", default="0/1", help="i/n：只跑排序後第 i 個起每隔 n 個的測試檔，讓幾個行程分組平行跑")
     a = ap.parse_args()
     root = Path(a.root)
     path = root / "output" / "test_runs" / f"{a.name}.json"
     state = json.loads(path.read_text(encoding="utf-8")) if a.resume and path.exists() else {"batches": {}}
     state.pop("stopped", None)
+    # 結果要能對上受測的程式：記錄 root 的 commit 與工作樹是否乾淨（不同 commit 的結果不能拼成通過）
+    git = lambda *c: subprocess.run(["git", *c], cwd=root, capture_output=True, text=True).stdout.strip()
+    state.update(commit=git("rev-parse", "HEAD"), dirty=bool(git("status", "--porcelain", "--untracked-files=no")), shard=a.shard)
+    i, n = map(int, a.shard.split("/"))
 
     def save():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    for f in sorted((root / "tests").glob("test_*.py")):
+    for f in sorted((root / "tests").glob("test_*.py"))[i::n]:
         rel = f"tests/{f.name}"
         if state["batches"].get(rel, {}).get("status") == "passed":
             continue

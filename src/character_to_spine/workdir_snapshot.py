@@ -10,7 +10,7 @@ SCOPE = ("analysis.json", "parts.json", "parts.template.json", "grid_overlay.png
          "missing_parts.json", "layer_preview.png", "repair_tasks.md", "rig.json", "animations.json", "tuning.json",
          "run_state.json", "validation_report.json", "export_report.json", "quality/quality_report.json", "layers", "masks",
          "repair_masks", "gen_inputs", "visual_review", "manual", "seethrough_candidates", "reference_candidates", "expose", "overrides",
-         "spine", "incremental.json")
+         "spine", "incremental.json", "hq")
 # expose/cache/ 以內容為鍵：還原後留著也不會被誤用，不必每次快照
 _NOT_SNAPSHOT = {"history", ".published", ".staging", ".viewer.lock", "viewer_state.json", "cache"}
 

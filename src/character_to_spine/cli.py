@@ -160,11 +160,6 @@ def _motions(value):
     return value
 
 
-def _quality(a):
-    # shortcut: pipeline.run（G 線）與 image_processor.prepare（H 線）還沒有 quality 參數，只在選 high 時傳；兩線併回後改成一律傳 quality=a.quality
-    return {"quality": a.quality} if a.quality != "standard" else {}
-
-
 def _dispatch(a, wd):
     if a.command == "analyze":
         return analyze(a.image, wd, a.parts, a.preset, engine=a.engine)
@@ -184,13 +179,12 @@ def _dispatch(a, wd):
         if a.rollback:
             gen_repair.rollback(wd, a.rollback)
         replace = dict(r.split("=", 1) for r in a.replace)
-        q = _quality(a)
         partial = replace and not gen and (wd / "expose" / "state.json").exists()  # 已裁過露出圈：只換指定部件，並接著輸出
         if not partial:
-            return prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference, **q)
+            return prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
         with restore_on_error(wd):  # 換圖、露出圈、輸出任何一步失敗：與 Assistant 的替換部件同一套還原
-            out = prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference, **q)
-            return {**out, **pipeline.expose_part(wd, list(replace), a.expand), "export": export(wd)}
+            out = prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
+            return {**out, **pipeline.expose_part(wd, list(replace), a.expand, quality=a.quality), "export": export(wd)}
     if a.command == "review":
         out = gen_repair.review(wd, a.part, a.verdict, a.note, a.by)
         prepare(wd)
@@ -243,7 +237,7 @@ def _dispatch(a, wd):
             return viewer_bridge.sync(wd, restore=a.restore)
         return getattr(viewer_bridge, {"open": "open_viewer"}.get(a.action, a.action))(wd)
     return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, spine_exe=a.spine_exe, resume=a.resume, engine=a.engine,
-                        references=a.reference, viewer=a.viewer, no_cache=a.no_cache, **_quality(a))
+                        references=a.reference, viewer=a.viewer, no_cache=a.no_cache, quality=a.quality)
 
 
 def main(argv=None):

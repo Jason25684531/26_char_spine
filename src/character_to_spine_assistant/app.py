@@ -1863,10 +1863,13 @@ def selftest(win, workdir, out):
     win.grab().save(str(out / "selftest.png"))
     st = service.viewer_status(workdir)
     rec["viewer_pid_unchanged"] = all(s.get("viewer_pid") in (None, rec.get("viewer_pid")) for s in rec["steps"])
-    if st["desktop"]:  # viewer_close 只結束使用者桌面上的 Viewer：隔離桌面上自己開的由自己結束
+    # 只結束紀錄確認是自己開在 selftest 桌面的 Viewer；使用者自己開的（紀錄是使用者桌面那一筆）絕不碰
+    if st["desktop"] == SELFTEST_DESKTOP and st["pid"]:
         subprocess.run(["taskkill", "/PID", str(st["pid"]), "/F"], capture_output=True,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    rec["viewer_close"] = service.viewer_close(workdir).get("status") if st["pid"] else "not_running"
+        rec["viewer_close"] = "ended_selftest_viewer"
+    else:
+        rec["viewer_close"] = "left_alone"
     rec["result"] = "PASS" if all(s["result"] == "PASS" for s in rec["steps"]) and rec["viewer_pid_unchanged"] else "FAIL"
     rec["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
     save()

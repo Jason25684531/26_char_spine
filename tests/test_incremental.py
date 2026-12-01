@@ -425,3 +425,19 @@ def test_a_second_update_while_one_is_running_is_blocked_and_writes_nothing(work
         assert (_tree(w), src.read_bytes()) == before
     finally:
         _stop(p)
+
+
+def test_version_restore_is_kept_by_the_next_update(workcopy, tmp_path, monkeypatch):
+    """Assistant 版本還原是使用者明確的操作：下一次 update 不得不問就把還原掉的參數從正式檔帶回來（獨立審查必須修正第 3 項）。"""
+    from character_to_spine import cli
+    from character_to_spine_assistant import service
+    monkeypatch.setattr(service.viewer_bridge, "sample", lambda *a, **k: {"status": "PASS"})
+    w, src, _ = _synced(workcopy, tmp_path, {"happy": {"speed": 1.25}})
+    assert service.apply_params(w)["status"] == "ok"
+    service.set_param(w, "happy", "speed", 1.5)
+    assert service.apply_params(w)["status"] == "ok"
+    assert cli.main(["update", "-w", str(w)]) == 0
+    assert _overrides(w, src) == ({"happy": {"speed": 1.5}}, {"happy": {"speed": 1.5}})
+    assert service.restore(w)["status"] == "ok"
+    assert cli.main(["update", "-w", str(w)]) == 0
+    assert _overrides(w, src) == ({"happy": {"speed": 1.25}}, {"happy": {"speed": 1.25}})

@@ -10,6 +10,7 @@ from . import C2SError, NeedsInput, __version__, load_json, save_json
 from .analyzer import analyze
 from .deliver import deliver
 from .animation_builder import build_animations
+from . import hq
 from .exposure import expose
 from .image_processor import prepare
 from .preview import write_previews
@@ -127,7 +128,7 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
         stage("prepare", "metadata.json", lambda: prepare(wd, engine=engine, references=references))
         stage("rig", "rig.json", lambda: build_rig(wd, preset))
         stage("animate", "animations.json", lambda: build_animations(wd, motion))
-        stage("expose", "expose/state.json", lambda: expose(wd, cache=not no_cache))  # 被遮區只留動畫會露出的那一圈
+        stage("expose", "expose/state.json", lambda: _exposed(wd, quality, cache=not no_cache))  # Standard 只留露出圈；High 另重建完整部件
         stage("refine", "quality/quality_report.json", lambda: refine(wd, motion, spine_exe, cache=not no_cache, quality=quality))  # 品質檢查與自我修正，結束時 export
         stage("validate", "validation_report.json", lambda: validate(wd))
         stage("preview", "preview", lambda: write_previews(wd))
@@ -153,6 +154,19 @@ class Blocked(C2SError):
         self.result = result
 
 
+def _high(wd):
+    """High Quality（設計 D8）：在露出圈之後重建完整部件；外框變了就重建骨架。"""
+    r = hq.reconstruct(wd)
+    if r["resized"]:
+        _rerig_if_resized(wd, r["resized"])
+    return {k: r[k] for k in ("cloud", "manual", "review", "resized")}
+
+
+def _exposed(wd, quality, cache=True):
+    r = expose(wd, cache=cache)
+    return {**r, "hq": _high(wd)} if quality == "high" else r
+
+
 def expose_part(wd, names, expand=False, quality="standard"):
     """局部補圖（prepare --replace）之後的露出圈（設計 D4）：只改寫 names；全部重算會改變的其他部件列在 affected，
     expand 才一併改寫。接著對這些部件與相接的部件做快速驗證。有必要缺陷時丟出 Blocked（不發布）：
@@ -166,6 +180,8 @@ def expose_part(wd, names, expand=False, quality="standard"):
     r = expose(wd, only=names)
     if expand and r["affected"]:
         r = {**expose(wd, only=[*names, *r["affected"]]), "expanded": r["affected"]}
+    if quality == "high":
+        r["hq"] = _high(wd)
     r["check"] = check(wd, parts=[*names, *r["affected"]], quality=quality)
     written = {*names, *r.get("expanded", [])}
     # 露出卻沒有內容看所有相接的部件（沒擴大就會露出）；純度只看這次寫到的部件，沒動的鄰居原有的問題不擋這次替換

@@ -94,8 +94,10 @@ def test_neighbour_showing_empty_area_is_not_reported_as_pass(workcopy, monkeypa
     Image.fromarray(lay).save(wd / "layers" / f"{gone['name']}.png")
     published = {p: _sha(p) for p in [*(wd / "layers").glob("*.png"), *(wd / "spine").rglob("*")] if p.is_file()}
     r = service.replace_part(wd, "head", _green(wd, tmp_path / "g.png", "head"))
-    assert r["status"] == "FAIL" and gone["name"] in r["message"] and "uncovered" in r["message"], r
-    assert any(a in r["message"] for a in ("idle", "happy")) and "一併更新" in r["message"], r
+    # Assistant 的回傳是給美術看的：狀態 BLOCKED、白話訊息點名部件；工程欄位（kind、animation）在 defects 裡
+    assert r["status"] == "BLOCKED" and gone["name"] in r["message"] and "uncovered" not in r["message"], r
+    assert any(d["kind"] == "uncovered" and d["part"] == gone["name"] and d["animation"] in ("idle", "happy")
+               for d in r["defects"]), r
     assert {p: _sha(p) for p in published} == published
     blocked = list((wd / "candidates").glob("*/layers/head.png"))
     assert blocked and (blocked[0].parent.parent / "defects.png").exists()
@@ -122,8 +124,9 @@ def test_polluted_replacement_is_not_published_and_stays_as_a_candidate(workcopy
     Image.fromarray(full).save(tmp_path / "polluted.png")
     published = {p: _sha(p) for p in [*(wd / "layers").glob("*.png"), *(wd / "spine").rglob("*")] if p.is_file()}
     assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={tmp_path / 'polluted.png'}"]) != 0
-    err = capsys.readouterr().err
-    assert "arm_l" in err and ("foreign" in err or "overfill" in err) and "位置" in err, err
+    out = json.loads(capsys.readouterr().out)  # 擋下時 stdout 是缺陷清單與候選位置（不是錯誤紀錄）
+    assert out["status"] == "BLOCKED" and "arm_l" in out["message"], out
+    assert any(d["part"] == "arm_l" and d["kind"] in ("foreign", "overfill") and len(d["bbox"]) == 4 for d in out["defects"]), out
     assert {p: _sha(p) for p in published} == published
     kept = list((wd / "candidates").glob("*"))
     assert len(kept) == 1 and (kept[0] / "layers" / "arm_l.png").exists() and (kept[0] / "defects.png").exists()
@@ -188,7 +191,7 @@ def test_failed_replace_leaves_the_workdir_exactly_as_it_was(workcopy, monkeypat
     (wd / "c2s_error.log").unlink()  # 失敗的診斷紀錄是唯一允許多出來的檔案
     assert _all_files(wd) == before
 
-    monkeypatch.setattr(pipeline, "expose_part", lambda *a: (_ for _ in ()).throw(RuntimeError("中途失敗")))
+    monkeypatch.setattr(pipeline, "expose_part", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("中途失敗")))
     assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={_green(wd, tmp_path / 'g.png')}"]) == 1
     capsys.readouterr()
     (wd / "c2s_error.log").unlink()
@@ -201,7 +204,7 @@ def test_failed_cli_replace_restores_the_other_files_when_one_is_locked_and_name
     monkeypatch.chdir(tmp_path)
     wd = workcopy("synth_a")
     before = _all_files(wd)
-    monkeypatch.setattr(pipeline, "expose_part", lambda *a: (_ for _ in ()).throw(RuntimeError("中途失敗")))
+    monkeypatch.setattr(pipeline, "expose_part", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("中途失敗")))
     real = Path.write_bytes
 
     def locked(self, data):

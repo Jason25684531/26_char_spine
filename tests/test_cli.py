@@ -1,4 +1,5 @@
 """spec: skill-cli-integration（以子行程實際執行 c2s）"""
+import inspect
 import json
 import subprocess
 import sys
@@ -177,10 +178,11 @@ def test_quality_option_on_run_and_prepare_defaults_to_standard_and_is_passed_on
     assert c2s("run", "x.png", "--quality", "best", cwd=tmp_path)[0] == 2  # argparse 拒絕
     monkeypatch.chdir(tmp_path)
     seen = []
-    record = lambda *a, **k: seen.append(k.get("quality", "standard")) or {"status": "ok"}
-    monkeypatch.setattr(cli.pipeline, "run", record)
-    monkeypatch.setattr(cli, "prepare", record)
-    for sub in (["run", "x.png"], ["prepare"]):
-        for extra in ([], ["--quality", "high"]):
-            assert cli.main([*sub, "-w", str(tmp_path / "w"), *extra]) == 0
-    assert seen == ["standard", "high"] * 2
+    monkeypatch.setattr(cli.pipeline, "run", lambda *a, **k: seen.append(k["quality"]) or {"status": "ok"})
+    real = cli.prepare
+    # 用真的 prepare 簽名檢查呼叫：mock 掉整個函式會藏住 prepare() 不收 quality 的 TypeError（獨立審查必須修正第 2 項）
+    monkeypatch.setattr(cli, "prepare", lambda *a, **k: inspect.signature(real).bind(*a, **k) and {"status": "ok"})
+    for extra in ([], ["--quality", "high"]):
+        assert cli.main(["run", "x.png", "-w", str(tmp_path / "w"), *extra]) == 0
+        assert cli.main(["prepare", "-w", str(tmp_path / "w"), *extra]) == 0
+    assert seen == ["standard", "high"]
