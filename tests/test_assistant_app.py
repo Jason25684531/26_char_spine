@@ -218,6 +218,44 @@ def test_manual_mode_edits_during_job_stay_pending(win, calls):
     assert calls["apply_params"] == 1 and win.pending == {("happy", "body"): 1.5} and state(win, "body") == "尚未套用"
 
 
+def test_batch_being_applied_is_processing_not_pending(win, calls):
+    calls["apply_gate"] = gate = threading.Event()
+    drag(win.sliders["energy"], 130)
+    win.btnApply.click()
+    assert wait(lambda: win.job is not None)
+    assert state(win, "energy") == "處理中" and win.labelPending.text() == "" and not win.btnDiscard.isEnabled()
+    drag(win.sliders["hair"], 150)  # 送出之後才改的才算尚未套用，也只有它能放棄
+    assert "1 項" in win.labelPending.text() and win.btnDiscard.isEnabled()
+    win.btnDiscard.click()
+    assert win.sliders["hair"].value() == 100 and win.sliders["energy"].value() == 130 and state(win, "energy") == "處理中"
+    gate.set()
+    assert wait(lambda: win.job is None)
+    assert state(win, "energy") == "已套用" and not win.pending
+
+
+def test_cancelled_apply_returns_sliders_to_restored_values(win, monkeypatch):
+    back = {"idle": dict(DEFAULTS), "happy": {**DEFAULTS, "energy": 1.2}}
+    monkeypatch.setattr(service, "apply_params", lambda wd, progress=None, cancelled=None, changes=None: {
+        "status": "cancelled", "message": "已取消：在階段之間停下；已還原到操作前，Viewer 仍顯示上一版", "params": back})
+    drag(win.sliders["energy"], 200)
+    win.btnApply.click()
+    assert wait(lambda: win.job is None)
+    assert win.sliders["energy"].value() == 120 and state(win, "energy") == "已取消" and not win.pending
+    assert win.labelResult.text() == "已取消" and win.labelPending.text() == ""
+
+
+def test_apply_without_viewer_marks_params_applied(win, monkeypatch):
+    """缺 Java／Viewer：參數與 spine/ 都已更新（service 回的 params 就是這批值），只是 Viewer 沒更新。"""
+    now = {"idle": dict(DEFAULTS), "happy": {**DEFAULTS, "speed": 1.5}}
+    monkeypatch.setattr(service, "apply_params", lambda wd, progress=None, cancelled=None, changes=None: {
+        "status": "BLOCKED", "message": "已套用參數，輸出的 Spine 檔已更新；但這台電腦缺少可用的 Java 或 Skeleton Viewer",
+        "params": now})
+    drag(win.sliders["speed"], 150)
+    win.btnApply.click()
+    assert wait(lambda: win.job is None)
+    assert state(win, "speed") == "已套用" and not win.pending and win.params["happy"]["speed"] == 1.5
+
+
 def test_speed_note_warns_below_quality_minimum(win, monkeypatch):
     monkeypatch.setattr(service, "speed_note", lambda wd, m, v: "此速度下 Happy 為 1.2 秒，低於品質檢查的 2.0 秒" if v > 1.6 else "")
     note = win.findChild(QtWidgets.QLabel, "labelSpeedNote")
