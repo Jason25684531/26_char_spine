@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw
 
 from contextlib import contextmanager
 
-from . import C2SError, NeedsInput, cleanliness, exclusive, load_json, ownership, save_json
+from . import C2SError, NeedsInput, cleanliness, exclusive, load_json, ownership, save_json, write_if_changed
 from .analyzer import ALPHA_MIN
 from . import gen_repair
 from .gen_repair import load_provenance, overrides_dir
@@ -860,7 +860,7 @@ def _write_repair_tasks(wd, missing_required, manual, entries, meta):
                   f"最近的部件 `{r['nearest_part']}`（距離 {r['distance_px']}px）" for r in meta.get("unassigned_regions", [])] + [""]
     if len(lines) == 4:
         lines.append("目前沒有待處理的修補任務。")
-    (wd / "repair_tasks.md").write_text("\n".join(lines), encoding="utf-8")
+    write_if_changed(wd / "repair_tasks.md", "\n".join(lines))
 
 
 def _write_preview(wd, source, recomposed, entries):
