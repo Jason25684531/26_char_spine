@@ -5,15 +5,18 @@ prepare 先把整個被遮區補成草稿；animate 之後由 expose 逐格重�
 補圖只對用來計算的動畫有效：動畫或圖層順序改了，validate 會判定驗收失效（見 scope_fingerprint）。
 """
 import hashlib
+import io
 import json
 import os
+import zipfile
+import zlib
 from pathlib import Path
 
 import cv2
 import numpy as np
 from PIL import Image
 
-from . import C2SError, cleanliness, gen_repair, inpaint, load_json, mesh, reference, save_json
+from . import C2SError, cleanliness, gen_repair, inpaint, inside, load_json, mesh, reference, save_json
 from .animation_builder import duration
 from .fusion import SEAM_BAND, fuse, judge
 from .preview import framing, image_to_canvas, slot_frames, world_matrices
@@ -84,12 +87,19 @@ def _digest(*parts):
     return h.hexdigest()
 
 
-def _cache_get(cache, key, suffix):
+def _cache_get(cache, key, suffix, read):
+    """read(np.load 的結果) 的回傳值；沒有快取或檔案讀不出來（損毀）時 None，損毀的檔案刪掉、重算後重寫。"""
     p = cache / f"{key}{suffix}" if cache else None
     if p is None or not p.is_file():
         return None
+    try:
+        with np.load(io.BytesIO(p.read_bytes())) as z:  # 讀進記憶體：損毀時 np.load 不留開著的檔案，才刪得掉
+            out = read(z)
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error):
+        p.unlink(missing_ok=True)
+        return None
     os.utime(p)  # 最近用過：清理時保留
-    return p
+    return out
 
 
 def _cache_put(cache, key, suffix, write):
@@ -170,11 +180,9 @@ def rings(skel, layers, hidden, canvas, origin, scale, margin, cache=None):
     seen = {n: np.zeros(hidden[n].shape, bool) for n in parts}
     for anim in skel["animations"]:
         key = _digest(base, anim, skel["animations"][anim])
-        hit = _cache_get(cache, key, ".npz")
-        if hit:
-            with np.load(hit) as z:
-                got = {n: np.unpackbits(z[n], count=hidden[n].size).reshape(hidden[n].shape).astype(bool) for n in parts}
-        else:
+        got = _cache_get(cache, key, ".npz",
+                         lambda z: {n: np.unpackbits(z[n], count=hidden[n].size).reshape(hidden[n].shape).astype(bool) for n in parts})
+        if got is None:
             got = _seen(skel, anim, alpha, parts, canvas, origin, scale, hidden)
             _cache_put(cache, key, ".npz", lambda p: _savez(p, {n: np.packbits(got[n]) for n in parts}))
         for n in parts:
@@ -395,10 +403,9 @@ def _fill(c, cache):
     """fill_ring，回傳 (box 範圍內的融合結果或 None, 紀錄)。輸入相同時沿用上次的結果（不再跑補圖模型）；
     來源執行出錯（例如模型逾時）的結果不存，下次重試。"""
     key = _fill_key(c) if cache else None
-    hit = _cache_get(cache, key, ".fill.npz")
+    hit = _cache_get(cache, key, ".fill.npz", lambda z: ((z["got"] if "got" in z else None), json.loads(str(z["trail"]))))
     if hit:
-        with np.load(hit) as z:
-            return (z["got"] if "got" in z else None), json.loads(str(z["trail"]))
+        return hit
     fused, trail = fill_ring(c)
     got = None if fused is None else fused[c["box"]]
     if not any(t["result"] == "fail" and "candidate" not in t for t in trail):
@@ -563,8 +570,9 @@ def expose(workdir, only=None, cache=True):
             if not (same_ring and _same_png(wd / e["file"], layer)):
                 affected.append(name)
             continue
-        Image.fromarray(layer).save(wd / e["file"])
-        state[f"{name}.layer"] = _sha(wd / e["file"])
+        target = inside(wd, e["file"])  # metadata.json 帶來的路徑：寫入前確認仍在專案內（S-02）
+        Image.fromarray(layer).save(target)
+        state[f"{name}.layer"] = _sha(target)
         if name in drafted:  # 品質檢查以這張遮罩量「不可靠的補圖在動畫中露出多少」
             Image.fromarray(ring[name].astype(np.uint8) * 255).save(wd / "repair_masks" / f"{name}.png")
             state[f"{name}.mask"] = _sha(wd / "repair_masks" / f"{name}.png")

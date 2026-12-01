@@ -232,7 +232,7 @@ def _world(rig):
 
 def _weights(name, e, verts_world, rig, world):
     """每個頂點的 [(骨骼, 權重)]：自己的骨骼為主，自己關節附近混入父骨骼（每個頂點最多 4 根，和為 1）。
-    不往子骨骼混：手臂抬到頭頂時，身體肩膀處的頂點會被拉過去翻面（synth_b 的 happy 實測 42 個三角形翻面）。"""
+    不往子骨骼混：手臂抬到頭頂時，身體肩膀處的頂點會被拉過去翻面（合成測試角色的 happy 實測 42 個三角形翻面）。"""
     parents = {b["name"]: b.get("parent") for b in rig["bones"]}
     reach = JOINT_REACH * max(e["w"], e["h"])
     x0, y0 = world[name][0, 2], world[name][1, 2]

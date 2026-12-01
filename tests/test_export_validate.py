@@ -222,3 +222,19 @@ def test_curve_values_are_absolute_bezier():
     from character_to_spine.animation_builder import _keys
     k = _keys([(0.0, 10, 20), (0.6, 40, 50)], ["x", "y"])[0]
     assert k["curve"] == pytest.approx([0.2, 10, 0.4, 40, 0.2, 20, 0.4, 50])
+
+
+def test_validate_fails_on_layer_purity_defects(workcopy):
+    """refine 的唯讀檢查找到圖層純度缺陷（foreign／overfill／review）時，驗收列出並判 FAIL；其他種類不算。"""
+    wd = workcopy("synth_a")
+    path = wd / "quality" / "quality_report.json"
+    q = load_json(path)
+    q["check"] = {**(q.get("check") or {}), "defects": [{"kind": "uncovered", "part": "head", "px": 9}]}
+    save_json(path, q)
+    checks = {c["check"]: c for c in validate(wd, save=False)["checks"]}
+    assert checks["layer_purity"]["status"] == "PASS"
+    q["check"]["defects"].append({"kind": "foreign", "part": "body", "px": 120, "bbox": [1, 2, 3, 4]})
+    save_json(path, q)
+    checks = {c["check"]: c for c in validate(wd, save=False)["checks"]}
+    assert checks["layer_purity"]["status"] == "FAIL"
+    assert "body" in checks["layer_purity"]["detail"] and "foreign" in checks["layer_purity"]["detail"]

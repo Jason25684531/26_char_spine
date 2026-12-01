@@ -207,6 +207,14 @@ def validate(workdir, save=True):
                    f"自動縮小動作的最低係數 ×{min([1.0] + [v for a in tuning.values() for v in a.values()])}")
     checks.append({"check": "animation_quality", "status": "FAIL" if bad else status, "stress": st,
                    "detail": ("；".join(bad) + "；" if bad else "") + detail})
+    # 圖層純度（refine 最後的唯讀檢查）：混入別的部件、補過頭、需要目視的範圍，有就不得發布
+    from .quality import PURITY_KINDS
+    if q is None or "check" not in q:
+        checks.append({"check": "layer_purity", "status": "NOT_TESTED", "detail": "品質報告沒有圖層純度檢查，請執行 c2s refine"})
+    else:
+        purity = [d for d in q["check"].get("defects", []) if d["kind"] in PURITY_KINDS]
+        add("layer_purity", [f"{d['part']}：{d['kind']} {d.get('px', '?')} 像素" + (f"（範圍 {d['bbox']}）" if d.get("bbox") else "")
+                             for d in purity], "各圖層沒有混入別的部件、補過頭或待目視的範圍")
 
     # 部件交界的細縫：數值的破洞與關節縫隙都在門檻內、目視卻看得到的白縫（v1.4.0 半身三張）。
     # 與關節縫隙一樣判 BLOCKED：成品已產生，要擴大相鄰部件的重疊後重跑
