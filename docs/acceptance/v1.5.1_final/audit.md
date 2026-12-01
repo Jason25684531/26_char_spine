@@ -233,7 +233,7 @@ Assistant 不被核心匯入（單向）。沒有任何模組匯入的入口：`
 
 ### 出貨的程式（src、skills、packaging）
 
-沒有找到 `C:\Project`、`C:\Software`、使用者名稱（帳號名）或專案資料夾名寫死在出貨程式中。搜尋式：`[A-Za-z]:[\\/]|a0936|Users[\\/]|Jason|Program Files|AppData|LOCALAPPDATA|USERPROFILE|expanduser|Path.home|~/`，以及 `C:[\\/]+(Project|Software|Users)|26_char_spine|D:[\\/]|E:[\\/]`。
+沒有找到 `C:\Project`、`C:\Software`、使用者名稱（帳號名）或專案資料夾名寫死在出貨程式中。搜尋式：`[A-Za-z]:[\\/]|<帳號名>|Users[\\/]|<名字>|Program Files|AppData|LOCALAPPDATA|USERPROFILE|expanduser|Path.home|~/`，以及 `C:[\\/]+(Project|Software|Users)|26_char_spine|D:[\\/]|E:[\\/]`。
 
 找到的機器假設（都有環境變數覆寫或後備，屬於合理的 Windows 預設）：
 
