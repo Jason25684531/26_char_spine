@@ -345,3 +345,65 @@ def test_foreign_without_enough_samples_has_no_opinion():
     rgb = np.zeros((10, 10, 3), np.uint8)
     assert material.palette(rgb, rect(10, 10, slice(0, 2), slice(0, 2))) is None
     assert not material.foreign(rgb, np.ones((10, 10), bool), None).any()
+
+
+SKIN, DARK_SKIN = (240, 200, 170), (200, 150, 120)
+
+
+def face_scene(extra_parts=(), extra_hints=None, extra_layers=None, edit=None):
+    """80×80：後髮（背層，z0，棕色）在頭（z1，膚色，y20..60、x20..60）後面，後髮圖層連臉後面都畫成棕色。
+    臉上有一塊和後髮同色的深色妝（眼眶，y30..38、x28..36），臉的圖層蓋著整張臉，但眼眶畫成別的顏色。"""
+    src = canvas(80, 80)
+    paint(src, slice(5, 75), slice(5, 75), BROWN)
+    paint(src, slice(20, 60), slice(20, 60), SKIN)
+    paint(src, slice(30, 38), slice(28, 36), BROWN)
+    face = canvas(80, 80)
+    paint(face, slice(20, 60), slice(20, 60), SKIN)
+    paint(face, slice(30, 38), slice(28, 36), DARK_SKIN)
+    if edit:
+        edit(src, face)
+    layers = {"back hair": layer(80, 80, slice(5, 75), slice(5, 75), BROWN, 0.9),
+              "face": (face, np.where(face[..., 3] > 0, 0.5, 1).astype(np.float32)), **(extra_layers or {})}
+    parts = [{"name": "hair_back", "z": 0, "role": "hair"}, {"name": "head", "z": 1}, *extra_parts]
+    hints = {"hair_back": rect(80, 80, slice(5, 75), slice(5, 75)), "head": rect(80, 80, slice(20, 60), slice(20, 60)),
+             **(extra_hints or {})}
+    return src, ownership.build(src, parts, hints, [(7, layers)])
+
+
+def test_face_features_enclosed_by_the_head_do_not_go_to_the_back_hair():
+    """臉上和後髮同色的深色妝（眼眶、嘴）被頭包住、頭的圖層也蓋著：屬於頭，後髮在那裡不含臉部像素（由補圖接手）。
+    v1.4.1 的角色為此多拆一個五官部件繞過。"""
+    src, own = face_scene()
+    head, hair = own["names"].index("head"), own["names"].index("hair_back")
+    eye = rect(80, 80, slice(30, 38), slice(28, 36))
+    assert (own["owner"][eye] == head).all()
+    assert not (own["visible"]["hair_back"][20:60, 20:60] > 0).any()   # 後髮看得見的範圍不含臉上任何像素
+    assert (own["repair"]["hair_back"][eye] > 0).all()                 # 後髮在臉後面是補圖範圍
+    assert not own["unknown"][eye].any()
+    assert (own["owner"][5:20, 5:75] == hair).all()                    # 頭外面的後髮不受影響
+
+
+def test_back_hair_at_the_edge_of_the_face_stays_back_hair():
+    """頭的多邊形與臉的圖層都多蓋到的後髮（髮際線）：一側連著外面的後髮，沒有被頭包住，仍歸後髮。"""
+    strip = rect(80, 80, slice(20, 60), slice(54, 60))
+
+    def edit(src, face):
+        paint(src, slice(20, 60), slice(54, 60), BROWN)
+        paint(face, slice(20, 60), slice(54, 60), DARK_SKIN)
+    src, own = face_scene(edit=edit)
+    assert (own["owner"][strip] == own["names"].index("hair_back")).all()
+
+
+def test_part_in_front_of_the_face_keeps_its_pixels_inside_the_head():
+    """真的蓋在臉前面的部件（z 在頭之上：前髮、手、飾品）仍然分開：臉中間、被頭整圈包住的一塊也是它的，不因為在頭裡面就歸頭；
+    臉上的深色妝照樣歸頭。"""
+    patch = rect(80, 80, slice(44, 52), slice(40, 50))
+
+    def edit(src, face):
+        paint(src, slice(44, 52), slice(40, 50), BLUE)
+        paint(face, slice(44, 52), slice(40, 50), SKIN)   # 臉的圖層畫的是它底下的皮膚
+    src, own = face_scene(extra_parts=[{"name": "charm", "z": 2}], extra_hints={"charm": rect(80, 80, slice(44, 50), slice(40, 50))},
+                          extra_layers={"earwear": layer(80, 80, slice(44, 52), slice(40, 50), BLUE, 0.2)}, edit=edit)
+    assert (own["owner"][patch] == own["names"].index("charm")).all()   # 含多邊形沒畫到的兩列
+    assert (own["owner"][30:38, 28:36] == own["names"].index("head")).all()
+    assert not (own["visible"]["hair_back"][20:60, 20:60] > 0).any()
