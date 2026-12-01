@@ -81,10 +81,10 @@ for c in r['steps']['validate']['checks']:print(c['check'],c['status'],c['detail
 
 1. Skill：`{"skill": "character-to-spine", "args": "examples/generalization/B/gen_b.png"}`
 2. PowerShell：`{"command": ".venv\\Scripts\\c2s.exe analyze examples/generalization/B/gen_b.png; \"exit=$LASTEXITCODE\"; Get-ChildItem examples/generalization/B", "description": "Run c2s analyze on the image"}`
-3. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_b\\grid_overlay.png"}`
-4. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_b\\parts.template.json"}`
+3. Read：`{"file_path": "<專案根>\\output\\gen_b\\grid_overlay.png"}`
+4. Read：`{"file_path": "<專案根>\\output\\gen_b\\parts.template.json"}`
 5. Bash：`{"command": "cat > examples/generalization/B/gen_b.parts.json <<'EOF'\n{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"z\": 0, \"pivot\": [500, 665], \"motion\": 0.4,\n     \"polygon\": [[545,650],[430,660],[250,705],[120,790],[45,880],[80,1030],[`
-6. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_b\\layer_preview.png"}`
+6. Read：`{"file_path": "<專案根>\\output\\gen_b\\layer_preview.png"}`
 7. PowerShell：`{"command": ".venv\\Scripts\\python.exe scripts/visual_report.py output/gen_b; Get-Content output/gen_b/report/repair_priority.md -TotalCount 40; Get-Content output/gen_b/missing_parts.json -TotalCount 60", "description": "Generate visual report and read repair priorities"}`
 8. Bash：`{"command": ".venv/Scripts/python.exe -c \"\nimport json,sys\nfrom shapely.geometry import Polygon\np='examples/generalization/B/gen_b.parts.json'\nd=json.load(open(p))\nfor x in d['parts']:\n    g=Polygon(x['polygon']).buffer(10,join_style=2,mitre_limit=2)\n    x['polygon']=[[round(a),round(b)] for`
 9. Bash：`{"command": ".venv/Scripts/python.exe -c \"\nimport json,math\np='examples/generalization/B/gen_b.parts.json'\nd=json.load(open(p))\nfor x in d['parts']:\n    P=x['polygon'];cx=sum(a for a,b in P)/len(P);cy=sum(b for a,b in P)/len(P)\n    o=[]\n    for a,b in P:\n        l=math.hypot(a-cx,b-cy) or 1`

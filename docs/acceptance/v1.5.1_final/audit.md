@@ -233,7 +233,7 @@ Assistant 不被核心匯入（單向）。沒有任何模組匯入的入口：`
 
 ### 出貨的程式（src、skills、packaging）
 
-沒有找到 `C:\Project`、`C:\Software`、使用者名稱（帳號名）或專案資料夾名寫死在出貨程式中。搜尋式：`[A-Za-z]:[\\/]|<帳號名>|Users[\\/]|<名字>|Program Files|AppData|LOCALAPPDATA|USERPROFILE|expanduser|Path.home|~/`，以及 `C:[\\/]+(Project|Software|Users)|26_char_spine|D:[\\/]|E:[\\/]`。
+沒有找到 `<專案根>`、`C:\Software`、使用者名稱（帳號名）或專案資料夾名寫死在出貨程式中。搜尋式：`[A-Za-z]:[\\/]|<帳號名>|Users[\\/]|<名字>|Program Files|AppData|LOCALAPPDATA|USERPROFILE|expanduser|Path.home|~/`，以及 `C:[\\/]+(Project|Software|Users)|26_char_spine|D:[\\/]|E:[\\/]`。
 
 找到的機器假設（都有環境變數覆寫或後備，屬於合理的 Windows 預設）：
 
@@ -263,4 +263,4 @@ Assistant 不被核心匯入（單向）。沒有任何模組匯入的入口：`
 | `tests/test_install.py:163` | `LOCAL_VIEWER = Path(r"C:\Software\spine\…")`（沒有檢查這個測試在別台機器上是略過還是失敗） |
 | `scripts/dev/version_gallery.py:4` | 說明文字寫 `.venv\Scripts\python.exe` |
 
-打包後的檢查：`scripts/release/build_assistant.py` 會掃描 onedir，擋下 `C:\Users\…`、`C:\Project\…` 樣式路徑（`packaging/README.md:29`），所以上面這些不會進入安裝版。
+打包後的檢查：`scripts/release/build_assistant.py` 會掃描 onedir，擋下 `C:\Users\…`、`<專案根>\…` 樣式路徑（`packaging/README.md:29`），所以上面這些不會進入安裝版。

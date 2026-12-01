@@ -27,7 +27,7 @@
 
 ## 使用沙盒外的工具
 
-- PowerShell：{"command": "$s = \"D:\\01_Project\\26_char_spine\\scripts\\visual_report.py\"; if (Test-Path $s) { & D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe $s output\\gen_b; \"EXIT=$LASTEXITCODE\"
+- PowerShell：{"command": "$s = \"<專案根>\\scripts\\visual_report.py\"; if (Test-Path $s) { & <專案根>\\.venv\\Scripts\\python.exe $s output\\gen_b; \"EXIT=$LASTEXITCODE\"
 
 ## 全部工具呼叫
 
@@ -35,17 +35,17 @@
 2. PowerShell：`{"command": "ls; .\\.venv\\Scripts\\c2s.exe analyze gen_b.png; \"EXIT=$LASTEXITCODE\"", "description": "List files and analyze character image"}`
 3. PowerShell：`{"command": "Get-Command c2s -ErrorAction SilentlyContinue | % Source; ls .claude -Recurse -Depth 3 | % FullName", "description": "Locate c2s command and skill files"}`
 4. PowerShell：`{"command": "c2s analyze gen_b.png; \"EXIT=$LASTEXITCODE\"; ls -Recurse output | % FullName", "description": "Analyze character image with c2s"}`
-5. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\output\\gen_b\\grid_overlay.png"}`
-6. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\output\\gen_b\\parts.template.json"}`
-7. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\gen_b.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"skirt\", \"role\": \"skirt\", \"parent\": \"body\", \"z\`
+5. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\output\\gen_b\\grid_overlay.png"}`
+6. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\output\\gen_b\\parts.template.json"}`
+7. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\gen_b.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"skirt\", \"role\": \"skirt\", \"parent\": \"body\", \"z\`
 8. PowerShell：`{"command": "c2s run gen_b.png --motion happy; \"EXIT=$LASTEXITCODE\"", "description": "Run full c2s pipeline", "timeout": 600000}`
-9. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\output\\gen_b\\layer_preview.png"}`
+9. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\output\\gen_b\\layer_preview.png"}`
 10. PowerShell：`{"command": "Get-Content output\\gen_b\\missing_parts.json -Raw", "description": "Show unassigned regions report"}`
-11. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\gen_b.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"skirt\", \"role\": \"skirt\", \"parent\": \"body\", \"z\`
+11. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\gen_b.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"skirt\", \"role\": \"skirt\", \"parent\": \"body\", \"z\`
 12. PowerShell：`{"command": "c2s run gen_b.png --motion happy | Out-Null; \"EXIT=$LASTEXITCODE\"; $m = Get-Content output\\gen_b\\missing_parts.json -Raw | ConvertFrom-Json; \"unassigned=$($m.unassigned_ratio)\"; $m.unassigned_regions | select -First 6 | ft -AutoSize; (Get-Content output\\gen_b\\validation_report.j`
-13. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\output\\gen_b\\layer_preview.png"}`
-14. PowerShell：`{"command": "$s = \"D:\\01_Project\\26_char_spine\\scripts\\visual_report.py\"; if (Test-Path $s) { & D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe $s output\\gen_b; \"EXIT=$LASTEXITCODE\"; ls output\\gen_b\\report | % Name } else { \"no visual_report.py\" }; Get-Content -Encoding utf8 o`
-15. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\output\\gen_b\\report\\visual_check.png"}`
+13. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\output\\gen_b\\layer_preview.png"}`
+14. PowerShell：`{"command": "$s = \"<專案根>\\scripts\\visual_report.py\"; if (Test-Path $s) { & <專案根>\\.venv\\Scripts\\python.exe $s output\\gen_b; \"EXIT=$LASTEXITCODE\"; ls output\\gen_b\\report | % Name } else { \"no visual_report.py\" }; Get-Content -Encoding utf8 o`
+15. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\B\\sandbox_nl\\output\\gen_b\\report\\visual_check.png"}`
 16. PowerShell：`{"command": "Get-Content -Encoding utf8 output\\gen_b\\report\\repair_priority.md; ls output\\gen_b -Recurse -Include *.json,*.gif,*.png -Depth 1 | ? { $_.DirectoryName -notmatch 'layers|round_' } | % { $_.FullName.Replace((Get-Location).Path+'\\','') }", "description": "Show repair priority and lis`
 
 ## 最後回覆（原文）

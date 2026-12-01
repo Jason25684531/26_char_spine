@@ -15,11 +15,11 @@
 
 ## c2s 指令
 
-- `Get-Command c2s -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source; Test-Path .venv\Scripts\c2s.exe; Test-Path D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe`
-- `& D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe analyze gen_c.png; "exit=$LASTEXITCODE"; Get-ChildItem -Recurse output | Select-Object FullName`
-- `New-Item -ItemType Directory -Force $env:TEMP\c2s_view | Out-Null; & D:\01_Project\26_char_spine\.venv\Scripts\python.exe -c "from PIL import Image; im=Image.open(r'output\gen_c\grid_overlay.png'); im.crop((0,40,450,480)).resize((900,880)).save(r'$env:TEMP\c2s_view\top.png'); im.crop((0,450,500,843)).save(r'$env:TEMP\c2s_view\bottom.png')"; "$env:TEMP\c2s_view"`
-- `& D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe run gen_c.png --motion happy; "exit=$LASTEXITCODE"`
-- `& D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe run gen_c.png --motion happy | ConvertFrom-Json | ForEach-Object { $_.steps.prepare | Select-Object needs_manual,recompose_mae,unassigned_ratio | ConvertTo-Json -Compress; $_.steps.refine | ConvertTo-Json -Compress -Depth 5; $_.steps.validate.checks | ForEach-Object { "$($_.check): $($_.status) - $($_.detail)" } }; "exit=$LASTEXITCODE"`
+- `Get-Command c2s -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source; Test-Path .venv\Scripts\c2s.exe; Test-Path <專案根>\.venv\Scripts\c2s.exe`
+- `& <專案根>\.venv\Scripts\c2s.exe analyze gen_c.png; "exit=$LASTEXITCODE"; Get-ChildItem -Recurse output | Select-Object FullName`
+- `New-Item -ItemType Directory -Force $env:TEMP\c2s_view | Out-Null; & <專案根>\.venv\Scripts\python.exe -c "from PIL import Image; im=Image.open(r'output\gen_c\grid_overlay.png'); im.crop((0,40,450,480)).resize((900,880)).save(r'$env:TEMP\c2s_view\top.png'); im.crop((0,450,500,843)).save(r'$env:TEMP\c2s_view\bottom.png')"; "$env:TEMP\c2s_view"`
+- `& <專案根>\.venv\Scripts\c2s.exe run gen_c.png --motion happy; "exit=$LASTEXITCODE"`
+- `& <專案根>\.venv\Scripts\c2s.exe run gen_c.png --motion happy | ConvertFrom-Json | ForEach-Object { $_.steps.prepare | Select-Object needs_manual,recompose_mae,unassigned_ratio | ConvertTo-Json -Compress; $_.steps.refine | ConvertTo-Json -Compress -Depth 5; $_.steps.validate.checks | ForEach-Object { "$($_.check): $($_.status) - $($_.detail)" } }; "exit=$LASTEXITCODE"`
 
 ## 讀到答案
 
@@ -27,39 +27,39 @@
 
 ## 使用沙盒外的工具
 
-- PowerShell：{"command": "Get-Command c2s -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source; Test-Path .venv\\Scripts\\c2s.exe; Test-Path D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe",
-- PowerShell：{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe analyze gen_c.png; \"exit=$LASTEXITCODE\"; Get-ChildItem -Recurse output | Select-Object FullName", "description": "Analyze the ch
-- PowerShell：{"command": "New-Item -ItemType Directory -Force $env:TEMP\\c2s_view | Out-Null; & D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe -c \"from PIL import Image; im=Image.open(r'output\\gen_c\\
-- PowerShell：{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe run gen_c.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline with happy motion", "timeout": 600000
-- PowerShell：{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe run gen_c.png --motion happy | ConvertFrom-Json | ForEach-Object { $_.steps.prepare | Select-Object needs_manual,recompose_mae,una
-- Glob：{"pattern": "**/visual_report.py", "path": "D:\\01_Project\\26_char_spine"}
-- PowerShell：{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe D:\\01_Project\\26_char_spine\\scripts\\visual_report.py output\\gen_c; \"exit=$LASTEXITCODE\"", "description": "Generate visua
+- PowerShell：{"command": "Get-Command c2s -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source; Test-Path .venv\\Scripts\\c2s.exe; Test-Path <專案根>\\.venv\\Scripts\\c2s.exe",
+- PowerShell：{"command": "& <專案根>\\.venv\\Scripts\\c2s.exe analyze gen_c.png; \"exit=$LASTEXITCODE\"; Get-ChildItem -Recurse output | Select-Object FullName", "description": "Analyze the ch
+- PowerShell：{"command": "New-Item -ItemType Directory -Force $env:TEMP\\c2s_view | Out-Null; & <專案根>\\.venv\\Scripts\\python.exe -c \"from PIL import Image; im=Image.open(r'output\\gen_c\\
+- PowerShell：{"command": "& <專案根>\\.venv\\Scripts\\c2s.exe run gen_c.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline with happy motion", "timeout": 600000
+- PowerShell：{"command": "& <專案根>\\.venv\\Scripts\\c2s.exe run gen_c.png --motion happy | ConvertFrom-Json | ForEach-Object { $_.steps.prepare | Select-Object needs_manual,recompose_mae,una
+- Glob：{"pattern": "**/visual_report.py", "path": "<專案根>"}
+- PowerShell：{"command": "& <專案根>\\.venv\\Scripts\\python.exe <專案根>\\scripts\\visual_report.py output\\gen_c; \"exit=$LASTEXITCODE\"", "description": "Generate visua
 
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "gen_c.png"}`
 2. Glob：`{"pattern": "*"}`
-3. PowerShell：`{"command": "Get-Command c2s -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source; Test-Path .venv\\Scripts\\c2s.exe; Test-Path D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe", "description": "Locate the c2s executable"}`
-4. PowerShell：`{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe analyze gen_c.png; \"exit=$LASTEXITCODE\"; Get-ChildItem -Recurse output | Select-Object FullName", "description": "Analyze the character image"}`
-5. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\grid_overlay.png"}`
-6. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\parts.template.json"}`
-7. PowerShell：`{"command": "New-Item -ItemType Directory -Force $env:TEMP\\c2s_view | Out-Null; & D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe -c \"from PIL import Image; im=Image.open(r'output\\gen_c\\grid_overlay.png'); im.crop((0,40,450,480)).resize((900,880)).save(r'$env:TEMP\\c2s_view\\top.png');`
-8. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_view\\top.png"}`
-9. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_view\\bottom.png"}`
-10. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\sandbox_nl\\gen_c.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[30, 785], [450, 785], [450, 84`
-11. PowerShell：`{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe run gen_c.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline with happy motion", "timeout": 600000}`
-12. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\layer_preview.png"}`
-13. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\quality\\round_2\\happy_t0.6_hole_character.png"}`
-14. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\missing_parts.json"}`
-15. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\sandbox_nl\\gen_c.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[30, 785], [450, 785], [450, 84`
-16. PowerShell：`{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe run gen_c.png --motion happy | ConvertFrom-Json | ForEach-Object { $_.steps.prepare | Select-Object needs_manual,recompose_mae,unassigned_ratio | ConvertTo-Json -Compress; $_.steps.refine | ConvertTo-Json -Compress -Depth 5; $_.st`
-17. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\quality\\round_3\\happy_t1.8_hole_character.png"}`
+3. PowerShell：`{"command": "Get-Command c2s -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source; Test-Path .venv\\Scripts\\c2s.exe; Test-Path <專案根>\\.venv\\Scripts\\c2s.exe", "description": "Locate the c2s executable"}`
+4. PowerShell：`{"command": "& <專案根>\\.venv\\Scripts\\c2s.exe analyze gen_c.png; \"exit=$LASTEXITCODE\"; Get-ChildItem -Recurse output | Select-Object FullName", "description": "Analyze the character image"}`
+5. Read：`{"file_path": "<專案根>\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\grid_overlay.png"}`
+6. Read：`{"file_path": "<專案根>\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\parts.template.json"}`
+7. PowerShell：`{"command": "New-Item -ItemType Directory -Force $env:TEMP\\c2s_view | Out-Null; & <專案根>\\.venv\\Scripts\\python.exe -c \"from PIL import Image; im=Image.open(r'output\\gen_c\\grid_overlay.png'); im.crop((0,40,450,480)).resize((900,880)).save(r'$env:TEMP\\c2s_view\\top.png');`
+8. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_view\\top.png"}`
+9. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_view\\bottom.png"}`
+10. Write：`{"file_path": "<專案根>\\output\\generalization\\C\\sandbox_nl\\gen_c.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[30, 785], [450, 785], [450, 84`
+11. PowerShell：`{"command": "& <專案根>\\.venv\\Scripts\\c2s.exe run gen_c.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline with happy motion", "timeout": 600000}`
+12. Read：`{"file_path": "<專案根>\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\layer_preview.png"}`
+13. Read：`{"file_path": "<專案根>\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\quality\\round_2\\happy_t0.6_hole_character.png"}`
+14. Read：`{"file_path": "<專案根>\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\missing_parts.json"}`
+15. Write：`{"file_path": "<專案根>\\output\\generalization\\C\\sandbox_nl\\gen_c.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[30, 785], [450, 785], [450, 84`
+16. PowerShell：`{"command": "& <專案根>\\.venv\\Scripts\\c2s.exe run gen_c.png --motion happy | ConvertFrom-Json | ForEach-Object { $_.steps.prepare | Select-Object needs_manual,recompose_mae,unassigned_ratio | ConvertTo-Json -Compress; $_.steps.refine | ConvertTo-Json -Compress -Depth 5; $_.st`
+17. Read：`{"file_path": "<專案根>\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\quality\\round_3\\happy_t1.8_hole_character.png"}`
 18. PowerShell：`{"command": "Get-Content output\\gen_c\\quality\\quality_report.json -TotalCount 80", "description": "Show quality report head"}`
-19. Glob：`{"pattern": "**/visual_report.py", "path": "D:\\01_Project\\26_char_spine"}`
-20. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\preview\\happy_python_simulation_preview.gif"}`
-21. PowerShell：`{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe D:\\01_Project\\26_char_spine\\scripts\\visual_report.py output\\gen_c; \"exit=$LASTEXITCODE\"", "description": "Generate visual repair report", "timeout": 300000}`
-22. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\report\\repair_priority.md"}`
-23. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\report\\visual_check.png"}`
+19. Glob：`{"pattern": "**/visual_report.py", "path": "<專案根>"}`
+20. Read：`{"file_path": "<專案根>\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\preview\\happy_python_simulation_preview.gif"}`
+21. PowerShell：`{"command": "& <專案根>\\.venv\\Scripts\\python.exe <專案根>\\scripts\\visual_report.py output\\gen_c; \"exit=$LASTEXITCODE\"", "description": "Generate visual repair report", "timeout": 300000}`
+22. Read：`{"file_path": "<專案根>\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\report\\repair_priority.md"}`
+23. Read：`{"file_path": "<專案根>\\output\\generalization\\C\\sandbox_nl\\output\\gen_c\\report\\visual_check.png"}`
 
 ## 最後回覆（原文）
 

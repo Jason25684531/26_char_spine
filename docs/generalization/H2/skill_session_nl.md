@@ -28,7 +28,7 @@
 
 ## 使用沙盒外的工具
 
-- PowerShell：{"command": "$s = Get-ChildItem -Recurse -Filter visual_report.py -Path .claude, D:\\01_Project\\26_char_spine\\scripts -ErrorAction SilentlyContinue | Select-Object -First 1; $s.FullName; & D:\\01_Pr
+- PowerShell：{"command": "$s = Get-ChildItem -Recurse -Filter visual_report.py -Path .claude, <專案根>\\scripts -ErrorAction SilentlyContinue | Select-Object -First 1; $s.FullName; & D:\\01_Pr
 
 ## 全部工具呼叫
 
@@ -36,23 +36,23 @@
 2. PowerShell：`{"command": "Get-ChildItem -Force | Select-Object Name,Length; if (Test-Path .venv\\Scripts\\c2s.exe) { \"c2s ok\" }; .venv\\Scripts\\c2s.exe analyze gen_h2.png; \"exit=$LASTEXITCODE\"", "description": "List files and run c2s analyze"}`
 3. PowerShell：`{"command": "$c = Get-Command c2s -ErrorAction SilentlyContinue; if ($c) { $c.Source } else { \"no c2s on PATH\" }; Get-ChildItem -Recurse -Force .claude | Select-Object FullName", "description": "Locate c2s command and skill files"}`
 4. PowerShell：`{"command": "c2s analyze gen_h2.png; \"exit=$LASTEXITCODE\"; Get-ChildItem -Recurse output | Select-Object FullName", "description": "Run c2s analyze on the character image"}`
-5. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\grid_overlay.png"}`
-6. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\parts.template.json"}`
+5. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\grid_overlay.png"}`
+6. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\parts.template.json"}`
 7. PowerShell：`{"command": "Add-Type -AssemblyName System.Drawing; $src=[System.Drawing.Image]::FromFile(\"$PWD\\output\\gen_h2\\grid_overlay.png\"); function crop($x,$y,$w,$h,$s,$out){ $b=New-Object System.Drawing.Bitmap ($w*$s),($h*$s); $g=[System.Drawing.Graphics]::FromImage($b); $g.InterpolationMode='NearestNe`
-8. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_zoom_h2\\legs.png"}`
-9. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_zoom_h2\\upper.png"}`
-10. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\gen_h2.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_h2.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"z\": 1, \"pivot\": [290, 445],\n     \"polygon\": [[`
-11. Edit：`{"replace_all": false, "file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\gen_h2.parts.json", "old_string": "\"z\": 6, \"parent\": \"arm_l\", \"role\": \"prop\"", "new_string": "\"z\": 6, \"role\": \"prop\""}`
+8. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_zoom_h2\\legs.png"}`
+9. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_zoom_h2\\upper.png"}`
+10. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\gen_h2.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_h2.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"z\": 1, \"pivot\": [290, 445],\n     \"polygon\": [[`
+11. Edit：`{"replace_all": false, "file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\gen_h2.parts.json", "old_string": "\"z\": 6, \"parent\": \"arm_l\", \"role\": \"prop\"", "new_string": "\"z\": 6, \"role\": \"prop\""}`
 12. PowerShell：`{"command": "c2s run gen_h2.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline with happy motion", "timeout": 600000}`
-13. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\layer_preview.png"}`
-14. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\quality\\round_2\\happy_t0.2_gap_leg_l.png"}`
-15. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\quality\\round_2\\happy_t0.9_hole_character.png"}`
-16. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\missing_parts.json"}`
-17. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\gen_h2.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_h2.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"z\": 1, \"pivot\": [290, 445], \"motion\": 0.6,\n   `
+13. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\layer_preview.png"}`
+14. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\quality\\round_2\\happy_t0.2_gap_leg_l.png"}`
+15. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\quality\\round_2\\happy_t0.9_hole_character.png"}`
+16. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\missing_parts.json"}`
+17. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\gen_h2.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_h2.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"z\": 1, \"pivot\": [290, 445], \"motion\": 0.6,\n   `
 18. PowerShell：`{"command": "c2s run gen_h2.png --motion happy | ConvertFrom-Json | ForEach-Object { $_.steps.prepare | ConvertTo-Json -Compress; $_.steps.refine | ConvertTo-Json -Compress -Depth 5; $_.steps.validate.checks | ForEach-Object { \"$($_.check): $($_.status) - $($_.detail)\" } }; \"exit=$LASTEXITCODE\";`
-19. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\quality\\round_3\\happy_t0.4_hole_character.png"}`
-20. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\layer_preview.png"}`
-21. PowerShell：`{"command": "$s = Get-ChildItem -Recurse -Filter visual_report.py -Path .claude, D:\\01_Project\\26_char_spine\\scripts -ErrorAction SilentlyContinue | Select-Object -First 1; $s.FullName; & D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe $s.FullName output\\gen_h2; Get-Content -Encoding U`
+19. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\quality\\round_3\\happy_t0.4_hole_character.png"}`
+20. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H2\\sandbox_nl\\output\\gen_h2\\layer_preview.png"}`
+21. PowerShell：`{"command": "$s = Get-ChildItem -Recurse -Filter visual_report.py -Path .claude, <專案根>\\scripts -ErrorAction SilentlyContinue | Select-Object -First 1; $s.FullName; & <專案根>\\.venv\\Scripts\\python.exe $s.FullName output\\gen_h2; Get-Content -Encoding U`
 
 ## 最後回覆（原文）
 

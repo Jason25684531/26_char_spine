@@ -1,8 +1,8 @@
 {
   "prompt": "/character-to-spine music_fan.png",
   "exit_code": 0,
-  "sandbox": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_acceptance\\music_fan_slash",
-  "installed_from": "D:\\01_Project\\26_char_spine\\dist\\character-to-spine-skill-v1.0.0.zip",
+  "sandbox": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_acceptance\\music_fan_slash",
+  "installed_from": "<專案根>\\dist\\character-to-spine-skill-v1.0.0.zip",
   "parts_json_written": true,
   "outputs": {
     "validation_report.json": true,
@@ -40,10 +40,10 @@
   "slash_indirect": true,
   "c2s_after_skill": true,
   "c2s_commands": [
-    "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_acceptance\\music_fan_slash\\.claude\\skills\\character-to-spine/scripts/c2s.py\" --version",
-    "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_acceptance\\music_fan_slash\\.claude\\skills\\character-to-spine/scripts/c2s.py\" analyze music_fan.png; \"EXIT=$LASTEXITCODE\"",
-    "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_acceptance\\music_fan_slash\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run music_fan.png; \"EXIT=$LASTEXITCODE\"",
-    "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_acceptance\\music_fan_slash\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run music_fan.png | Out-Null; \"EXIT=$LASTEXITCODE\"; Get-Content output\\music_fan\\validation_report.json -Raw -Encoding utf8; Get-Content output\\music_fan\\missing_parts.json -Raw -Encoding utf8"
+    "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_acceptance\\music_fan_slash\\.claude\\skills\\character-to-spine/scripts/c2s.py\" --version",
+    "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_acceptance\\music_fan_slash\\.claude\\skills\\character-to-spine/scripts/c2s.py\" analyze music_fan.png; \"EXIT=$LASTEXITCODE\"",
+    "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_acceptance\\music_fan_slash\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run music_fan.png; \"EXIT=$LASTEXITCODE\"",
+    "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_acceptance\\music_fan_slash\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run music_fan.png | Out-Null; \"EXIT=$LASTEXITCODE\"; Get-Content output\\music_fan\\validation_report.json -Raw -Encoding utf8; Get-Content output\\music_fan\\missing_parts.json -Raw -Encoding utf8"
   ],
   "forbidden_reads": [],
   "tool_escapes": [],

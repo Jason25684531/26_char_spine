@@ -61,7 +61,7 @@
           "t": 0.5,
           "threshold": 0.02,
           "violation": 0.035,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\N4\\work\\quality\\round_0\\happy_t0.5_exposure_body.png",
+          "frame": "<專案根>\\output\\generalization\\N4\\work\\quality\\round_0\\happy_t0.5_exposure_body.png",
           "attributed_to": "arm_r"
         }
       ],
@@ -127,7 +127,7 @@
           "t": 0.5,
           "threshold": 0.02,
           "violation": 0.0358,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\N4\\work\\quality\\round_1\\happy_t0.5_exposure_body.png"
+          "frame": "<專案根>\\output\\generalization\\N4\\work\\quality\\round_1\\happy_t0.5_exposure_body.png"
         }
       ],
       "worst": {

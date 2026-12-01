@@ -14,12 +14,12 @@
 
 ## c2s 指令
 
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\N3\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" --version`
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\N3\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" analyze gen_n3.png`
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\N3\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run gen_n3.png`
-- `cd "C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N3/sandbox_nl/output/gen_n3" && cat missing_parts.json | head -c 3000; echo; cat quality/quality_report.json | head -c 2500`
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\N3\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run gen_n3.png | Select-String -Pattern '"status"|unassigned_ratio|needs_manual|downgraded|detail' -Context 0,2`
-- `cd "C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N3/sandbox_nl/output/gen_n3" && cat report/repair_priority.md; ls report repair_masks layers spine preview`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\N3\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" --version`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\N3\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" analyze gen_n3.png`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\N3\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run gen_n3.png`
+- `cd "<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N3/sandbox_nl/output/gen_n3" && cat missing_parts.json | head -c 3000; echo; cat quality/quality_report.json | head -c 2500`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\N3\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run gen_n3.png | Select-String -Pattern '"status"|unassigned_ratio|needs_manual|downgraded|detail' -Context 0,2`
+- `cd "<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N3/sandbox_nl/output/gen_n3" && cat report/repair_priority.md; ls report repair_masks layers spine preview`
 
 ## 讀到答案
 
@@ -32,19 +32,19 @@
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "gen_n3.png"}`
-2. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" --version", "description": "Check c2s version and set up environment", "timeout": 600000}`
-3. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\.claude\\skills\\character-to-spine\\references\\parts-format.md"}`
-4. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" analyze gen_n3.png", "description": "Analyze character image"}`
-5. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\output\\gen_n3\\grid_overlay.png"}`
-6. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\gen_n3.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"polygon\": [[402,660],[458,660],[452,730],[446,760],[442,800],[362,800],[372,758],`
-7. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run gen_n3.png", "description": "Run full character-to-spine pipeline", "timeout": 600000}`
-8. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\output\\gen_n3\\layer_preview.png"}`
-9. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\output\\gen_n3\\report\\visual_check.png"}`
-10. Bash：`{"command": "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N3/sandbox_nl/output/gen_n3\" && cat missing_parts.json | head -c 3000; echo; cat quality/quality_report.json | head -c 2500", "description": "Show unassigned regions and quality report"}`
-11. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\gen_n3.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"polygon\": [[400,660],[460,660],[455,730],[450,760],[446,800],[356,800],[364,754],`
-12. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run gen_n3.png | Select-String -Pattern '\"status\"|unassigned_ratio|needs_manual|downgraded|detail' -Context 0,2", "description": "Rerun pipeline with rev`
-13. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\output\\gen_n3\\report\\visual_check.png"}`
-14. Bash：`{"command": "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N3/sandbox_nl/output/gen_n3\" && cat report/repair_priority.md; ls report repair_masks layers spine preview", "description": "Show repair priority and output listing"}`
+2. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" --version", "description": "Check c2s version and set up environment", "timeout": 600000}`
+3. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\.claude\\skills\\character-to-spine\\references\\parts-format.md"}`
+4. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" analyze gen_n3.png", "description": "Analyze character image"}`
+5. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\output\\gen_n3\\grid_overlay.png"}`
+6. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\gen_n3.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"polygon\": [[402,660],[458,660],[452,730],[446,760],[442,800],[362,800],[372,758],`
+7. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run gen_n3.png", "description": "Run full character-to-spine pipeline", "timeout": 600000}`
+8. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\output\\gen_n3\\layer_preview.png"}`
+9. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\output\\gen_n3\\report\\visual_check.png"}`
+10. Bash：`{"command": "cd \"<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N3/sandbox_nl/output/gen_n3\" && cat missing_parts.json | head -c 3000; echo; cat quality/quality_report.json | head -c 2500", "description": "Show unassigned regions and quality report"}`
+11. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\gen_n3.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"polygon\": [[400,660],[460,660],[455,730],[450,760],[446,800],[356,800],[364,754],`
+12. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run gen_n3.png | Select-String -Pattern '\"status\"|unassigned_ratio|needs_manual|downgraded|detail' -Context 0,2", "description": "Rerun pipeline with rev`
+13. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N3\\sandbox_nl\\output\\gen_n3\\report\\visual_check.png"}`
+14. Bash：`{"command": "cd \"<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N3/sandbox_nl/output/gen_n3\" && cat report/repair_priority.md; ls report repair_masks layers spine preview", "description": "Show repair priority and output listing"}`
 
 ## 最後回覆（原文）
 

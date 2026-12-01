@@ -14,9 +14,9 @@
 
 ## c2s 指令
 
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\rq\sandbox_nl\.claude\skills\character-to-spine\scripts\c2s.py" --version`
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\rq\sandbox_nl\.claude\skills\character-to-spine\scripts\c2s.py" analyze "人物 拷贝.png"; "exit=$LASTEXITCODE"; Get-ChildItem`
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\rq\sandbox_nl\.claude\skills\character-to-spine\scripts\c2s.py" run "人物 拷贝.png"; "exit=$LASTEXITCODE"`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\rq\sandbox_nl\.claude\skills\character-to-spine\scripts\c2s.py" --version`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\rq\sandbox_nl\.claude\skills\character-to-spine\scripts\c2s.py" analyze "人物 拷贝.png"; "exit=$LASTEXITCODE"; Get-ChildItem`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\rq\sandbox_nl\.claude\skills\character-to-spine\scripts\c2s.py" run "人物 拷贝.png"; "exit=$LASTEXITCODE"`
 - `$p = "人物 拷贝.parts.json"; $t = [IO.File]::ReadAllText($p)
 $t = $t.Replace('[495,380],[460,400]','[495,385],[484,408],[447,408]')
 $t = $t.Replace('[45,730],[85,698]','[38,728],[46,686],[85,688]')
@@ -26,7 +26,7 @@ $t = $t.Replace('[42,628],[98,606]','[42,628],[70,586],[115,588],[125,575]')
 $t = $t.Replace('[440,458],[540,438],[630,403],[682,383],[697,393],[692,432],[650,442],[560,467]','[440,452],[505,423],[600,387],[660,374],[697,380],[697,432],[674,457],[630,462],[560,470]')
 $t = $t.Replace('[163,482],[148,450],[158,408]','[163,482],[150,497],[128,470],[132,435],[158,408]')
 [IO.File]::WriteAllText($p, $t, (New-Object Text.UTF8Encoding $false))
-python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\rq\sandbox_nl\.claude\skills\character-to-spine\scripts\c2s.py" run "人物 拷贝.png" | Select-String -Pattern '"status"|unassigned_ratio|needs_manual|detail|unresolved' `
+python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\rq\sandbox_nl\.claude\skills\character-to-spine\scripts\c2s.py" run "人物 拷贝.png" | Select-String -Pattern '"status"|unassigned_ratio|needs_manual|detail|unresolved' `
 
 ## 讀到答案
 
@@ -39,18 +39,18 @@ python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\rq\sandbox_nl\.claude\ski
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "人物 拷贝.png"}`
-2. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\.claude\\skills\\character-to-spine\\scripts\\c2s.py\" --version", "description": "Check c2s version and set up environment", "timeout": 600000}`
-3. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\.claude\\skills\\character-to-spine\\references\\parts-format.md"}`
-4. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\.claude\\skills\\character-to-spine\\scripts\\c2s.py\" analyze \"人物 拷贝.png\"; \"exit=$LASTEXITCODE\"; Get-ChildItem", "description": "Analyze character image", "timeout": 600000}`
-5. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\output\\人物 拷贝\\grid_overlay.png"}`
-6. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\人物 拷贝.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"z\": 0, \"parent\": \"head\", \"role\": \"hair\", \"pivot\": [330, 150],\n     `
-7. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\.claude\\skills\\character-to-spine\\scripts\\c2s.py\" run \"人物 拷贝.png\"; \"exit=$LASTEXITCODE\"", "description": "Run full character-to-spine pipeline", "timeout": 600000}`
-8. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\output\\人物 拷贝\\layer_preview.png"}`
-9. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\output\\人物 拷贝\\report\\visual_check.png"}`
-10. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\output\\人物 拷贝\\missing_parts.json"}`
+2. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\.claude\\skills\\character-to-spine\\scripts\\c2s.py\" --version", "description": "Check c2s version and set up environment", "timeout": 600000}`
+3. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\.claude\\skills\\character-to-spine\\references\\parts-format.md"}`
+4. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\.claude\\skills\\character-to-spine\\scripts\\c2s.py\" analyze \"人物 拷贝.png\"; \"exit=$LASTEXITCODE\"; Get-ChildItem", "description": "Analyze character image", "timeout": 600000}`
+5. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\output\\人物 拷贝\\grid_overlay.png"}`
+6. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\人物 拷贝.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"z\": 0, \"parent\": \"head\", \"role\": \"hair\", \"pivot\": [330, 150],\n     `
+7. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\.claude\\skills\\character-to-spine\\scripts\\c2s.py\" run \"人物 拷贝.png\"; \"exit=$LASTEXITCODE\"", "description": "Run full character-to-spine pipeline", "timeout": 600000}`
+8. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\output\\人物 拷贝\\layer_preview.png"}`
+9. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\output\\人物 拷贝\\report\\visual_check.png"}`
+10. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\output\\人物 拷贝\\missing_parts.json"}`
 11. PowerShell：`{"command": "$p = \"人物 拷贝.parts.json\"; $t = [IO.File]::ReadAllText($p)\n$t = $t.Replace('[495,380],[460,400]','[495,385],[484,408],[447,408]')\n$t = $t.Replace('[45,730],[85,698]','[38,728],[46,686],[85,688]')\n$t = $t.Replace('[[125,575],[200,565]','[[138,556],[165,556],[200,565]')\n$t = $t.Replac`
-12. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\output\\人物 拷贝\\report\\visual_check.png"}`
-13. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\output\\人物 拷贝\\report\\repair_priority.md"}`
+12. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\output\\人物 拷贝\\report\\visual_check.png"}`
+13. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\rq\\sandbox_nl\\output\\人物 拷贝\\report\\repair_priority.md"}`
 
 ## 最後回覆（原文）
 

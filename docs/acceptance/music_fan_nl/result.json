@@ -1,8 +1,8 @@
 {
   "prompt": "請將這張角色圖拆補圖、建立骨架，製作 Idle／Happy 動畫並輸出結果：music_fan.png",
   "exit_code": 0,
-  "sandbox": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_acceptance\\music_fan_nl",
-  "installed_from": "D:\\01_Project\\26_char_spine\\dist\\character-to-spine-skill-v1.0.0.zip",
+  "sandbox": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_acceptance\\music_fan_nl",
+  "installed_from": "<專案根>\\dist\\character-to-spine-skill-v1.0.0.zip",
   "parts_json_written": true,
   "outputs": {
     "validation_report.json": true,
@@ -40,12 +40,12 @@
   "slash_indirect": false,
   "c2s_after_skill": true,
   "c2s_commands": [
-    "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_acceptance/music_fan_nl\" && ls && python \"C:/Users/Norlan/AppData/Local/Temp/c2s_acceptance/music_fan_nl/.claude/skills/character-to-spine/scripts/c2s.py\" --version",
-    "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_acceptance/music_fan_nl\" && python \".claude/skills/character-to-spine/scripts/c2s.py\" analyze music_fan.png; echo \"exit=$?\"",
-    "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_acceptance/music_fan_nl\" && python \".claude/skills/character-to-spine/scripts/c2s.py\" run music_fan.png > output/run.log 2>&1; echo \"exit=$?\"; tail -40 output/run.log",
-    "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_acceptance/music_fan_nl/output/music_fan\" && ls; ls report; cat missing_parts.json | head -60; python -c \"import json;d=json.load(open('quality/quality_report.json',encoding='utf-8'));print(json.dumps(d.get('unresolved'),ensure_ascii=False,indent=1))\"; cat validation_report.json | head -60",
-    "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_acceptance/music_fan_nl/output/music_fan\" && python -c \"import json;d=json.load(open('missing_parts.json',encoding='utf-8'));[print(r) for r in d['unassigned_regions']]\"; cat report/repair_priority.md",
-    "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_acceptance/music_fan_nl\" && python \".claude/skills/character-to-spine/scripts/c2s.py\" run music_fan.png > output/run.log 2>&1; echo \"exit=$?\"; cd output/music_fan && python -c \"\nimport json\nd=json.load(open('missing_parts.json',encoding='utf-8'));[print(r) for r in d['unassigned_regions']];print([n['name'] for n in d['needs_manual']])\nv=json.load(open('validation_report.json',encoding='utf-8'));print(v['status']);[print(c['check'],c['status'],c['detail']) for c in v['checks']]\nq=json.load(open('quality/quality_report.json',encoding='utf-8'));print('unresolved',q.get('unresolved'))\""
+    "cd \"<使用者目錄>/AppData/Local/Temp/c2s_acceptance/music_fan_nl\" && ls && python \"<使用者目錄>/AppData/Local/Temp/c2s_acceptance/music_fan_nl/.claude/skills/character-to-spine/scripts/c2s.py\" --version",
+    "cd \"<使用者目錄>/AppData/Local/Temp/c2s_acceptance/music_fan_nl\" && python \".claude/skills/character-to-spine/scripts/c2s.py\" analyze music_fan.png; echo \"exit=$?\"",
+    "cd \"<使用者目錄>/AppData/Local/Temp/c2s_acceptance/music_fan_nl\" && python \".claude/skills/character-to-spine/scripts/c2s.py\" run music_fan.png > output/run.log 2>&1; echo \"exit=$?\"; tail -40 output/run.log",
+    "cd \"<使用者目錄>/AppData/Local/Temp/c2s_acceptance/music_fan_nl/output/music_fan\" && ls; ls report; cat missing_parts.json | head -60; python -c \"import json;d=json.load(open('quality/quality_report.json',encoding='utf-8'));print(json.dumps(d.get('unresolved'),ensure_ascii=False,indent=1))\"; cat validation_report.json | head -60",
+    "cd \"<使用者目錄>/AppData/Local/Temp/c2s_acceptance/music_fan_nl/output/music_fan\" && python -c \"import json;d=json.load(open('missing_parts.json',encoding='utf-8'));[print(r) for r in d['unassigned_regions']]\"; cat report/repair_priority.md",
+    "cd \"<使用者目錄>/AppData/Local/Temp/c2s_acceptance/music_fan_nl\" && python \".claude/skills/character-to-spine/scripts/c2s.py\" run music_fan.png > output/run.log 2>&1; echo \"exit=$?\"; cd output/music_fan && python -c \"\nimport json\nd=json.load(open('missing_parts.json',encoding='utf-8'));[print(r) for r in d['unassigned_regions']];print([n['name'] for n in d['needs_manual']])\nv=json.load(open('validation_report.json',encoding='utf-8'));print(v['status']);[print(c['check'],c['status'],c['detail']) for c in v['checks']]\nq=json.load(open('quality/quality_report.json',encoding='utf-8'));print('unresolved',q.get('unresolved'))\""
   ],
   "forbidden_reads": [],
   "tool_escapes": [],

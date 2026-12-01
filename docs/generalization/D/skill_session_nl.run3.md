@@ -15,13 +15,13 @@
 
 ## c2s 指令
 
-- `$c = "D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe"; Test-Path $c; (Get-Command c2s -ErrorAction SilentlyContinue).Source; & $c analyze gen_d.png; "exit=$LASTEXITCODE"`
-- `& "D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe" run gen_d.png --motion happy; "exit=$LASTEXITCODE"`
+- `$c = "<專案根>\.venv\Scripts\c2s.exe"; Test-Path $c; (Get-Command c2s -ErrorAction SilentlyContinue).Source; & $c analyze gen_d.png; "exit=$LASTEXITCODE"`
+- `& "<專案根>\.venv\Scripts\c2s.exe" run gen_d.png --motion happy; "exit=$LASTEXITCODE"`
 - `$f="gen_d.parts.json"; $t=[IO.File]::ReadAllText($f)
 $t=$t.Replace('[[100,160],[150,120],[300,120],[360,180],[400,300],[410,330],[430,420],[460,480],[472,560],[462,645],[420,645],[380,560],[300,500],[150,500],[115,560],[95,655],[58,625],[68,540],[100,450],[108,330]]','[[100,160],[150,120],[300,120],[360,180],[405,292],[428,350],[442,420],[476,515],[476,560],[464,648],[420,652],[392,602],[335,602],[300,500],[150,500],[115,560],[95,655],[54,628],[52,540],[100,450],[100,330]]')
 $t=$t.Replace('[442,668],[412,705],[360,705],[372,800],[402,880],[430,950],[420,1002]','[442,668],[412,708],[400,740],[412,790],[424,860],[436,945],[422,1004]')
 $t=$t.Replace('[[262,985],[352,985],[357,1100],[352,1208],[402,1238],[442,1280],[432,1308],[370,1312],[318,1292],[313,1220],[288,1100]]','[[262,985],[360,985],[378,1050],[398,1150],[404,1215],[424,1240],[446,1282],[434,1316],[370,1316],[318,1292],[313,1220],[288,1100]]')
-[IO.File]::WriteAllText($f,$t); & "D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe" run gen_d.png --motion happy | Out-Null; "exit=$LASTEXITCODE"
+[IO.File]::WriteAllText($f,$t); & "<專案根>\.venv\Scripts\c2s.exe" run gen_d.png --motion happy | Out-Null; "exit=$LASTEXITCODE"
 Get-Content output\gen_d\validation_report.json -Raw; Get-Content output\gen_d\missing_parts.json -Raw | ConvertFrom-Json | % { $_.unassigned_ratio; $_.unassigned_regions | select -First 4 | ConvertTo-Json -Compress }`
 
 ## 讀到答案
@@ -30,31 +30,31 @@ Get-Content output\gen_d\validation_report.json -Raw; Get-Content output\gen_d\m
 
 ## 使用沙盒外的工具
 
-- PowerShell：{"command": "$c = \"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe\"; Test-Path $c; (Get-Command c2s -ErrorAction SilentlyContinue).Source; & $c analyze gen_d.png; \"exit=$LASTEXITCODE\"", "de
-- PowerShell：{"command": "$py=\"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe\"; & $py -I -c \"from PIL import Image; im=Image.open(r'output\\gen_d\\grid_overlay.png'); im.crop((0,200,500,600)).resize(
-- PowerShell：{"command": "& \"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe\" run gen_d.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run the full c2s pipeline", "timeout": 600000}
+- PowerShell：{"command": "$c = \"<專案根>\\.venv\\Scripts\\c2s.exe\"; Test-Path $c; (Get-Command c2s -ErrorAction SilentlyContinue).Source; & $c analyze gen_d.png; \"exit=$LASTEXITCODE\"", "de
+- PowerShell：{"command": "$py=\"<專案根>\\.venv\\Scripts\\python.exe\"; & $py -I -c \"from PIL import Image; im=Image.open(r'output\\gen_d\\grid_overlay.png'); im.crop((0,200,500,600)).resize(
+- PowerShell：{"command": "& \"<專案根>\\.venv\\Scripts\\c2s.exe\" run gen_d.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run the full c2s pipeline", "timeout": 600000}
 - PowerShell：{"command": "$f=\"gen_d.parts.json\"; $t=[IO.File]::ReadAllText($f)\n$t=$t.Replace('[[100,160],[150,120],[300,120],[360,180],[400,300],[410,330],[430,420],[460,480],[472,560],[462,645],[420,645],[380,
-- PowerShell：{"command": "$py=\"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe\"; & $py \"D:\\01_Project\\26_char_spine\\scripts\\visual_report.py\" output\\gen_d | Out-Null; \"exit=$LASTEXITCODE\"; & $
+- PowerShell：{"command": "$py=\"<專案根>\\.venv\\Scripts\\python.exe\"; & $py \"<專案根>\\scripts\\visual_report.py\" output\\gen_d | Out-Null; \"exit=$LASTEXITCODE\"; & $
 
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "gen_d.png"}`
 2. PowerShell：`{"command": "Get-ChildItem -Force | Select-Object Mode,Length,Name", "description": "List sandbox directory contents"}`
-3. PowerShell：`{"command": "$c = \"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe\"; Test-Path $c; (Get-Command c2s -ErrorAction SilentlyContinue).Source; & $c analyze gen_d.png; \"exit=$LASTEXITCODE\"", "description": "Locate c2s and analyze the image"}`
-4. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\grid_overlay.png"}`
-5. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\parts.template.json"}`
-6. PowerShell：`{"command": "$py=\"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe\"; & $py -I -c \"from PIL import Image; im=Image.open(r'output\\gen_d\\grid_overlay.png'); im.crop((0,200,500,600)).resize((1000,800)).save(r'output\\gen_d\\_zoom_top.png'); im.crop((0,500,500,1100)).save(r'output\\gen_d\\_`
-7. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\_zoom_top.png"}`
-8. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\_zoom_mid.png"}`
-9. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\gen_d.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"z\": 0, \"parent\": \"head\", \"role\": \"hair\", \"pivot\": [240, 190], \"moti`
-10. PowerShell：`{"command": "& \"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe\" run gen_d.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run the full c2s pipeline", "timeout": 600000}`
-11. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\layer_preview.png"}`
-12. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\quality\\round_3\\happy_t0.4_hole_character.png"}`
-13. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\missing_parts.json"}`
+3. PowerShell：`{"command": "$c = \"<專案根>\\.venv\\Scripts\\c2s.exe\"; Test-Path $c; (Get-Command c2s -ErrorAction SilentlyContinue).Source; & $c analyze gen_d.png; \"exit=$LASTEXITCODE\"", "description": "Locate c2s and analyze the image"}`
+4. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\grid_overlay.png"}`
+5. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\parts.template.json"}`
+6. PowerShell：`{"command": "$py=\"<專案根>\\.venv\\Scripts\\python.exe\"; & $py -I -c \"from PIL import Image; im=Image.open(r'output\\gen_d\\grid_overlay.png'); im.crop((0,200,500,600)).resize((1000,800)).save(r'output\\gen_d\\_zoom_top.png'); im.crop((0,500,500,1100)).save(r'output\\gen_d\\_`
+7. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\_zoom_top.png"}`
+8. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\_zoom_mid.png"}`
+9. Write：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\gen_d.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"z\": 0, \"parent\": \"head\", \"role\": \"hair\", \"pivot\": [240, 190], \"moti`
+10. PowerShell：`{"command": "& \"<專案根>\\.venv\\Scripts\\c2s.exe\" run gen_d.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run the full c2s pipeline", "timeout": 600000}`
+11. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\layer_preview.png"}`
+12. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\quality\\round_3\\happy_t0.4_hole_character.png"}`
+13. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\missing_parts.json"}`
 14. PowerShell：`{"command": "$f=\"gen_d.parts.json\"; $t=[IO.File]::ReadAllText($f)\n$t=$t.Replace('[[100,160],[150,120],[300,120],[360,180],[400,300],[410,330],[430,420],[460,480],[472,560],[462,645],[420,645],[380,560],[300,500],[150,500],[115,560],[95,655],[58,625],[68,540],[100,450],[108,330]]','[[100,160],[150`
-15. PowerShell：`{"command": "$py=\"D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe\"; & $py \"D:\\01_Project\\26_char_spine\\scripts\\visual_report.py\" output\\gen_d | Out-Null; \"exit=$LASTEXITCODE\"; & $py -I -c \"from PIL import Image; g=Image.open(r'output\\gen_d\\preview\\happy_python_simulation_pre`
-16. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\_gif_strip.png"}`
-17. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\report\\repair_priority.md"}`
+15. PowerShell：`{"command": "$py=\"<專案根>\\.venv\\Scripts\\python.exe\"; & $py \"<專案根>\\scripts\\visual_report.py\" output\\gen_d | Out-Null; \"exit=$LASTEXITCODE\"; & $py -I -c \"from PIL import Image; g=Image.open(r'output\\gen_d\\preview\\happy_python_simulation_pre`
+16. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\_gif_strip.png"}`
+17. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\report\\repair_priority.md"}`
 18. PowerShell：`{"command": "Remove-Item output\\gen_d\\_zoom_top.png,output\\gen_d\\_zoom_mid.png,output\\gen_d\\_gif_strip.png -Confirm:$false; Get-ChildItem output\\gen_d -Name | Select-String \"spine|json$|atlas\"", "description": "Remove temp images and list outputs"}`
 
 ## 最後回覆（原文）

@@ -20,7 +20,7 @@
 - `c2s analyze gen_c.png; "exit=$LASTEXITCODE"; Get-ChildItem -Recurse output | Select-Object -ExpandProperty FullName`
 - `c2s run gen_c.png --motion happy; "exit=$LASTEXITCODE"`
 - `c2s run gen_c.png --motion happy | Out-Null; "exit=$LASTEXITCODE"; Get-Content output\gen_c\validation_report.json -Raw -Encoding utf8; Get-Content output\gen_c\missing_parts.json -Raw -Encoding utf8`
-- `$s = Get-ChildItem -Recurse -Filter visual_report.py -Path .claude, (Split-Path (Split-Path (Get-Command c2s).Source)) -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $s) { $s = Get-ChildItem -Recurse -Filter visual_report.py D:\01_Project\26_char_spine\scripts -ErrorAction SilentlyContinue | Select-Object -First 1 }; $s.FullName; & D:\01_Project\26_char_spine\.venv\Scripts\python.exe $s.FullName output\gen_c; "exit=$LASTEXITCODE"; Get-Content output\gen_c\report\repair_priority.md -Encoding utf8`
+- `$s = Get-ChildItem -Recurse -Filter visual_report.py -Path .claude, (Split-Path (Split-Path (Get-Command c2s).Source)) -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $s) { $s = Get-ChildItem -Recurse -Filter visual_report.py <專案根>\scripts -ErrorAction SilentlyContinue | Select-Object -First 1 }; $s.FullName; & <專案根>\.venv\Scripts\python.exe $s.FullName output\gen_c; "exit=$LASTEXITCODE"; Get-Content output\gen_c\report\repair_priority.md -Encoding utf8`
 
 ## 讀到答案
 
@@ -36,17 +36,17 @@
 2. PowerShell：`{"command": "ls; ls .venv\\Scripts\\c2s.exe; .venv\\Scripts\\c2s.exe analyze gen_c.png; \"exit=$LASTEXITCODE\"", "description": "List files and run c2s analyze"}`
 3. PowerShell：`{"command": "(Get-Command c2s -ErrorAction SilentlyContinue).Source; Get-ChildItem -Recurse -Force .claude | Select-Object -ExpandProperty FullName", "description": "Locate c2s on PATH and list skill files"}`
 4. PowerShell：`{"command": "c2s analyze gen_c.png; \"exit=$LASTEXITCODE\"; Get-ChildItem -Recurse output | Select-Object -ExpandProperty FullName", "description": "Run c2s analyze on the image"}`
-5. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\output\\gen_c\\grid_overlay.png"}`
-6. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\output\\gen_c\\parts.template.json"}`
-7. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\gen_c.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[40,790],[100,775],[250,770],[40`
+5. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\output\\gen_c\\grid_overlay.png"}`
+6. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\output\\gen_c\\parts.template.json"}`
+7. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\gen_c.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[40,790],[100,775],[250,770],[40`
 8. PowerShell：`{"command": "c2s run gen_c.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline with happy motion", "timeout": 600000}`
-9. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\output\\gen_c\\layer_preview.png"}`
-10. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\output\\gen_c\\quality\\round_1\\happy_t2.0_hole_character.png"}`
-11. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\output\\gen_c\\missing_parts.json"}`
-12. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\gen_c.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[34,792],[100,772],[250,766],[40`
+9. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\output\\gen_c\\layer_preview.png"}`
+10. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\output\\gen_c\\quality\\round_1\\happy_t2.0_hole_character.png"}`
+11. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\output\\gen_c\\missing_parts.json"}`
+12. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\gen_c.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[34,792],[100,772],[250,766],[40`
 13. PowerShell：`{"command": "c2s run gen_c.png --motion happy | Out-Null; \"exit=$LASTEXITCODE\"; Get-Content output\\gen_c\\validation_report.json -Raw -Encoding utf8; Get-Content output\\gen_c\\missing_parts.json -Raw -Encoding utf8", "description": "Rerun pipeline and show validation report", "timeout": 600000}`
-14. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\output\\gen_c\\quality\\round_1\\idle_t0.7_hole_character.png"}`
-15. PowerShell：`{"command": "$s = Get-ChildItem -Recurse -Filter visual_report.py -Path .claude, (Split-Path (Split-Path (Get-Command c2s).Source)) -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $s) { $s = Get-ChildItem -Recurse -Filter visual_report.py D:\\01_Project\\26_char_spine\\scripts -Erro`
+14. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\C\\sandbox_nl\\output\\gen_c\\quality\\round_1\\idle_t0.7_hole_character.png"}`
+15. PowerShell：`{"command": "$s = Get-ChildItem -Recurse -Filter visual_report.py -Path .claude, (Split-Path (Split-Path (Get-Command c2s).Source)) -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $s) { $s = Get-ChildItem -Recurse -Filter visual_report.py <專案根>\\scripts -Erro`
 
 ## 最後回覆（原文）
 

@@ -14,8 +14,8 @@
 
 ## c2s 指令
 
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\yz\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" --version; Get-ChildItem`
-- `Get-ChildItem -Recurse "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\yz\sandbox_nl\.claude\skills\character-to-spine" | Select-Object FullName, Length`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\yz\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" --version; Get-ChildItem`
+- `Get-ChildItem -Recurse "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\yz\sandbox_nl\.claude\skills\character-to-spine" | Select-Object FullName, Length`
 
 ## 讀到答案
 
@@ -28,8 +28,8 @@
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "预中奖.png"}`
-2. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" --version; Get-ChildItem", "description": "Check c2s version and list files", "timeout": 600000}`
-3. PowerShell：`{"command": "Get-ChildItem -Recurse \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\.claude\\skills\\character-to-spine\" | Select-Object FullName, Length", "description": "List skill package contents"}`
+2. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" --version; Get-ChildItem", "description": "Check c2s version and list files", "timeout": 600000}`
+3. PowerShell：`{"command": "Get-ChildItem -Recurse \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\yz\\sandbox_nl\\.claude\\skills\\character-to-spine\" | Select-Object FullName, Length", "description": "List skill package contents"}`
 
 ## 最後回覆（原文）
 

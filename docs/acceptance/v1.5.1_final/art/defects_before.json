@@ -29,8 +29,8 @@
   "description": "motion_overrides happy speed 2.0、energy 1.5：hip 在 0.065s 內下沉 46.6px 再 0.025s 彈回，flower_crown 最高 88.8px/格（60fps）、加速度尖峰 72.8px；整段 1.2s，validator 判 FAIL（happy 不足 2.0s）。看起來是抽搐，不是開心彈跳。",
   "fix": "parts.json motion_overrides.happy 改回 speed≈1.0、energy≤1.0（長度回到 ≥2.4s），重跑 animate 後再量 jitter。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\人\\happy\\sheet_dark.png",
-   "C:\\Project\\char_spine\\art_work\\before\\人\\metrics.json"
+   "<專案根>\\art_work\\before\\人\\happy\\sheet_dark.png",
+   "<專案根>\\art_work\\before\\人\\metrics.json"
   ]
  },
  {
@@ -63,7 +63,7 @@
   "description": "吉他琴頭插進花冠（quality.assess intrude flower_crown+guitar=0.064，門檻 0.02）：頭轉 15°、吉他轉 6° 方向相反，琴頭畫在花冠上。",
   "fix": "降低 happy 的 head／guitar 旋轉幅度（motion_overrides），或讓 guitar 跟 head 同向；必要時在 parts.json 把 flower_crown 的 z 調到 guitar 之上。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\人\\happy\\zoom\\headstock_crown_f08.png"
+   "<專案根>\\art_work\\before\\人\\happy\\zoom\\headstock_crown_f08.png"
   ]
  },
  {
@@ -93,8 +93,8 @@
   "description": "臉右側、琴頭後面的頭髮補圖是橫向拖抹的條紋，頭一轉就露出來（hair_back 為 st_repaired，visual_review 未判定）。",
   "fix": "對 hair_back 在琴頭／耳朵後那一塊做局部補圖（local inpaint），來源取同側捲髮紋理，不重畫整層。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\人\\happy\\zoom\\headstock_hair_f03.png",
-   "C:\\Project\\char_spine\\art_work\\before\\人\\happy\\zoom\\headstock_crown_f08.png"
+   "<專案根>\\art_work\\before\\人\\happy\\zoom\\headstock_hair_f03.png",
+   "<專案根>\\art_work\\before\\人\\happy\\zoom\\headstock_crown_f08.png"
   ]
  },
  {
@@ -126,7 +126,7 @@
   "description": "右下捲髮尾端有一根不連到主體的黃色亮邊髮絲，跟著頭擺動時看得出是碎片。",
   "fix": "parts.json 修 hair_back polygon 把該髮絲劃入或刪掉（cleanliness drop_dust 門檻以上的碎片）。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\人\\happy\\zoom\\headstock_hair_f03.png"
+   "<專案根>\\art_work\\before\\人\\happy\\zoom\\headstock_hair_f03.png"
   ]
  },
  {
@@ -159,7 +159,7 @@
   "description": "頭轉 14.9° 時下巴與脖子之間裂開（quality.assess gap:head=0.1111，門檻 0.1）。",
   "fix": "parts.json 加大 head 與 neck 的重疊（head polygon 往下延伸到領口），或把 happy 頭部旋轉降到 ≤10°。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\人\\happy\\joints\\body__head.png"
+   "<專案根>\\art_work\\before\\人\\happy\\joints\\body__head.png"
   ]
  },
  {
@@ -192,7 +192,7 @@
   "description": "左肩（畫面左）袖口與頭髮之間透出背景的小三角（淺底可見）。validator 警告 arm_l 有 71px 歸給後面的 guitar。",
   "fix": "parts.json 擴大 arm_l polygon 與 body／hair_back 的重疊。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\人\\happy\\joints\\guitar__arm_l.png"
+   "<專案根>\\art_work\\before\\人\\happy\\joints\\guitar__arm_l.png"
   ]
  },
  {
@@ -226,7 +226,7 @@
   "description": "搖頭 9.5° 時下巴下方、吉他上緣之間出現白色三角破洞（淺底清楚）。happy 同位置也有。",
   "fix": "parts.json 加大 neck 的範圍（往上蓋到下巴陰影）與 head 重疊。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\人\\shake\\joints\\guitar__arm_r.png"
+   "<專案根>\\art_work\\before\\人\\shake\\joints\\guitar__arm_r.png"
   ]
  },
  {
@@ -257,7 +257,7 @@
   "description": "quality.assess intrude arm_r+head=0.0399（門檻 0.02）。目視 t=0.8 右手靠近臉頰，未見明顯穿進臉，列低。",
   "fix": "與上面同：降低 happy 的 head／guitar 旋轉幅度後重量。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\人\\happy\\zoom\\headstock_crown_f08.png"
+   "<專案根>\\art_work\\before\\人\\happy\\zoom\\headstock_crown_f08.png"
   ]
  },
  {
@@ -288,8 +288,8 @@
   "description": "頭轉開後露出的脖子／領口補圖有鋸齒階梯與暗色色塊；repair_priority 記 body 露出 15.3%（不可靠，holdout_error 1.0）。",
   "fix": "body 在脖子與領口那一圈做局部補圖，補圖遮罩邊緣羽化；或降低 happy 頭部旋轉讓露出量降到 <2%。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\人物 拷贝\\happy\\zoom\\neck_guitar_f03.png",
-   "C:\\Project\\char_spine\\art_work\\before\\人物 拷贝\\_source\\zoom\\neck_guitar.png"
+   "<專案根>\\art_work\\before\\人物 拷贝\\happy\\zoom\\neck_guitar_f03.png",
+   "<專案根>\\art_work\\before\\人物 拷贝\\_source\\zoom\\neck_guitar.png"
   ]
  },
  {
@@ -322,8 +322,8 @@
   "description": "吉他面板上出現一條暗紅色細線（guitar 與 guitar_front 的交界邊緣），原圖沒有。",
   "fix": "parts.json 讓 guitar_front 與 guitar 多重疊幾 px，或把交界線移到琴身原有的裝飾邊上。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\人物 拷贝\\happy\\joints\\body__flower_r.png",
-   "C:\\Project\\char_spine\\art_work\\before\\人物 拷贝\\walk\\joints\\guitar__guitar_neck_front.png"
+   "<專案根>\\art_work\\before\\人物 拷贝\\happy\\joints\\body__flower_r.png",
+   "<專案根>\\art_work\\before\\人物 拷贝\\walk\\joints\\guitar__guitar_neck_front.png"
   ]
  },
  {
@@ -357,8 +357,8 @@
   "description": "右肩袖子上緣與頭髮之間透出背景（淺底呈白色月牙）。",
   "fix": "parts.json 擴大 arm_r 袖子 polygon 或 hair_back 往下蓋過肩線。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\人物 拷贝\\happy\\joints\\guitar__arm_r.png",
-   "C:\\Project\\char_spine\\art_work\\before\\人物 拷贝\\happy\\joints\\body__flower_r.png"
+   "<專案根>\\art_work\\before\\人物 拷贝\\happy\\joints\\guitar__arm_r.png",
+   "<專案根>\\art_work\\before\\人物 拷贝\\happy\\joints\\body__flower_r.png"
   ]
  },
  {
@@ -391,8 +391,8 @@
   "description": "有可辨識的原地踏步：腳離地最高 6.2%／3.3% 角色高度、兩腳同時著地只占 11%。重心轉移只有 hip 上下 22px（2.5%）＋左右 11px，身體傾斜 0°、拿吉他的手不擺，像原地小跑。",
   "fix": "motion_overrides.walk 加 body 左右傾斜 3–5°、head 反向補償、hip 側移跟著支撐腳；腳步幅度維持。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\人物 拷贝\\walk\\sheet_dark.png",
-   "C:\\Project\\char_spine\\art_work\\before\\人物 拷贝\\metrics.json"
+   "<專案根>\\art_work\\before\\人物 拷贝\\walk\\sheet_dark.png",
+   "<專案根>\\art_work\\before\\人物 拷贝\\metrics.json"
   ]
  },
  {
@@ -424,7 +424,7 @@
   "description": "cleanliness：hair_back 小破洞 5 個（門檻 2），最大 25×33px；多數被前層蓋住，BEFORE 影格中未見露出。",
   "fix": "prepare-part 的 close_holes／fill_pinholes 處理 hair_back。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\checks.json"
+   "<專案根>\\art_work\\before\\checks.json"
   ]
  },
  {
@@ -460,8 +460,8 @@
   "description": "背後那隻手：前臂 arm_extra 掛在 skirt 底下（parent=skirt），上臂跟 body 走，兩者在手肘斷開，中間透出背景（walk 破洞 748px、細縫 431px）。",
   "fix": "parts.json 把 arm_extra 的 parent 改成 arm_r（或 body），並把 polygon 往手肘延伸與袖口重疊；重跑 rig 起。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\转场2\\walk\\joints\\skirt__arm_extra.png",
-   "C:\\Project\\char_spine\\art_work\\before\\转场2\\happy\\zoom\\backhand_f02.png"
+   "<專案根>\\art_work\\before\\转场2\\walk\\joints\\skirt__arm_extra.png",
+   "<專案根>\\art_work\\before\\转场2\\happy\\zoom\\backhand_f02.png"
   ]
  },
  {
@@ -492,8 +492,8 @@
   "description": "身體一彈跳，脖子左側與左肩後面露出 hair_back 補圖：硬邊暗色方塊與花朵的紅色殘影。repair_priority：hair_back 露出 13.8%、body 5.6%（holdout_error 1.0）。",
   "fix": "hair_back／body 在脖子兩側做局部補圖（以周圍捲髮與衣服紅為來源），補完重算 exposure。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\转场2\\happy\\zoom\\torso_f02.png",
-   "C:\\Project\\char_spine\\art_work\\before\\转场2\\_source\\zoom\\torso.png"
+   "<專案根>\\art_work\\before\\转场2\\happy\\zoom\\torso_f02.png",
+   "<專案根>\\art_work\\before\\转场2\\_source\\zoom\\torso.png"
   ]
  },
  {
@@ -529,8 +529,8 @@
   "description": "沒有可辨識的踏步：腳幾乎全被裙子蓋住，腳離地 3.0%／3.1%、前後移動 44–49px，12 格看起來幾乎一樣。重心轉移只有 hip 上下 22px（2.5%），身體傾斜 0°，裙子只做縮放 → 看起來是上下晃，不是走路。",
   "fix": "motion_overrides.walk：加大抬腳讓鞋露出裙擺、裙子隨支撐腳左右擺 2–4°、body 側傾與 hip 側移；腿的 pivot 放在裙內髖部。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\转场2\\walk\\sheet_dark.png",
-   "C:\\Project\\char_spine\\art_work\\before\\转场2\\metrics.json"
+   "<專案根>\\art_work\\before\\转场2\\walk\\sheet_dark.png",
+   "<專案根>\\art_work\\before\\转场2\\metrics.json"
   ]
  },
  {
@@ -562,7 +562,7 @@
   "description": "cleanliness：hair_back 小破洞 4 個（門檻 2）；最大 7×16px。BEFORE 影格中未見露出。",
   "fix": "prepare-part 的 close_holes 處理。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\checks.json"
+   "<專案根>\\art_work\\before\\checks.json"
   ]
  },
  {
@@ -594,8 +594,8 @@
   "description": "捧花的手一抬，腰側露出 body（replaced）的補圖：暗紅硬邊色塊與鋸齒邊。",
   "fix": "body 在捧花手臂後面那一圈做局部補圖（以裙子紅與腰帶為來源），遮罩邊緣羽化。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\预中奖\\happy\\zoom\\waist_f03.png",
-   "C:\\Project\\char_spine\\art_work\\before\\预中奖\\_source\\zoom\\waist.png"
+   "<專案根>\\art_work\\before\\预中奖\\happy\\zoom\\waist_f03.png",
+   "<專案根>\\art_work\\before\\预中奖\\_source\\zoom\\waist.png"
   ]
  },
  {
@@ -629,7 +629,7 @@
   "description": "舉手 30° 時肩下露出的胸前花飾是暗紅色的花朵輪廓殘影與橘色碎點（ghost），validator 警告 arm_l 有 178px 歸給後面的 body。",
   "fix": "修 arm_l／body 的 mask 歸屬，body 在肩下那塊局部補圖去掉花朵殘影。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\预中奖\\happy\\joints\\body__arm_l.png"
+   "<專案根>\\art_work\\before\\预中奖\\happy\\joints\\body__arm_l.png"
   ]
  },
  {
@@ -665,8 +665,8 @@
   "description": "沒有可辨識的踏步：原圖是騰空小跳的姿勢，兩腳懸空，walk 只讓腿擺 ±12°、腳離地 3.1%／3.4%；身體傾斜 0°、hip 只上下 18px（2.5%）＋左右 9.5px。看起來是懸空輕晃，不是走路。",
   "fix": "motion_overrides.walk 改成「蹦跳步」：hip 上下加大、兩腳交替前踢、body 前後傾 3–5°，配合原圖的跳躍姿勢；或此角色不提供 walk。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\预中奖\\walk\\sheet_light.png",
-   "C:\\Project\\char_spine\\art_work\\before\\预中奖\\metrics.json"
+   "<專案根>\\art_work\\before\\预中奖\\walk\\sheet_light.png",
+   "<專案根>\\art_work\\before\\预中奖\\metrics.json"
   ]
  },
  {
@@ -698,7 +698,7 @@
   "description": "cleanliness：hair_back 小破洞 6 個（門檻 2）；BEFORE 影格中未見露出。",
   "fix": "prepare-part 的 close_holes 處理。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\checks.json"
+   "<專案根>\\art_work\\before\\checks.json"
   ]
  },
  {
@@ -733,9 +733,9 @@
   "description": "伸出的手往上轉到 43.6°，腋下露出的外套補圖是硬邊方塊加模糊塗抹，外套黑邊斷掉。",
   "fix": "motion_overrides.happy 把 arm_l 旋轉降到 ≤25°；body 腋下那塊做局部補圖並沿外套黑邊接線。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\01_magician\\happy\\zoom\\armpit_f08.png",
-   "C:\\Project\\char_spine\\art_work\\before\\01_magician\\happy\\joints\\body__arm_l.png",
-   "C:\\Project\\char_spine\\art_work\\before\\01_magician\\_source\\zoom\\armpit.png"
+   "<專案根>\\art_work\\before\\01_magician\\happy\\zoom\\armpit_f08.png",
+   "<專案根>\\art_work\\before\\01_magician\\happy\\joints\\body__arm_l.png",
+   "<專案根>\\art_work\\before\\01_magician\\_source\\zoom\\armpit.png"
   ]
  },
  {
@@ -770,7 +770,7 @@
   "description": "拿牌的手轉 30° 時，拳頭與領口之間透出背景（破洞 418px，淺底可見）。",
   "fix": "parts.json 擴大 arm_r 袖口與 body 的重疊，pivot 移到肩膀側。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\01_magician\\happy\\joints\\body__arm_r.png"
+   "<專案根>\\art_work\\before\\01_magician\\happy\\joints\\body__arm_r.png"
   ]
  },
  {
@@ -803,7 +803,7 @@
   "description": "外套下擺與身體交界的亮邊錯開一階（約 3px），像接縫。",
   "fix": "parts.json 讓 coat_tail 與 body 的交界落在外套原有的折線上並加大重疊。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\01_magician\\happy\\joints\\body__coat_tail.png"
+   "<專案根>\\art_work\\before\\01_magician\\happy\\joints\\body__coat_tail.png"
   ]
  },
  {
@@ -836,7 +836,7 @@
   "description": "帽簷下緣壓在頭髮上的邊是硬鋸齒（沒有反鋸齒）；seam hat+head=0.1375，接近門檻 0.15。",
   "fix": "hat mask 邊緣羽化 1–2px（refine_mask）。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\01_magician\\happy\\joints\\head__hat.png"
+   "<專案根>\\art_work\\before\\01_magician\\happy\\joints\\head__hat.png"
   ]
  },
  {
@@ -868,8 +868,8 @@
   "description": "貓掌揮開後，原本掌心後面的頭髮上留著一塊半透明暗紫色圓形殘影（貓掌的影子被補進頭髮層），是明顯的 ghost。",
   "fix": "hair_r／head 在貓掌背後那塊做局部補圖，補圖來源排除貓掌像素（mask 把掌的範圍劃給 arm_r）。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\02_cat_girl\\happy\\zoom\\paw_ghost_f02.png",
-   "C:\\Project\\char_spine\\art_work\\before\\02_cat_girl\\_source\\zoom\\paw_ghost.png"
+   "<專案根>\\art_work\\before\\02_cat_girl\\happy\\zoom\\paw_ghost_f02.png",
+   "<專案根>\\art_work\\before\\02_cat_girl\\_source\\zoom\\paw_ghost.png"
   ]
  },
  {
@@ -903,7 +903,7 @@
   "description": "揮手轉 30° 時，胸口右側與頭髮之間透出背景（破洞 1074px，淺底為白色月牙）。",
   "fix": "parts.json 加大 hair_r 往下與 body 的重疊，或 arm_r 的手臂段延伸到肩下。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\02_cat_girl\\happy\\joints\\body__arm_r.png"
+   "<專案根>\\art_work\\before\\02_cat_girl\\happy\\joints\\body__arm_r.png"
   ]
  },
  {
@@ -937,7 +937,7 @@
   "description": "大腿上緣有一條很淡的灰色細線（thighs 圖層邊緣），兩種底色都看得到但很細。",
   "fix": "parts.json 讓 body 往下多蓋 2–3px 到 thighs。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\02_cat_girl\\happy\\joints\\body__tail.png"
+   "<專案根>\\art_work\\before\\02_cat_girl\\happy\\joints\\body__tail.png"
   ]
  },
  {
@@ -969,7 +969,7 @@
   "description": "cleanliness：head 小破洞 7 個、hair_l 4 個（門檻 2）；BEFORE 影格中未見露出。",
   "fix": "prepare-part 的 close_holes 處理。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\checks.json"
+   "<專案根>\\art_work\\before\\checks.json"
   ]
  },
  {
@@ -1001,8 +1001,8 @@
   "description": "右側（畫面右）只有袖口的 arm_r 在 happy 轉到 125.7°，整片袖子翻到頭旁邊、跟肩膀分開漂浮（review B 疑似的「淡紫色部件」就是它）。",
   "fix": "motion_overrides.happy 把 arm_r 旋轉限制在 ±15°（或停用此骨頭的揮手），pivot 放在肩膀接縫。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\03_cyber_gambler\\happy\\light\\f02.png",
-   "C:\\Project\\char_spine\\art_work\\before\\03_cyber_gambler\\happy\\joints\\body__arm_r.png"
+   "<專案根>\\art_work\\before\\03_cyber_gambler\\happy\\light\\f02.png",
+   "<專案根>\\art_work\\before\\03_cyber_gambler\\happy\\joints\\body__arm_r.png"
   ]
  },
  {
@@ -1032,8 +1032,8 @@
   "description": "袖子翻開後露出 body 的補圖：灰紫色模糊塗抹，右緣是一條直的切邊。",
   "fix": "先修上一條（袖子不再翻開，露出就消失）；仍露出的部分做局部補圖。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\03_cyber_gambler\\happy\\zoom\\under_sleeve_f02.png",
-   "C:\\Project\\char_spine\\art_work\\before\\03_cyber_gambler\\_source\\zoom\\under_sleeve.png"
+   "<專案根>\\art_work\\before\\03_cyber_gambler\\happy\\zoom\\under_sleeve_f02.png",
+   "<專案根>\\art_work\\before\\03_cyber_gambler\\_source\\zoom\\under_sleeve.png"
   ]
  },
  {
@@ -1064,8 +1064,8 @@
   "description": "伸出的手套一動，後面露出 hair_back（replaced）的方形補圖：直的垂直切邊與水平斷層。",
   "fix": "hair_back 在手套後面那一塊局部補圖，沿髮絲方向延伸紋理。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\03_cyber_gambler\\happy\\zoom\\hair_left_f02.png",
-   "C:\\Project\\char_spine\\art_work\\before\\03_cyber_gambler\\_source\\zoom\\hair_left.png"
+   "<專案根>\\art_work\\before\\03_cyber_gambler\\happy\\zoom\\hair_left_f02.png",
+   "<專案根>\\art_work\\before\\03_cyber_gambler\\_source\\zoom\\hair_left.png"
   ]
  },
  {
@@ -1098,7 +1098,7 @@
   "description": "護目鏡上方的頭髮有一塊平直切角的缺口（cleanliness：hair_back 小破洞 4 個，最大 62×23px 就在這裡）。",
   "fix": "prepare-part close_holes 補 hair_back 頂部缺口。",
   "evidence": [
-   "C:\\Project\\char_spine\\art_work\\before\\03_cyber_gambler\\happy\\joints\\head__hair_back.png"
+   "<專案根>\\art_work\\before\\03_cyber_gambler\\happy\\joints\\head__hair_back.png"
   ]
  }
 ]

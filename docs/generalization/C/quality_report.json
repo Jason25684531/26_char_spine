@@ -123,7 +123,7 @@
           "t": 1.7,
           "threshold": 0.02,
           "violation": 0.0441,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\work\\quality\\round_0\\happy_t1.7_exposure_body.png",
+          "frame": "<專案根>\\output\\generalization\\C\\work\\quality\\round_0\\happy_t1.7_exposure_body.png",
           "attributed_to": "arm_l"
         },
         {
@@ -134,7 +134,7 @@
           "t": 0.4,
           "threshold": 0.02,
           "violation": 0.0281,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\work\\quality\\round_0\\happy_t0.4_exposure_hair_back.png",
+          "frame": "<專案根>\\output\\generalization\\C\\work\\quality\\round_0\\happy_t0.4_exposure_hair_back.png",
           "attributed_to": "head"
         },
         {
@@ -145,7 +145,7 @@
           "t": 0.5,
           "threshold": 0.02,
           "violation": 0.1599,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\work\\quality\\round_0\\happy_t0.5_intrude_head-staff.png",
+          "frame": "<專案根>\\output\\generalization\\C\\work\\quality\\round_0\\happy_t0.5_intrude_head-staff.png",
           "attributed_to": "arm_l"
         }
       ],
@@ -272,7 +272,7 @@
           "t": 1.7,
           "threshold": 0.02,
           "violation": 0.0267,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\work\\quality\\round_1\\happy_t1.7_exposure_body.png",
+          "frame": "<專案根>\\output\\generalization\\C\\work\\quality\\round_1\\happy_t1.7_exposure_body.png",
           "attributed_to": "arm_l"
         },
         {
@@ -283,7 +283,7 @@
           "t": 0.3,
           "threshold": 0.02,
           "violation": 0.0186,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\work\\quality\\round_1\\happy_t0.3_exposure_hair_back.png",
+          "frame": "<專案根>\\output\\generalization\\C\\work\\quality\\round_1\\happy_t0.3_exposure_hair_back.png",
           "attributed_to": "hair_back"
         }
       ],
@@ -411,7 +411,7 @@
           "t": 1.7,
           "threshold": 0.02,
           "violation": 0.0166,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\work\\quality\\round_2\\happy_t1.7_exposure_body.png",
+          "frame": "<專案根>\\output\\generalization\\C\\work\\quality\\round_2\\happy_t1.7_exposure_body.png",
           "attributed_to": "arm_r"
         },
         {
@@ -422,7 +422,7 @@
           "t": 0.4,
           "threshold": 0.02,
           "violation": 0.0077,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\work\\quality\\round_2\\happy_t0.4_exposure_hair_back.png",
+          "frame": "<專案根>\\output\\generalization\\C\\work\\quality\\round_2\\happy_t0.4_exposure_hair_back.png",
           "attributed_to": "head"
         }
       ],
@@ -551,7 +551,7 @@
           "t": 1.7,
           "threshold": 0.02,
           "violation": 0.0064,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\work\\quality\\round_3\\happy_t1.7_exposure_body.png"
+          "frame": "<專案根>\\output\\generalization\\C\\work\\quality\\round_3\\happy_t1.7_exposure_body.png"
         },
         {
           "kind": "exposure",
@@ -561,7 +561,7 @@
           "t": 0.7,
           "threshold": 0.02,
           "violation": 0.0058,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\C\\work\\quality\\round_3\\idle_t0.7_exposure_hair_back.png"
+          "frame": "<專案根>\\output\\generalization\\C\\work\\quality\\round_3\\idle_t0.7_exposure_hair_back.png"
         }
       ],
       "worst": {
