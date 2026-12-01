@@ -274,6 +274,40 @@ def _send_to_back(pid, timeout=10.0, settle=1.5):
     return seen
 
 
+_DESKTOPS = {}  # 桌面名稱 → handle；不關閉：Viewer 還沒連上桌面前 handle 關掉，桌面就會被系統回收
+
+
+def _start_on_desktop(cmd, cwd, env, desktop):
+    """在另一個桌面物件 WinSta0\\<desktop>（沒有就建立）啟動 cmd，回傳 pid。那個桌面不是使用者的輸入桌面，
+    Viewer 的視窗不會成為使用者的前景視窗；從不呼叫 SwitchDesktop。subprocess 不能指定 lpDesktop，所以用 CreateProcessW。"""
+    import ctypes.wintypes as wt
+    u, k = ctypes.windll.user32, ctypes.windll.kernel32
+    if desktop not in _DESKTOPS:
+        u.CreateDesktopW.restype = wt.HANDLE
+        h = u.CreateDesktopW(desktop, None, None, 0, 0x10000000, None)  # GENERIC_ALL；已存在時開啟既有的
+        if not h:
+            raise ctypes.WinError()
+        _DESKTOPS[desktop] = h
+
+    class STARTUPINFOW(ctypes.Structure):
+        _fields_ = [("cb", wt.DWORD), ("lpReserved", wt.LPWSTR), ("lpDesktop", wt.LPWSTR), ("lpTitle", wt.LPWSTR)] + [
+            (n, wt.DWORD) for n in ("dwX", "dwY", "dwXSize", "dwYSize", "dwXCountChars", "dwYCountChars", "dwFillAttribute", "dwFlags")] + [
+            ("wShowWindow", wt.WORD), ("cbReserved2", wt.WORD), ("lpReserved2", ctypes.c_void_p),
+            ("hStdInput", wt.HANDLE), ("hStdOutput", wt.HANDLE), ("hStdError", wt.HANDLE)]
+
+    class PROCESS_INFORMATION(ctypes.Structure):
+        _fields_ = [("hProcess", wt.HANDLE), ("hThread", wt.HANDLE), ("dwProcessId", wt.DWORD), ("dwThreadId", wt.DWORD)]
+    si, pi = STARTUPINFOW(cb=ctypes.sizeof(STARTUPINFOW), lpDesktop=f"WinSta0\\{desktop}"), PROCESS_INFORMATION()
+    block = ctypes.create_unicode_buffer("".join(f"{a}={b}\0" for a, b in (env or os.environ).items()) + "\0")
+    line = ctypes.create_unicode_buffer(subprocess.list2cmdline(cmd))
+    # 不繼承任何 handle（同 Popen 的 DEVNULL＋close_fds）；0x400 = CREATE_UNICODE_ENVIRONMENT
+    if not k.CreateProcessW(None, line, None, None, False, 0x400, block, str(cwd), ctypes.byref(si), ctypes.byref(pi)):
+        raise ctypes.WinError()
+    k.CloseHandle(pi.hThread)
+    k.CloseHandle(pi.hProcess)
+    return pi.dwProcessId
+
+
 def remember(wd):
     """舊版程式發佈的專案還沒有 .published：spine/ 仍是 Viewer 顯示的那一版時存一份。要改寫 spine/ 的操作（export）前呼叫。"""
     spine = Path(wd) / "spine"
@@ -451,22 +485,28 @@ def open_viewer(wd):
     gui = java.with_name("javaw.exe")
     exe = str(gui if gui.is_file() else java)
     # 中文路徑不經過命令列：cwd = spine/、參數只傳檔名（cp950 無法表示簡體字）
-    si = None
-    if os.environ.get("C2S_VIEWER_BACKGROUND") == "1":  # 驗收腳本用：視窗不啟用、不搶焦點
-        si = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)  # SW_SHOWNOACTIVATE
-    p = subprocess.Popen([exe, "-jar", info["jar"], "character.json"], cwd=wd / "spine", env=_viewer_env(wd), startupinfo=si,
-                         stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
-    if not (si and _send_to_back(p.pid)):
+    cmd, env, desktop = [exe, "-jar", info["jar"], "character.json"], _viewer_env(wd), os.environ.get("C2S_VIEWER_DESKTOP")
+    if desktop:  # 驗收腳本用：Viewer 開在隔離的桌面上，使用者桌面上不會出現它的視窗
+        pid = _start_on_desktop(cmd, wd / "spine", env, desktop)
         time.sleep(1.0)
-    if p.poll() is not None:
-        return {"status": "FAIL", "detail": f"Viewer 啟動後立即結束（exit={p.returncode}）"}
-    image, created = _proc_image(p.pid)
+        code = None if _alive(pid) else "?"
+    else:
+        si = None
+        if os.environ.get("C2S_VIEWER_BACKGROUND") == "1":  # 驗收腳本用：視窗不啟用、不搶焦點
+            si = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)  # SW_SHOWNOACTIVATE
+        p = subprocess.Popen(cmd, cwd=wd / "spine", env=env, startupinfo=si, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+        if not (si and _send_to_back(p.pid)):
+            time.sleep(1.0)
+        pid, code = p.pid, p.poll()
+    if code is not None:
+        return {"status": "FAIL", "detail": f"Viewer 啟動後立即結束（exit={code}）"}
+    image, created = _proc_image(pid)
     state = _state(wd)
-    state.update({"pid": p.pid, "exe": image, "created": created, "started": datetime.now().isoformat(timespec="seconds"),
-                  "java": exe, "jar": info["jar"], "file": str(wd / "spine" / "character.json")})
+    state.update({"pid": pid, "exe": image, "created": created, "started": datetime.now().isoformat(timespec="seconds"),
+                  "java": exe, "jar": info["jar"], "file": str(wd / "spine" / "character.json"), "desktop": desktop})
     save_json(_state_path(wd), state)
-    return {"status": "PASS", "reused": False, "pid": p.pid, "sync": r["status"], "file": state["file"]}
+    return {"status": "PASS", "reused": False, "pid": pid, "sync": r["status"], "file": state["file"], "desktop": desktop}
 
 
 def close(wd):
@@ -475,7 +515,7 @@ def close(wd):
     was = _running(state)
     if was:
         subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
-    for k in ("pid", "exe", "created", "started", "java", "jar", "file"):
+    for k in ("pid", "exe", "created", "started", "java", "jar", "file", "desktop"):
         state.pop(k, None)
     if _state_path(wd).exists():
         save_json(_state_path(wd), state)

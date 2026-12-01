@@ -158,6 +158,22 @@ def test_open_reuses_running_viewer(wd, monkeypatch):
     assert "pid" not in json.loads((wd / "spine" / "viewer_state.json").read_text(encoding="utf-8"))
 
 
+def test_open_on_isolated_desktop_records_it_and_close_clears_it(wd, monkeypatch):
+    started = []
+    monkeypatch.setenv("C2S_VIEWER_DESKTOP", "c2s_test")
+    monkeypatch.setattr(vb.subprocess, "Popen", lambda *a, **k: pytest.fail("隔離桌面模式不可用 Popen 開在使用者桌面"))
+    monkeypatch.setattr(vb, "_start_on_desktop", lambda cmd, cwd, env, desk: started.append((cmd, cwd, desk)) or 4242)
+    monkeypatch.setattr(vb.time, "sleep", lambda s: None)
+    monkeypatch.setattr(vb, "_alive", lambda pid: pid == 4242)
+    monkeypatch.setattr(vb, "_proc_image", lambda pid: ("C:/java/bin/javaw.exe", 123))
+    r = vb.open_viewer(wd)
+    assert r["status"] == "PASS" and r["pid"] == 4242 and r["desktop"] == "c2s_test"
+    assert started == [(started[0][0], wd / "spine", "c2s_test")] and started[0][0][-1] == "character.json"
+    assert vb._state(wd)["desktop"] == "c2s_test"
+    monkeypatch.setattr(vb.subprocess, "run", lambda *a, **k: None)
+    assert vb.close(wd)["closed"] == 4242 and "desktop" not in vb._state(wd)
+
+
 def _launch(wd, monkeypatch):
     calls = []
     monkeypatch.setattr(vb.subprocess, "Popen", lambda *a, **k: calls.append(k) or FakeProc())

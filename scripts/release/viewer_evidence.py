@@ -10,6 +10,10 @@
 - 背景執行：Viewer 以 SW_SHOWNOACTIVATE 啟動，Guard 執行緒每 50 ms 檢查，視窗一出現就移到 C2S_VIEWER_POS（預設第二螢幕）的
   Z 序最底層；Viewer 取得前景時試著還給原視窗（Windows 前景鎖下常失敗）。每段記錄視窗第一次出現的位置、多久移開、
   有沒有成為前景視窗（evidence.json 的 window）。
+- 隔離桌面（--desktop <名稱>，建議）：Viewer 開在 CreateDesktopW 建立的另一個桌面（從不 SwitchDesktop），它的視窗不可能成為
+  使用者的前景視窗；尋找視窗與擷取都在附加到那個桌面的執行緒上做。那個桌面上顯示卡的 OpenGL 不出畫面，所以改用 Mesa 軟體
+  OpenGL（swgl_java）。每段從啟動前到關閉後每 10 ms 取樣使用者桌面的前景視窗，Viewer 一次都不能是前景（checks 的
+  user_foreground_untouched，取樣數在 window）。
 """
 import argparse
 import ctypes
@@ -20,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -124,12 +129,74 @@ class Guard:
         return {**self.log, "viewer_was_foreground": bool(self.log["foreground_hits"])}
 
 
+class FgSampler:
+    """隔離桌面模式：從 Viewer 啟動前到關閉後，每 10 ms 記一次使用者桌面的前景視窗屬於哪個行程。"""
+
+    def __init__(self):
+        self.count, self.stop, self.pid, self.t0 = Counter(), False, None, time.time()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while not self.stop:
+            self.count[_fg_pid()] += 1
+            time.sleep(0.01)
+
+    def open(self, wd):
+        r = vb.open_viewer(wd)
+        self.pid = r.get("pid")
+        return r
+
+    def done(self):
+        self.stop = True
+        self.thread.join(1)
+        return {"isolated_desktop": os.environ["C2S_VIEWER_DESKTOP"], "foreground_samples": sum(self.count.values()),
+                "sampled_s": round(time.time() - self.t0, 2), "viewer_foreground_hits": self.count[self.pid] if self.pid else 0,
+                "viewer_was_foreground": bool(self.pid and self.count[self.pid])}
+
+
+def on_desktop(name, fn, *args):
+    """在附加到桌面 name 的新執行緒上執行 fn(*args)：EnumWindows、PrintWindow 都只看得到執行緒所在桌面的視窗。"""
+    box = {}
+
+    def run():
+        u32.OpenDesktopW.restype = wt.HANDLE
+        if not u32.SetThreadDesktop(wt.HANDLE(u32.OpenDesktopW(name, 0, False, 0x10000000))):  # GENERIC_ALL
+            box["e"] = ctypes.WinError()
+            return
+        try:
+            box["r"] = fn(*args)
+        except BaseException as e:  # 交回呼叫的執行緒拋出
+            box["e"] = e
+    t = threading.Thread(target=run)
+    t.start()
+    t.join()
+    if "e" in box:
+        raise box["e"]
+    return box["r"]
+
+
+def swgl_java():
+    """隔離桌面上的顯示卡 OpenGL 不畫出畫面（實測 PrintWindow／BitBlt 都只拿到空白框），改用 Mesa 軟體 OpenGL：
+    把偵測到的 Java 複製一份到共用執行環境旁，bin/ 放 PySide6 附的 opengl32sw.dll（Mesa llvmpipe）並改名 opengl32.dll，
+    javaw 會先載入自己資料夾裡的那一份。Viewer jar 與原本的 Java 都不動。"""
+    import shutil
+    import PySide6
+    from character_to_spine.doctor import shared_runtime
+    home = Path(vb.detect()["java"]).parents[1]
+    dst = shared_runtime().parent / "viewer_swgl" / home.name
+    if not (dst / "bin" / "opengl32.dll").is_file():  # 最後才放 dll：複製到一半中斷時下次重來
+        shutil.copytree(home, dst, ignore=shutil.ignore_patterns("jmods", "include", "src.zip"), dirs_exist_ok=True)
+        shutil.copy2(Path(PySide6.__file__).parent / "opengl32sw.dll", dst / "bin" / "opengl32.dll")
+    return dst / "bin" / "java.exe"
+
+
 POS = tuple(int(v) for v in os.environ.get("C2S_VIEWER_POS", "-1320,40").split(","))  # 預設放第二螢幕（主螢幕給使用者）
 
 
-def place(h, prev=None):
-    """移到 POS、固定大小並送到 Z 序最底層；不啟用、不最小化（最小化後 OpenGL 不繪製）。prev：啟動前的前景視窗，焦點還給它。"""
-    u32.SetWindowPos(h, 1, POS[0], POS[1], WIN_W, WIN_H, 0x0010)  # HWND_BOTTOM, SWP_NOACTIVATE
+def place(h, prev=None, pos=POS):
+    """移到 pos、固定大小並送到 Z 序最底層；不啟用、不最小化（最小化後 OpenGL 不繪製）。prev：啟動前的前景視窗，焦點還給它。"""
+    u32.SetWindowPos(h, 1, pos[0], pos[1], WIN_W, WIN_H, 0x0010)  # HWND_BOTTOM, SWP_NOACTIVATE
     if prev and u32.GetForegroundWindow() == h:
         u32.SetForegroundWindow(prev)
 
@@ -265,32 +332,44 @@ def run_segment(wd, anim, length, home, zoom, out, cycle=None):
     (home / ".prefs").mkdir(parents=True, exist_ok=True)
     (home / ".prefs" / "spine-skeletonviewer").write_text(PREFS.format(zoom=zoom, anim=anim), encoding="utf-8")
     vb.close(wd)
-    guard = Guard(u32.GetForegroundWindow())
+    desktop = os.environ.get("C2S_VIEWER_DESKTOP")
+    guard = FgSampler() if desktop else Guard(u32.GetForegroundWindow())
+    seg = {}
     try:
         r = guard.open(wd)
         if r["status"] != "PASS":
-            return {"status": "FAIL", "detail": f"open_viewer：{r}", "window": guard.done()}
-        pid = r["pid"]
-        h = window(pid)
-        if not h:
-            return {"status": "FAIL", "detail": "找不到 Viewer 視窗", "pid": pid, "window": guard.done()}
-        place(h, guard.prev)
-        time.sleep(1.2)
-        t0 = time.time()
-        frames = capture(h, 2 * length + 0.4)
-        fps = len(frames) / (time.time() - t0)  # 實際擷取速率（PrintWindow 慢時低於 FPS）
-        alive = vb._alive(pid)
-        c, m = checks(frames, alive, cycle or length, fps)
-        sheet = save_frames(frames, out)
-        zoom_png = save_zoom(frames, out)
-        rect = wt.RECT()
-        u32.GetWindowRect(h, ctypes.byref(rect))
-        return {"status": "PASS" if all(c.values()) else "FAIL", "pid": pid, "checks": c, "metrics": m,
-                "seconds": round(2 * length + 0.4, 2), "loops": 2, "frames_dir": str(out), "contact_sheet": str(sheet), "zoom_upper_2x": zoom_png,
-                "window": {**guard.done(), "capture_rect": [rect.left, rect.top, rect.right, rect.bottom]}}
+            seg = {"status": "FAIL", "detail": f"open_viewer：{r}"}
+        else:
+            seg = on_desktop(desktop, shoot, r["pid"], length, out, cycle, None, (0, 0)) if desktop else \
+                shoot(r["pid"], length, out, cycle, guard.prev, POS)
     finally:
-        guard.done()
         vb.close(wd)
+        seg["window"] = {**guard.done(), **seg.get("window", {})}  # 隔離桌面模式的前景取樣涵蓋到 Viewer 結束之後
+    if desktop:
+        seg.setdefault("checks", {})["user_foreground_untouched"] = not seg["window"]["viewer_was_foreground"]
+        seg["status"] = "PASS" if seg["status"] == "PASS" and all(seg["checks"].values()) else "FAIL"
+    return seg
+
+
+def shoot(pid, length, out, cycle, prev, pos):
+    """找到 pid 的視窗、擷取兩輪動畫並檢查。隔離桌面模式在附加到那個桌面的執行緒上執行（prev=None：沒有前景要還）。"""
+    h = window(pid)
+    if not h:
+        return {"status": "FAIL", "detail": "找不到 Viewer 視窗", "pid": pid}
+    place(h, prev, pos)
+    time.sleep(1.2)
+    t0 = time.time()
+    frames = capture(h, 2 * length + 0.4)
+    fps = len(frames) / (time.time() - t0)  # 實際擷取速率（PrintWindow 慢時低於 FPS）
+    alive = vb._alive(pid)
+    c, m = checks(frames, alive, cycle or length, fps)
+    sheet = save_frames(frames, out)
+    zoom_png = save_zoom(frames, out)
+    rect = wt.RECT()
+    u32.GetWindowRect(h, ctypes.byref(rect))
+    return {"status": "PASS" if all(c.values()) else "FAIL", "pid": pid, "checks": c, "metrics": m,
+            "seconds": round(2 * length + 0.4, 2), "loops": 2, "frames_dir": str(out), "contact_sheet": str(sheet), "zoom_upper_2x": zoom_png,
+            "window": {"capture_rect": [rect.left, rect.top, rect.right, rect.bottom]}}
 
 
 def main(argv=None):
@@ -300,12 +379,18 @@ def main(argv=None):
     ap.add_argument("--chars", nargs="+", required=True)
     ap.add_argument("--out", default=str(ROOT / "docs" / "acceptance" / "v1.5.0" / "viewer"))
     ap.add_argument("--anims", nargs="*", help="只擷取這些動畫（預設全部）")
+    ap.add_argument("--desktop", help="在這個名稱的隔離桌面上開 Viewer（Mesa 軟體 OpenGL）；使用者桌面不會出現 Viewer 視窗")
     a = ap.parse_args(argv)
     out = Path(a.out).resolve()  # user.home 必須是絕對路徑：Viewer 的 cwd 是角色的 spine/
     home = out / ".viewer_home"
     os.environ["JAVA_TOOL_OPTIONS"] = f"-Duser.home={home}"
-    os.environ["C2S_VIEWER_BACKGROUND"] = "1"
-    result, t0 = {"note": "官方 Skeleton Viewer 3.8.99 真實視窗擷取（非 Python 模擬預覽；PrintWindow PW_RENDERFULLCONTENT，Viewer 在背景最底層）；動畫以 Viewer 偏好檔的 animationName 切換，"
+    if a.desktop:
+        os.environ.update(C2S_VIEWER_DESKTOP=a.desktop, C2S_JAVA=str(swgl_java()))
+        how = f"隔離桌面 WinSta0\\{a.desktop}、Mesa 軟體 OpenGL，使用者桌面每 10 ms 取樣前景視窗"
+    else:
+        os.environ["C2S_VIEWER_BACKGROUND"] = "1"
+        how = "Viewer 在背景最底層"
+    result, t0 = {"note": f"官方 Skeleton Viewer 3.8.99 真實視窗擷取（非 Python 模擬預覽；PrintWindow PW_RENDERFULLCONTENT，{how}）；動畫以 Viewer 偏好檔的 animationName 切換，"
                           "偏好檔獨立（速度 1.0×、關閉除錯線）", "segments": []}, time.time()
     for wd in map(Path, a.chars):
         vb.sync(wd)  # 確保發佈檔存在且是目前的內容，下面讀的就是 Viewer 會載入的 JSON
