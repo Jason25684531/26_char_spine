@@ -132,6 +132,7 @@ def main():
         + "　".join(f"{k} {v}" for k, v in count.items()) + f"\n\n{gates['note']}\n\n| # | Gate | 狀態 | 說明 | 證據 |\n|---|---|---|---|---|\n"
         + table + "\n" + (ACC / "RELEASE_GATE_notes.md").read_text(encoding="utf-8")), encoding="utf-8")
     (acc / "qa_matrix.json").write_text(clean(json.dumps(qa_matrix(), ensure_ascii=False, indent=1)), encoding="utf-8")
+    put(ROOT / "openspec" / "changes" / "skill-v1-5-1-full-optimization", acc / "OpenSpec")  # openspec/ 不在版控內，Source 裡沒有
     put(ACC / "performance", acc / "Performance")
     put(ACC / "art", acc / "Art")
     for f in ("acceptance.md", "acceptance.json"):
