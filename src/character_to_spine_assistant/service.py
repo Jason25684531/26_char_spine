@@ -326,17 +326,8 @@ def set_param(workdir, motion, name, value):
     if not (wd / "parts.json").exists():
         return {"status": "needs_input", "message": "還沒有 parts.json，無法調整參數", "next": "先執行一鍵生成"}
     with _lock(wd):
-        ov = load_json(wd / "parts.json").get("motion_overrides", {})
-        table = ov.setdefault(motion, {})
-        spec = PARAMS[name]
-        if value is None:
-            table.pop(name, None)
-        else:
-            table[name] = round(min(spec["max"], max(spec["min"], float(value))), 3)
-        if not table:
-            ov.pop(motion)
-        _write_overrides(wd, ov)
-    return {"status": "ok", "message": f"{motion} 的{spec['label']}" + ("已還原預設" if value is None else f"設為 {table[name]}"),
+        _write_params(wd, {motion: {name: value}})
+    return {"status": "ok", "message": f"{motion} 的{PARAMS[name]['label']}" + ("已還原預設" if value is None else f"設為 {clamp(name, value)}"),
             "params": get_params(wd)}
 
 

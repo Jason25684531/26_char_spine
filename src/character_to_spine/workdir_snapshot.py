@@ -59,10 +59,10 @@ def rollback(wd, snap):
                 p.write_bytes(data)
         except OSError:
             failed.append(p.as_posix())
-    return [rel(wd, f) for f in failed]
+    return [_rel(wd, f) for f in failed]
 
 
-def rel(wd, p):
+def _rel(wd, p):
     p = Path(p)
     return p.relative_to(wd).as_posix() if p.is_relative_to(wd) else str(p)
 

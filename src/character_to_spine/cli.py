@@ -175,7 +175,7 @@ def _dispatch(a, wd):
         partial = replace and not gen and (wd / "expose" / "state.json").exists()  # 已裁過露出圈：只換指定部件，並接著輸出
         if not partial:
             return prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
-        with restore_on_error(wd):  # 換圖、露出圈、輸出任何一步失敗：整個工作目錄回到開始前
+        with restore_on_error(wd):  # 換圖、露出圈、輸出任何一步失敗：與 Assistant 的替換部件同一套還原
             out = prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
             return {**out, **pipeline.expose_part(wd, list(replace), a.expand), "export": export(wd)}
     if a.command == "review":
