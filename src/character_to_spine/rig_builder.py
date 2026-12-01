@@ -55,6 +55,21 @@ def _rot(vec, deg):
     return vec[0] * c - vec[1] * s, vec[0] * s + vec[1] * c
 
 
+def _sole(alpha, e, world, joint):
+    """腿部圖層每一欄最下面不透明像素的兩個下角，取下凸包，換成骨頭本地座標（關節為原點）。
+    腿繞關節怎麼轉，最低的點都在這幾個點裡：walk 用它讓支撐腳的最低點剛好在地面上。"""
+    cols = np.nonzero(alpha.any(axis=0))[0]
+    bottom = alpha.shape[0] - np.argmax(alpha[::-1, cols], axis=0)
+    hull = []
+    for p in sorted({world(e["x"] + c + d, e["y"] + b) for c, b in zip(cols.tolist(), bottom.tolist()) for d in (0, 1)}):
+        while len(hull) > 1 and ((hull[-1][0] - hull[-2][0]) * (p[1] - hull[-2][1])
+                                 - (hull[-1][1] - hull[-2][1]) * (p[0] - hull[-2][0])) <= 0:
+            hull.pop()
+        hull.append(p)
+    x, y, rot = joint
+    return [[round(v, 2) for v in _rot((px - x, py - y), -rot)] for px, py in hull]
+
+
 MIN_CONTACT_PX = 30  # attach 的兩個部件在初始姿勢至少要重疊（或相距 3px 內）這麼多像素，否則是宣告錯誤
 
 
@@ -132,7 +147,7 @@ def build_rig(workdir, preset=None):
         raise C2SError(f"部件 {name} 的 parent {parent!r} 不存在")
 
     pose = {"root": (0.0, 0.0, 0.0), "hip": (*world(*parts["body"]["pivot"]), 0.0)}  # 名稱: (世界 x, y, 旋轉)
-    length = {}
+    length, soles = {}, {}
     for name, e in parts.items():
         alpha = np.array(Image.open(wd / e["file"]))[..., 3] > 8
         ys, xs = np.nonzero(alpha)
@@ -142,6 +157,8 @@ def build_rig(workdir, preset=None):
         # 骨頭從關節指向圖層重心，在 Spine 裡看起來才會順著肢體
         pose[name] = (*pos, math.degrees(math.atan2(cy - pos[1], cx - pos[0])) if dist >= 2 else 0.0)
         length[name] = round(dist * 2, 1)
+        if roles[name] == "leg":
+            soles[name] = _sole(alpha, e, world, pose[name])
 
     bones, placed, pending = [{"name": "root"}], {"root"}, [n for n in parents if n in pose]
     while pending:
@@ -171,6 +188,6 @@ def build_rig(workdir, preset=None):
            "bones": bones, "slots": slots, "attachments": attachments,
            "roles": roles,
            "motion": {n: e.get("motion", 1.0) for n, e in parts.items()},
-           "contacts": _contacts(wd, meta, parts, world)}
+           "contacts": _contacts(wd, meta, parts, world), "soles": soles}
     save_json(wd / "rig.json", rig)
     return {"status": "ok", "bones": [b["name"] for b in bones], "slots": [s["name"] for s in slots]}
