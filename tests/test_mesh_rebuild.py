@@ -107,3 +107,11 @@ def test_mesh_off_export_does_not_touch_the_rig_or_the_output(workcopy):
     spine_exporter.export(wd)
     assert {f: (wd / f).read_bytes() for f in files} == before
     assert validator  # 匯入檢查：validator 與 mesh 模組在 Mesh 關閉時不需要互相呼叫
+
+
+def test_cli_part_density_keeps_a_prop_region(workcopy):
+    """命令列只給密度（--part 名稱=密度）不得把道具類部件變成 mesh。"""
+    from character_to_spine import cli
+    wd = workcopy("synth_b")
+    assert cli.main(["mesh", "-w", str(wd), "--on", "--part", "flag=1.5"]) == 0
+    assert mesh.status(wd)["parts"]["flag"]["type"] == "region"

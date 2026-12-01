@@ -273,7 +273,7 @@ def _mesh(a, wd):
     except FileNotFoundError:
         cur = {}
     per_part = {**cur.get("per_part", {}),
-                **{n: {"enabled": True, "density": float(d)} for n, d in (r.split("=", 1) for r in a.part)}}
+                **{n: {**cur.get("per_part", {}).get(n, {}), "density": float(d)} for n, d in (r.split("=", 1) for r in a.part)}}
     return mesh.configure(wd, cur.get("enabled", False) if a.enabled is None else a.enabled,
                           cur.get("target", 2000) if a.target is None else a.target,
                           a.mode or cur.get("mode", "adaptive"), per_part)
