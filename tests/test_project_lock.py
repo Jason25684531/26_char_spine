@@ -117,6 +117,11 @@ def test_read_only_commands_run_while_locked(workcopy, tmp_path, monkeypatch, ca
         assert "正被另一個程序使用" not in service.check(wd)["message"]
         before = _tree(wd)
         assert cli.main(["validate", "-w", str(wd)]) == 4
+        # repair-log 的 list／allowed 只讀：Agent 的自行修正迴圈在 Assistant 忙碌時不會被擋；add 會寫紀錄，要取鎖
+        attempt = ["-w", str(wd), "--key", "seams", "--strategy", "s", "--input", "h"]
+        assert cli.main(["repair-log", "list", "-w", str(wd)]) == 0
+        assert cli.main(["repair-log", "allowed", *attempt]) == 0
+        assert cli.main(["repair-log", "add", *attempt, "--before", "1", "--after", "0.5", "--seconds", "3"]) == 4
         assert _tree(wd) == before
     finally:
         _stop(p)

@@ -159,6 +159,29 @@ def test_failed_replace_leaves_the_workdir_exactly_as_it_was(workcopy, monkeypat
     assert _all_files(wd) == before
 
 
+def test_failed_cli_replace_restores_the_other_files_when_one_is_locked_and_names_it(workcopy, monkeypatch, tmp_path, capsys):
+    """命令列與 Assistant 用同一套還原：一個檔案被其他程式開著時繼續還原其他檔案，保留原本的錯誤並列出那個檔案。"""
+    from character_to_spine import pipeline
+    monkeypatch.chdir(tmp_path)
+    wd = workcopy("synth_a")
+    before = _all_files(wd)
+    monkeypatch.setattr(pipeline, "expose_part", lambda *a: (_ for _ in ()).throw(RuntimeError("中途失敗")))
+    real = Path.write_bytes
+
+    def locked(self, data):
+        if self.name == "arm_l.png" and self.parent.name == "layers":
+            raise PermissionError("被影像編輯器開著")
+        return real(self, data)
+    monkeypatch.setattr(Path, "write_bytes", locked)
+    assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={_green(wd, tmp_path / 'g.png')}"]) == 1
+    monkeypatch.setattr(Path, "write_bytes", real)
+    err = capsys.readouterr().err
+    assert "中途失敗" in err and "layers/arm_l.png" in err, err
+    (wd / "c2s_error.log").unlink()
+    after = _all_files(wd)
+    assert [k for k in before if before[k] != after.get(k)] == ["layers/arm_l.png"]
+
+
 def test_replacing_a_part_the_rig_does_not_have_yet_rebuilds_the_rig(tmp_path, monkeypatch):
     from character_to_spine import pipeline, save_json
     save_json(tmp_path / "rig.json", {"preset": "p", "bones": [], "attachments": {}})

@@ -11,7 +11,7 @@ from .analyzer import analyze
 from .doctor import doctor
 from .animation_builder import MOTIONS, build_animations, parse_motions
 from . import gen_repair, incremental, repair_log
-from .image_processor import ENGINES, prepare, restore_on_error
+from .image_processor import ENGINES, prepare
 from .preview import write_previews
 from .deliver import deliver
 from .exposure import expose
@@ -19,9 +19,11 @@ from .quality import check, refine
 from .rig_builder import PRESETS, build_rig
 from .spine_exporter import export
 from .validator import validate
+from .workdir_snapshot import restore_on_error
 
 
 READ_ONLY = {"check"}  # 不取專案鎖：別的工作進行中也能檢查。validate 會寫 validation_report.json，要取鎖
+READ_ONLY_ACTIONS = {("viewer", "validate"), ("repair-log", "list"), ("repair-log", "allowed")}
 REPORT_HINT = ("照 SKILL.md 第 4～7 步檢查 layer_preview.png、report/visual_check.png 後回報；"
                "回報整份使用使用者提問的語言（中文提問就用中文），檔名與部件名稱是英文也一樣。")
 
@@ -173,7 +175,7 @@ def _dispatch(a, wd):
         partial = replace and not gen and (wd / "expose" / "state.json").exists()  # 已裁過露出圈：只換指定部件，並接著輸出
         if not partial:
             return prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
-        with restore_on_error(wd):  # 換圖、露出圈、輸出任何一步失敗：整個工作目錄回到開始前
+        with restore_on_error(wd):  # 換圖、露出圈、輸出任何一步失敗：與 Assistant 的替換部件同一套還原
             out = prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
             return {**out, **pipeline.expose_part(wd, list(replace), a.expand), "export": export(wd)}
     if a.command == "review":
@@ -241,7 +243,7 @@ def main(argv=None):
     wd = None
     try:
         wd = pipeline.resolve_workdir(getattr(a, "image", None), a.workdir)
-        if a.command in READ_ONLY or (a.command == "viewer" and a.action == "validate"):
+        if a.command in READ_ONLY or (a.command, getattr(a, "action", None)) in READ_ONLY_ACTIONS:
             result = _dispatch(a, wd)
         else:
             with project_lock(wd, f"c2s {a.command}"):

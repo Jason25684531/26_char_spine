@@ -378,8 +378,7 @@ def test_existing_character_works_with_no_agent_installed(workcopy, monkeypatch,
     wd = workcopy("synth_a")
     assert service.open_project(wd)["status"] == "ok"
     assert service.layer_preview(wd) is not None
-    assert service.set_params(wd, {"happy": {"energy": 1.3, "speed": 1.2}})["status"] == "ok"
-    assert service.apply_params(wd)["status"] == "ok"
+    assert service.apply_params(wd, changes={"happy": {"energy": 1.3, "speed": 1.2}})["status"] == "ok"
     assert service.get_params(wd)["happy"]["energy"] == 1.3
     assert service.check(wd)["status"] in ("PASS", "FAIL", "BLOCKED")
     assert service.restore(wd)["message"]  # 沒有上一版時回報無法還原；重點是不呼叫 Agent

@@ -22,11 +22,11 @@ from character_to_spine import (C2SError, NeedsInput, ProjectBusy, __version__, 
 from character_to_spine.animation_builder import MOTIONS, duration
 from character_to_spine.deliver import deliver
 from character_to_spine.doctor import doctor, shared_runtime
-from character_to_spine.gen_repair import overrides_dir
 from character_to_spine.image_processor import composite, prepare
 from character_to_spine.quality import check as quality_check
 from character_to_spine.spine_exporter import export
 from character_to_spine.validator import HAPPY_MIN_SECONDS, validate
+from character_to_spine.workdir_snapshot import in_scope, outside_overrides, rollback as _rollback, snapshot as _snapshot
 
 STAGES = ("analyze", "prepare", "rig", "animate", "expose", "export", "validate")
 OUTPUTS = {"analyze": "analysis.json", "prepare": "metadata.json", "rig": "rig.json", "animate": "animations.json",
@@ -38,6 +38,9 @@ PARAMS = {"energy": {"label": "動作幅度", "min": 0.0, "max": 2.5, "default":
 BUSY = "這個專案正在執行另一個工作"
 NO_TOOLS = "這台電腦缺少可用的 Java 或 Skeleton Viewer"
 TOOLS_NEXT = "到「環境設定」按「下載並安裝 Viewer／Java」，裝好後再按「開啟 Viewer」"
+# 核心訊息裡給命令列的做法會被 plain() 拿掉：這些錯誤改給主畫面上做得到的下一步
+NEXT_FOR = {"（改過了）": "按「一鍵生成角色」重新拆圖，改過的部件設定才會生效",
+            "3.8 曲線": "把剛才調大的參數調小一點後再套用"}
 HISTORY = "assistant_history.json"  # 每個 Viewer 發佈版本對應的 motion_overrides（還原時參數跟著回去）
 # 與 install.ps1 相同的釘選值
 VIEWER_URL = "https://esotericsoftware.com/files/sv/skeletonViewer-3.8.99.jar"
@@ -55,6 +58,10 @@ class _Cancelled(Exception):
     """一鍵生成在這個階段開始前被取消。"""
 
 
+def _next(e, default):
+    return next((step for key, step in NEXT_FOR.items() if key in str(e)), default)
+
+
 def _safe(fn):
     """邊界：核心的例外一律轉成 dict。"""
     @functools.wraps(fn)
@@ -64,9 +71,9 @@ def _safe(fn):
         except (_Busy, ProjectBusy) as e:  # ProjectBusy：Viewer 同步鎖（spine/.viewer.lock）被占用
             return {"status": "BLOCKED", "message": str(e) or BUSY, "next": "等目前的工作完成後再試"}
         except NeedsInput as e:
-            return {"status": "needs_input", "message": str(e), "next": "依訊息補上資料後再執行"}
+            return {"status": "needs_input", "message": str(e), "next": _next(e, "依訊息補上資料後再執行")}
         except C2SError as e:
-            return {"status": "FAIL", "message": str(e), "next": "依訊息修正後再試"}
+            return {"status": "FAIL", "message": str(e), "next": _next(e, "依訊息修正後再試")}
         except Exception as e:  # noqa: BLE001 — UI 不能因為未預期的錯誤當掉
             return {"status": "FAIL", "message": f"未預期的錯誤：{e}", "next": "把 detail 的內容回報給開發者",
                     "detail": traceback.format_exc()}
@@ -105,75 +112,15 @@ def _steps(plan, progress, cancelled):
     return out, None
 
 
-# 交易範圍（設計 D3）：階段會改寫的檔案。範圍外的檔案（使用者自己放的、預覽影片、Viewer 的歷史與狀態）不快照也不刪除
-SCOPE = ("analysis.json", "parts.json", "parts.template.json", "grid_overlay.png", "source_rgba.png", "metadata.json",
-         "missing_parts.json", "layer_preview.png", "repair_tasks.md", "rig.json", "animations.json", "tuning.json",
-         "run_state.json", "validation_report.json", "export_report.json", "quality/quality_report.json", "layers", "masks",
-         "repair_masks", "gen_inputs", "visual_review", "manual", "seethrough_candidates", "reference_candidates", "expose", "overrides",
-         "spine", "incremental.json")
-# expose/cache/ 以內容為鍵：還原後留著也不會被誤用，不必每次快照
-_NOT_SNAPSHOT = {"history", ".published", ".staging", ".viewer.lock", "viewer_state.json", "cache"}
 ROLLED_BACK = "已還原到操作前"
 WD_SAVED, WD_CREATED, OV_SAVED = "assistant_workdir", "assistant_created.json", "assistant_overrides"
-
-
-def _outside_overrides(wd):
-    """人工修補圖與補圖紀錄的資料夾在工作目錄外（圖片旁的 <圖名>.overrides/）時回傳它，否則 None（已在 SCOPE 的 overrides/）。"""
-    try:
-        odir = overrides_dir(wd, load_json(wd / "parts.json"))
-    except (OSError, ValueError):
-        return None
-    return None if odir.resolve().is_relative_to(wd.resolve()) else odir
-
-
-def _in_scope(wd):
-    wd = Path(wd)
-    out = []
-    for rel in SCOPE:
-        p = wd / rel
-        if p.is_dir():
-            out += [f for f in p.rglob("*") if f.is_file() and not _NOT_SNAPSHOT & set(f.relative_to(wd).parts)]
-        elif p.is_file():
-            out.append(p)
-    odir = _outside_overrides(wd)
-    return out + ([f for f in odir.rglob("*") if f.is_file()] if odir and odir.is_dir() else [])
-
-
-def _snapshot(wd):
-    """交易範圍內的檔案內容（放記憶體；預覽與 Viewer 歷史不在範圍內）。"""
-    return {p: p.read_bytes() for p in _in_scope(wd)}
-
-
-def _rollback(wd, snap):
-    """只動交易範圍內的檔案：多出來的刪掉、改過的寫回。回傳沒有還原成功的檔案（被其他程式開著時）；一個失敗不影響其他。"""
-    failed = []
-    for p in _in_scope(wd):
-        if p not in snap:
-            try:
-                p.unlink()
-            except OSError:
-                failed.append(p.as_posix())
-    # character.json 最後寫：開著的 Viewer 不會讀到新 JSON 配舊 Atlas
-    for p, data in sorted(snap.items(), key=lambda kv: kv[0].name == "character.json"):
-        try:
-            if not p.is_file() or p.read_bytes() != data:
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(data)
-        except OSError:
-            failed.append(p.as_posix())
-    return [_rel(wd, f) for f in failed]
-
-
-def _rel(wd, p):
-    p = Path(p)
-    return p.relative_to(wd).as_posix() if p.is_relative_to(wd) else str(p)
 
 
 def _keep_workdir(wd, snap, keep):
     """這次操作改到的檔案（spine/ 以外，例如 layers/、metadata.json、圖片旁的 overrides/）把舊版存進這次發佈的 history 資料夾
     （跟著 history 的 20 份上限清理），還原那一版時一起放回：工作目錄的圖層＝Viewer 顯示的版本。"""
     wd, keep = Path(wd), Path(keep)
-    odir = _outside_overrides(wd)
+    odir = outside_overrides(wd)
     where = lambda p: (WD_SAVED, p.relative_to(wd)) if p.is_relative_to(wd) else (OV_SAVED, p.relative_to(odir))
     for p, data in snap.items():
         if p.is_relative_to(wd / "spine") or (odir is None and not p.is_relative_to(wd)):
@@ -183,7 +130,7 @@ def _keep_workdir(wd, snap, keep):
             (keep / tag / rel).parent.mkdir(parents=True, exist_ok=True)
             (keep / tag / rel).write_bytes(data)
     created = {WD_SAVED: [], OV_SAVED: []}
-    for p in _in_scope(wd):
+    for p in in_scope(wd):
         if p not in snap and not p.is_relative_to(wd / "spine"):
             tag, rel = where(p)
             created[tag].append(rel.as_posix())
@@ -199,7 +146,7 @@ def _transaction(wd, plan, ok_msg, progress, cancelled):
         r = stop or _result(steps, ok_msg)
     except Exception as e:  # noqa: BLE001 — 先還原再回報
         r = {"status": "FAIL", "message": str(e) if isinstance(e, C2SError) else f"未預期的錯誤：{e}",
-             "next": "依訊息修正後再試", **({} if isinstance(e, C2SError) else {"detail": traceback.format_exc()})}
+             "next": _next(e, "依訊息修正後再試"), **({} if isinstance(e, C2SError) else {"detail": traceback.format_exc()})}
     if r["status"] in ("FAIL", "cancelled"):
         failed = _rollback(wd, snap)
         if failed:
@@ -379,17 +326,8 @@ def set_param(workdir, motion, name, value):
     if not (wd / "parts.json").exists():
         return {"status": "needs_input", "message": "還沒有 parts.json，無法調整參數", "next": "先執行一鍵生成"}
     with _lock(wd):
-        ov = load_json(wd / "parts.json").get("motion_overrides", {})
-        table = ov.setdefault(motion, {})
-        spec = PARAMS[name]
-        if value is None:
-            table.pop(name, None)
-        else:
-            table[name] = round(min(spec["max"], max(spec["min"], float(value))), 3)
-        if not table:
-            ov.pop(motion)
-        _write_overrides(wd, ov)
-    return {"status": "ok", "message": f"{motion} 的{spec['label']}" + ("已還原預設" if value is None else f"設為 {table[name]}"),
+        _write_params(wd, {motion: {name: value}})
+    return {"status": "ok", "message": f"{motion} 的{PARAMS[name]['label']}" + ("已還原預設" if value is None else f"設為 {clamp(name, value)}"),
             "params": get_params(wd)}
 
 
@@ -421,19 +359,6 @@ def _write_params(wd, changes):
         if not cur:
             ov.pop(motion)
     _write_overrides(wd, ov)
-
-
-@_safe
-def set_params(workdir, changes):
-    """批次寫入：changes＝{motion: {name: 數值或 None（回到預設）}}，數值夾在範圍內，一次寫入 parts.json；不重算動畫。
-    要重算並同步時改用 apply_params(changes=...)：參數在同一個交易裡寫，失敗或取消時一起還原。"""
-    wd = Path(workdir)
-    refused = _refuse_params(wd, changes)
-    if refused:
-        return refused
-    with _lock(wd):
-        _write_params(wd, changes)
-    return {"status": "ok", "message": f"已寫入 {sum(map(len, changes.values()))} 項參數", "params": get_params(wd)}
 
 
 # ---------- 工作 ----------
@@ -550,7 +475,7 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
 
 def apply_params(workdir, progress=None, cancelled=None, no_cache=False, changes=None):
     """改過的參數一次套用：一個交易、一次匯出、一次 Viewer 同步。輸入沒變的階段沿用（incremental）；no_cache＝全部重做。
-    changes（同 set_params）在交易裡寫入 parts.json：失敗或取消時 parts.json 跟著快照回到操作前。"""
+    changes＝{motion: {name: 數值或 None（回到預設）}}，數值夾在範圍內，在交易裡寫入 parts.json：失敗或取消時 parts.json 跟著快照回到操作前。"""
     if changes:
         refused = _refuse_params(Path(workdir), changes)
         if refused:
@@ -664,7 +589,7 @@ def restore(workdir):
             h["published"] = ov
             save_json(hist, h)
         src = wd / "spine" / "history" / (r["restored_from"] + ".restored")
-        roots = {WD_SAVED: wd, OV_SAVED: _outside_overrides(wd)}
+        roots = {WD_SAVED: wd, OV_SAVED: outside_overrides(wd)}
         for tag, base in roots.items():  # 這一版的圖層、metadata 與圖片旁的人工修補圖一起放回
             for f in (src / tag).rglob("*") if base and (src / tag).is_dir() else []:
                 if f.is_file():
@@ -716,6 +641,8 @@ def viewer_open(workdir):
         r = _open_viewer(Path(workdir))
     if r["status"] == "BLOCKED":  # 缺 Java／Viewer（核心的安裝指令留在 detail，進階紀錄看得到）
         return {**r, "message": f"{NO_TOOLS}，無法開啟 Viewer", "next": TOOLS_NEXT}
+    if r["status"] == "FAIL" and "SHA-256" in r.get("detail", ""):  # Viewer 檔案損壞或不是官方版：重新安裝
+        return {**r, "message": "Skeleton Viewer 的檔案不是官方版本（可能損壞），無法開啟 Viewer", "next": TOOLS_NEXT}
     return {**r, "message": r.get("detail") or ("Viewer 已開啟" if r["status"] == "PASS" else r["status"])}
 
 
@@ -1011,6 +938,7 @@ def plain(text):
     """主畫面的最後一道防線：專案被占用換成白話，路徑只留檔名，去掉含工程資訊（_TECH）的子句與例外名稱，檢查代號換成白話。"""
     text = _BUSY_RAW.sub(_busy, str(text or ""))
     text = _PATH.sub(lambda m: Path(m.group(0).rstrip("\\/")).name or m.group(0), text)  # 先縮路徑：路徑裡的字不連帶刪掉子句
+    text = re.sub(r"（[^（）]*\d\.\d[^（）]*）", "", text)  # 原始量測值的括號整組拿掉：括號裡的逗號會把它切成兩半
     clauses = re.split(r"(?<=[；。，\n])", text)
     text = "".join(c for c in clauses if not _TECH.search(c)).rstrip("；，、 \n")
     text = _EXC.sub("", text)

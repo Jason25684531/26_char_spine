@@ -4,7 +4,7 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 
 - `status`：`ok`、`PASS`、`FAIL`、`BLOCKED`、`needs_input`、`cancelled`、`unchanged`、`warning`（restore：只還原了 Viewer 顯示；generate：角色已生成但有檢查沒有通過或無法執行）
 - 長時間函式接受 `progress(stage, fraction 0～1 或 None, 中文訊息, reused=False)`（`reused=True`＝這個階段沿用既有結果；UI 也接受附帶 `{"reused": True}` 的 dict，沒給當作 False）與 `cancelled() -> bool`（都可為 None）。取消＝目前階段跑完就停，回 `{"status": "cancelled", "done": [已完成階段]}`。
-- 會寫入工作目錄的函式（generate、apply_params、replace_part、restore、set_param、set_params、viewer_open、viewer_close）同一專案同時只允許一個（跨行程鎖檔 `<workdir>/.c2s.lock`）；第二個回 `{"status": "BLOCKED", "message": <核心 ProjectBusy 的原文，含持有者 PID 與鎖檔>}`；主畫面經 `plain()` 換成「另一個程式正在處理這個角色（命令列或 AI Agent 的工作／另一個 Assistant 視窗），請等它完成後再試」。
+- 會寫入工作目錄的函式（generate、apply_params、replace_part、restore、set_param、viewer_open、viewer_close）同一專案同時只允許一個（跨行程鎖檔 `<workdir>/.c2s.lock`）；第二個回 `{"status": "BLOCKED", "message": <核心 ProjectBusy 的原文，含持有者 PID 與鎖檔>}`；主畫面經 `plain()` 換成「另一個程式正在處理這個角色（命令列或 AI Agent 的工作／另一個 Assistant 視窗），請等它完成後再試」。
 
 ## 常數（service.py）
 
@@ -30,7 +30,6 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 |---|---|
 | `get_params(workdir)` | `{motion: {energy, hair, body, speed}}`（沒有覆寫的填預設值） |
 | `set_param(workdir, motion, name, value)` | `{status, message, params}`；value＝None 代表還原預設（移除該覆寫）。數值夾在範圍內。只寫工作目錄內 parts.json 的 `motion_overrides`（不寫 `source` 記的圖片旁檔案：專案被複製或搬移後那是別的專案），不重算動畫 |
-| `set_params(workdir, changes)` | 批次寫入：`changes`＝`{motion: {name: 數值或 None}}`，夾在範圍內後**一次**寫入 parts.json，回 `{status, message, params}`；不重算動畫。要重算並同步時不要先呼叫它，改用 `apply_params(changes=...)`（寫在交易外，失敗或取消時還原不了） |
 | `clamp(name, value)` | 數值夾在 `PARAMS[name]` 的範圍內（取到小數 3 位） |
 
 ## 工作（都接受 `progress=None, cancelled=None`）
@@ -38,7 +37,7 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 | 函式 | 做什麼 |
 |---|---|
 | `generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, ..., image=None)` | 傳工作目錄時原圖依序取 `image`、最近專案記下的圖、parts.json 的來源。圖片旁沒有 `<圖名>.parts.json`、工作目錄也沒有 parts.json 時，**呼叫 pipeline 之前**就回 `needs_input`（需要 Agent 分析或提供 parts.json）。完整流程（`pipeline.run(resume=True)`）；`engine="auto"` 遇到 See-through 記憶體不足（核心刻意不自動退回）時改用 `legacy` 重跑，訊息註明「這次使用基本拆圖引擎」。`message` 分三種：`生成完成，驗收全部通過`（PASS）；`角色已生成，但有 N 項檢查沒有通過或無法執行：…`（有 spine/character.json，status 改為 `warning`，`next`「按『品質檢查』查看逐項結果」，問題用 `CHECK_TEXT` 的白話，例如試用版 Spine 的 spine_import）；`生成失敗：…`（沒有 spine/character.json，status 改為 FAIL）。後兩種的 `detail` 是 validation_report 的原始項目（進階紀錄用）。記憶體不足改用基本引擎時 `message` 只寫「電腦記憶體不足」，數字在 progress 訊息。`viewer=True` 時先 viewer sync（Viewer 沒開時同步後再開啟），同步成功就把操作前的已發佈檔與被改到的工作目錄檔存進這次的 history，還原回得到生成前那一版 |
-| `apply_params(workdir, ..., no_cache=False, changes=None)` | `changes`（格式同 `set_params`，不支援的參數直接回 FAIL、不動任何檔案）在交易裡寫入 parts.json → animate → expose → export → viewer sync；`steps` 內有各階段結果。UI 的「套用參數並同步 Viewer」與需求輸入都只呼叫它一次。任何階段失敗或取消：工作目錄（parts.json 的參數、animations.json、expose/、spine/ 等）還原到開始前，回 FAIL／cancelled，`message` 含「已還原到操作前」，`params` 為還原後的參數（UI 據此移回滑桿）。還原時個別檔案寫不回去（例如被其他程式開著）會繼續處理其他檔案，回 FAIL 並在 `message` 列出沒還原成功的檔案。Viewer 同步回 BLOCKED（缺 Java／Viewer）時不算成功：回 `BLOCKED`、`message`「已套用參數，輸出的 Spine 檔已更新；但這台電腦缺少可用的 Java 或 Skeleton Viewer，Viewer 沒有更新」、`next` 指向「環境設定」的「下載並安裝 Viewer／Java」，原因在 `steps.viewer.detail`；spine/ 是這組參數的輸出（export 已寫入；同步沒有發佈，所以沒有新增 history）。不論結果，`params` 都是操作後的參數。export 直接寫 spine/、不先放回舊檔（放回會讓開著的 Viewer 先載入舊版而不重載貼圖）；同步成功後這次的 `spine/history/<版本>/` 有操作前已發佈的檔案（核心 viewer_bridge 取自 `spine/.published/`，CLI 的發佈也一樣）與這次改到的工作目錄檔（`assistant_workdir/`、`assistant_created.json`）（隨 history 的 20 份上限清理） |
+| `apply_params(workdir, ..., no_cache=False, changes=None)` | `changes`（`{motion: {name: 數值或 None}}`，數值夾在範圍內；不支援的參數直接回 FAIL、不動任何檔案）在交易裡寫入 parts.json → animate → expose → export → viewer sync；`steps` 內有各階段結果。UI 的「套用參數並同步 Viewer」與需求輸入都只呼叫它一次。任何階段失敗或取消：工作目錄（parts.json 的參數、animations.json、expose/、spine/ 等）還原到開始前，回 FAIL／cancelled，`message` 含「已還原到操作前」，`params` 為還原後的參數（UI 據此移回滑桿）。還原時個別檔案寫不回去（例如被其他程式開著）會繼續處理其他檔案，回 FAIL 並在 `message` 列出沒還原成功的檔案。Viewer 同步回 BLOCKED（缺 Java／Viewer）時不算成功：回 `BLOCKED`、`message`「已套用參數，輸出的 Spine 檔已更新；但這台電腦缺少可用的 Java 或 Skeleton Viewer，Viewer 沒有更新」、`next` 指向「環境設定」的「下載並安裝 Viewer／Java」，原因在 `steps.viewer.detail`；spine/ 是這組參數的輸出（export 已寫入；同步沒有發佈，所以沒有新增 history）。不論結果，`params` 都是操作後的參數。export 直接寫 spine/、不先放回舊檔（放回會讓開著的 Viewer 先載入舊版而不重載貼圖）；同步成功後這次的 `spine/history/<版本>/` 有操作前已發佈的檔案（核心 viewer_bridge 取自 `spine/.published/`，CLI 的發佈也一樣）與這次改到的工作目錄檔（`assistant_workdir/`、`assistant_created.json`）（隨 history 的 20 份上限清理） |
 | `replace_part(workdir, part, png, ..., expand=False)` | UI 讀結果的 `affected`（相鄰、可能也要重新補圖的部件；沒有這個鍵當作空清單），非空時詢問「一併更新相鄰部件」，同意就以 `expand=True` 再呼叫一次。替換一個部件（prepare 的 replace）→ expose → export → viewer sync。重算露出範圍時，與它相鄰、被它遮住的部件的補圖圈也可能改變（核心 `prepare --replace` 的行為）。任何階段失敗或取消：layers/、metadata.json、overrides/ 等全部還原到開始前，回 FAIL／cancelled 與「已還原到操作前」。成功與 BLOCKED 的處理同 apply_params（補圖前的 layers/、metadata.json 存進這次的 history） |
 | `speed_note(workdir, motion, speed)` | 這個速度會讓動畫短於品質檢查下限（`validator.HAPPY_MIN_SECONDS`）時回提示文字，否則回空字串；UI 顯示在速度滑桿下方 |
 | `check(workdir)` | validate ＋ viewer validate；`checks: [{name, status, detail}]`；不改素材 |

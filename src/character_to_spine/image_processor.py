@@ -508,28 +508,10 @@ def _put_back(files, saved):
 
 
 @contextmanager
-def restore_on_error(wd):
-    """局部替換不論在哪一步、因為什麼失敗，工作目錄（與圖片旁的 overrides/）都回到開始前的樣子，一個檔案都不差。
-    shortcut: 圖片旁的 overrides/ 由同一張圖的工作目錄共用，另一個工作目錄同時寫入又遇到這裡失敗時會被蓋回；要並行時改成整段持有 overrides 鎖。"""
-    wd = Path(wd)
-    odir = overrides_dir(wd, load_json(wd / "parts.json"))
-    roots = [wd] + ([] if odir.resolve().is_relative_to(wd.resolve()) else [odir])
-
-    def files():
-        return [p for r in roots if r.is_dir() for p in r.rglob("*") if p.is_file()]
-    saved = {p: p.read_bytes() for p in files()}
-    try:
-        yield
-    except BaseException:
-        _put_back(files, saved)
-        raise
-
-
-@contextmanager
 def _only_these(wd, names):
     """局部替換（設計 D4）：部件之間互相遮擋，切圖照樣全部重算，但其他部件的圖層、遮罩、補圖遮罩、生成輸入、
     metadata 紀錄與露出圈狀態放回原樣（prepare 會把它們重寫成整個被遮區都補上的草稿）。
-    失敗時不寫回任何東西：呼叫端（restore_on_error）把整個工作目錄還原。"""
+    失敗時不寫回任何東西：呼叫端（workdir_snapshot.restore_on_error）把工作目錄還原。"""
     meta, state_path = load_json(wd / "metadata.json"), wd / "expose" / "state.json"
     state = load_json(state_path)
     others = [e["name"] for e in meta["parts"] if e["name"] not in names]

@@ -28,10 +28,11 @@ def _original(wd):
 
 
 def _delivered(out):
-    """上一次交付放進 out 的檔案：它的摘要「檔案清單」列的（含摘要本身），只取 out 裡面的路徑。"""
+    """上一次交付放進 out 的檔案：它的摘要「檔案清單」列的，只取 out 裡面的路徑。
+    摘要本身不算：交付中途失敗時它留著，資料夾仍認得出是交付資料夾（成功時最後覆寫）。"""
     text = (out / SUMMARY).read_text(encoding="utf-8")
     listed = text.split("## 檔案清單", 1)[1] if "## 檔案清單" in text else ""
-    rels = [line[2:].strip() for line in listed.splitlines() if line.startswith("- ")] + [SUMMARY]
+    rels = [line[2:].strip() for line in listed.splitlines() if line.startswith("- ") and line[2:].strip() != SUMMARY]
     return [out / r for r in rels if (out / r).resolve().is_relative_to(out.resolve())]
 
 
@@ -64,8 +65,9 @@ def deliver(workdir, dest=None):
     names = sorted([rel for _, rel in plan] + [SUMMARY])
     (out / SUMMARY).write_text(_summary(wd, skel, validate(wd, save=False), names), encoding="utf-8")
     kept = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file() and p.relative_to(out).as_posix() not in names)
+    shown = "、".join(kept[:5]) + (f" 等 {len(kept)} 個" if len(kept) > 5 else "")  # 美術的 Spine 專案可能有數百張圖
     return {"status": "ok", "path": str(out), "files": names, "kept": kept,
-            **({"message": f"資料夾裡原本就有、不是交付產生的 {len(kept)} 個檔案沒有動：{'、'.join(kept)}"} if kept else {})}
+            **({"message": f"資料夾裡原本就有、不是交付產生的 {len(kept)} 個檔案沒有動：{shown}"} if kept else {})}
 
 
 def _summary(wd, skel, v, names):

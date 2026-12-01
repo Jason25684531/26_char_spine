@@ -121,6 +121,20 @@ def test_redelivering_keeps_the_artists_own_files(workcopy, tmp_path):
     assert set(r["files"]) == set(_files(out)) - {"hero.spine", "notes/待辦.txt"}
 
 
+def test_many_kept_files_list_only_the_first_five(workcopy, tmp_path):
+    """美術的 Spine 專案有數百張圖：「匯出完成」對話框只列前 5 個與總數，不會比螢幕還高。CLI 與 Assistant 同一句。"""
+    wd = workcopy("synth_a")
+    out = tmp_path / "匯出" / wd.name
+    deliver(wd, out)
+    (out / "art").mkdir()
+    for i in range(7):
+        (out / "art" / f"p{i}.png").write_bytes(b"x")
+    note = service.export_assets(wd, out.parent)["note"]
+    r = deliver(wd, out)
+    assert len(r["kept"]) == 7 and r["message"] == note, (r, note)
+    assert "art/p4.png" in note and "art/p5.png" not in note and "等 7 個" in note, note
+
+
 def test_pages_the_atlas_no_longer_names_are_removed_and_not_delivered(workcopy, tmp_path):
     """頁數變少時 export 沒刪舊的 character2.png，deliver 又照檔名複製所有 character*.png：舊貼圖頁跟著交付。"""
     from character_to_spine.spine_exporter import export
@@ -163,3 +177,20 @@ def test_export_with_nothing_changed_keeps_the_quality_report(workcopy):
     img.save(layer)
     export(wd)  # 輸出變了：報告失效
     assert not report.exists()
+
+
+def test_a_delivery_that_fails_midway_can_be_retried_into_the_same_folder(workcopy, tmp_path, monkeypatch):
+    """審查：重新交付先刪舊的驗收摘要，複製或驗證失敗後資料夾只剩檔案沒有摘要，之後每次都被拒絕為「不是交付資料夾」。"""
+    from character_to_spine import deliver as mod
+    validate = mod.validate
+    wd = workcopy("synth_a")
+    out = tmp_path / "交付"
+    deliver(wd, out)
+    (out / "hero.spine").write_bytes(b"artist project")
+    monkeypatch.setattr(mod, "validate", lambda *a, **k: (_ for _ in ()).throw(OSError("磁碟已滿")))
+    with pytest.raises(OSError):
+        deliver(wd, out)
+    monkeypatch.setattr(mod, "validate", validate)
+    r = deliver(wd, out)
+    assert r["status"] == "ok" and r["kept"] == ["hero.spine"], r
+    assert (out / SUMMARY).exists() and (out / "hero.spine").read_bytes() == b"artist project"
