@@ -39,7 +39,7 @@ def viewer_lines(state):
     pub = state.get("published") or {}
     out = [f"- 最後發佈：{pub.get('time') or '尚未發佈'}" + (f"（{len(pub.get('files', {}))} 個檔案）" if pub.get("files") else "")]
     if state.get("pid"):
-        out.append(f"- Viewer 行程：PID {state['pid']}，{state.get('started', '?')} 啟動（關閉後這筆紀錄不會自動清除）")
+        out.append(f"- Viewer 行程：PID {state['pid']}，{state.get('started', '?')} 啟動（行程結束或 PID 被重用時，下次 sync、open、close 會清除）")
     out.append("- 目前狀態請執行 c2s viewer validate（PASS／FAIL／BLOCKED）")
     return out
 

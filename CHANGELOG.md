@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.1 Final Consolidation
+
+### 已完成
+- **規格進版控**：`openspec/` 的主規格、變更提案、設計與工項納入版控，29 份主規格補齊用途並通過 strict 驗證。
+- **Viewer 自動化只用隔離桌面**：刪除把前景還回去的做法與 `C2S_VIEWER_BACKGROUND`、`C2S_VIEWER_DESKTOP`。測試與擷取只把 Viewer 開在隔離桌面（預設 `c2s_test`），使用者桌面不會出現 Viewer、不被搶前景。擷取腳本啟動的 Viewer 放進 Job Object，裡面只有本程式啟動的行程，腳本被強制結束時跟著結束。
+- **Viewer 工作階段認身分**：紀錄加 `managed`。沿用、狀態與 `c2s viewer close` 只認本程式在使用者桌面開、看得到視窗的 Viewer，不碰使用者自己開的。`sync` 對隔離桌面的 Viewer 回 `not_running` 並附 `desktop`、`pid`。行程結束或 PID 被重用時，下次 `sync`、`open`、`close` 清除紀錄。`c2s viewer open` 在行程結束或 30 秒等不到視窗時回 FAIL。
+- **`c2s update` 三方比較**：以上次同步的值為基準逐參數比較，只有一邊改的直接採用；兩邊都改了同一個參數且值不同才停下來（結束碼 2），訊息只列衝突的鍵。`--keep-workdir` 只決定衝突的鍵，`--from-source` 全部照正式檔。
+- **`c2s update --reset 動畫.鍵 ...` 與 `--reset --all`**：把參數清回預設；只寫 `--reset`、只寫 `--all` 或兩者都給會被拒絕。
+- **`c2s repair-log` 認得舊格式**：`list` 標出每筆的格式（`c2s`、`art_notes`），認不得的紀錄回報檔案與第幾筆、結束碼 1；`list`、`allowed` 唯讀，不寫錯誤紀錄。
+- **不壓縮交付**：`assemble_v151.py --layout human-acceptance` 組出不含 `.zip` 的人工驗收資料夾（見 README）。
+- **程式不含專案外的絕對路徑**：程式與現行文件只用專案相對路徑或 `%LOCALAPPDATA%` 這類環境變數。
+
+### 進行中（尚未併入）
+- **多來源純度 Gate**：foreign、overfill、review 三類問題的檢查與擋下發布。目前只併入角色檢視圖與缺陷盤點的量測腳本，Gate 本身還沒併入。
+- **`--quality high`**：`c2s run`、`c2s prepare` 已有 `--quality standard|high` 選項（預設 standard），high 的處理還沒併入，目前只用 standard。
+
 ## 1.5.1 — 桌面 Assistant 與 Skill 同一版核心
 
 ### 給使用者的改變

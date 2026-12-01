@@ -29,12 +29,13 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
 | 使用者要的 | 你執行 |
 |---|---|
 | 生成新角色並顯示 | `c2s run <圖片> --resume --viewer`。第一次結束碼 2：照「流程」第 2 步寫 parts.json 後，同一條指令再跑一次 |
-| 一次調整多個動畫參數（速度、幅度、頭髮擺動、彈性）後同步 | 把要改的值**一次全部**寫進圖片旁 `<圖名>.parts.json` 的 `motion_overrides`（`references/parts-format.md`），再 `c2s update --viewer`：只重做受影響的階段（只改速度約 1 秒），Viewer 只同步一次。結束碼 2 是工作目錄有跟正式檔不同或正式檔沒寫的參數（例如在 Assistant 調的）：把訊息給使用者看，照使用者選的加 `--keep-workdir` 或 `--from-source` 再跑。交付前再 `c2s run <圖片> --resume --viewer` 補做品質修正與驗收 |
+| 一次調整多個動畫參數（速度、幅度、頭髮擺動、彈性）後同步 | 把要改的值**一次全部**寫進圖片旁 `<圖名>.parts.json` 的 `motion_overrides`（`references/parts-format.md`），再 `c2s update --viewer`：只重做受影響的階段（只改速度約 1 秒），Viewer 只同步一次。只有一邊改的參數自動採用那一邊；結束碼 2 是兩邊（正式檔與工作目錄，例如在 Assistant 調的）都改了同一個參數且值不同：把訊息給使用者看，照使用者選的加 `--keep-workdir`（衝突的鍵用工作目錄的值）或 `--from-source`（全部照正式檔）再跑。要把參數清回預設用 `c2s update --reset happy.speed ...`，全部清掉用 `--reset --all`。交付前再 `c2s run <圖片> --resume --viewer` 補做品質修正與驗收 |
 | 只修正一個部件 | `c2s prepare --replace <部件>=<修好的.png>`：只改寫這個部件並重新輸出。結果的 `affected` 列出相鄰部件、或結束碼 2 要求擴大時，告訴使用者，同意後加 `--expand` 再跑一次 |
 | 自己檢查美術問題並修正 | `c2s check`（唯讀，不改任何檔案）→ 照結果改 parts.json → `c2s run <圖片> --resume --viewer` → 再 `c2s check` |
 | 還原到上一版 | `c2s viewer sync --restore` |
 | 交出成果 | `c2s export --to <資料夾>`：只含 `spine/`、`layers/`、`preview/`、原圖、總覽圖與 `驗收摘要.md`。`c2s run` 結束時也會在 `<工作目錄>/deliver/` 產生一份 |
 
+- `c2s run`、`c2s prepare` 有 `--quality standard|high`，預設 standard。high 的處理還在開發、尚未併入，目前只用 standard。
 - 角色原本有 Walk 或 Shake 時，`c2s run` 要帶同樣的 `--motion`（例如 `--motion happy,walk`）；少列的動畫會被移除。
 - Viewer 開著時，任何修改之後執行 `c2s viewer sync`（`c2s run … --viewer` 會自己做）。
 - 結束碼：0 完成（仍要看驗收報告）、1 失敗（看輸出 JSON 與 `validation_report.json`）、2 還缺資料或要使用者決定（照 `message`／`next` 處理）、3 超出支援範圍（照實回報）、4 **BLOCKED：專案正被 Assistant 或另一個 c2s 寫入**，沒有寫任何檔案；等對方完成後重跑同一條指令，不要刪 `.c2s.lock`。

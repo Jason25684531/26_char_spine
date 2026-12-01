@@ -10,7 +10,8 @@
 
 - 只操作 --work 內的私有複本：複製時把檔案內指向來源（與 v1.4.1）的絕對路徑改指複本，補圖紀錄與人工修補圖都落在複本裡。
 - 使用者設定改用 <work>/settings_<標籤>/assistant.json（C2S_ASSISTANT_CONFIG），不動真正的設定檔。
-- Viewer 與 Assistant 視窗都放在第二螢幕、Z 序最底層、不啟用；Viewer 只經由產品自己的 viewer_close 關閉。
+- Viewer 只開在 c2s_test 隔離桌面（Mesa 軟體 OpenGL），放進本腳本的 Job Object；找視窗與擷取都在附加到該桌面的執行緒上做。
+  Assistant 視窗放在第二螢幕、Z 序最底層、不啟用。結束時先呼叫產品的 viewer_close，再結束 Job Object 裡的 Viewer。
 - no-ai：PATH 拿掉 claude／codex；no-tools：另外讓 Java 與 Viewer 都找不到（C2S_RUNTIME、ProgramFiles 指向空資料夾）。
 """
 import argparse
@@ -31,7 +32,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts" / "release"), str(ROOT / "tests")]
-os.environ["C2S_VIEWER_BACKGROUND"] = "1"
 OUT = ROOT / "docs" / "acceptance" / "v1.5.1_final" / "ui"
 PROTECTED = ("output\\v1.4.1", "output\\v1.5.0", "output\\v1.5.1\\characters")
 
@@ -42,8 +42,9 @@ import viewer_evidence as ve  # noqa: E402  （設定 DPI awareness，要在 Qt 
 
 u32 = ctypes.windll.user32
 # 第二螢幕（直立 1080×1920，實體座標）：上半放 Assistant、下半放 Viewer
-ve.POS, ve.WIN_W, ve.WIN_H, ve.VIEW = (-1076, 1010), 1064, 840, (330, 45, 1052, 780)
+ve.WIN_W, ve.WIN_H, ve.VIEW = 1064, 840, (330, 45, 1052, 780)
 WIN_POS, WIN_SIZE = (-1076, 0), (1064, 960)
+DESKTOP = "c2s_test"  # Viewer 只開在這個隔離桌面，使用者桌面不會出現 Viewer 視窗
 
 
 def sha_tree(d, skip=()):
@@ -200,6 +201,8 @@ def main(argv=None):
     os.environ["C2S_ASSISTANT_CONFIG"] = str(settings / "assistant.json")
     for k in ("C2S_JAVA", "C2S_SKELETON_VIEWER"):
         os.environ.pop(k, None)
+    if a.mode != "no-tools":  # 隔離桌面上的顯示卡 OpenGL 畫不出畫面，改用 Mesa 軟體 OpenGL 的 Java 複本
+        os.environ["C2S_JAVA"] = str(ve.swgl_java())
     if a.mode in ("no-ai", "no-tools"):
         strip_path(("claude.exe", "claude.cmd", "claude", "codex.exe", "codex.cmd", "codex"))
     if a.mode == "no-tools":
@@ -230,6 +233,7 @@ def main(argv=None):
     # ---------- Viewer：隔離的偏好檔（播 Happy）、出現就移到第二螢幕最底層、記錄有沒有搶到前景 ----------
     home = work / "viewer_home"
     orig_open = vb.open_viewer
+    job = ve.viewer_job()  # 只含本腳本啟動的 Viewer；腳本怎麼結束，Viewer 都跟著結束
 
     def open_isolated(w):
         data = json.loads((Path(w) / "spine" / "character.json").read_text(encoding="utf-8"))
@@ -239,25 +243,28 @@ def main(argv=None):
             vb.PREFS.format(zoom=vb.zoom_for(data.get("skeleton", {})), anim=anim), encoding="utf-8")
         os.environ["JAVA_TOOL_OPTIONS"] = f"-Duser.home={home}"
         try:
-            return orig_open(w)
+            return orig_open(w, desktop=DESKTOP, job=job)
         finally:
             os.environ.pop("JAVA_TOOL_OPTIONS", None)
     vb.open_viewer = open_isolated
 
     vstate = {"pid": None, "h": None, "placed": {}, "first_rect": {}, "fg_hits": [], "stop": False}
 
-    def find_window(pid):
-        found = []
+    def vstatus():
+        """隔離桌面上的 Viewer 在產品的 viewer_status 是 not_running（只算使用者桌面）；這裡改看本腳本開的那一個。"""
+        s = vb._state(wd)
+        running = s.get("desktop") == DESKTOP and bool(s.get("pid")) and vb._alive(s["pid"])
+        return {"running": running, "pid": s["pid"] if running else None}
 
-        @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
-        def cb(h, _):
-            p = wt.DWORD()
-            u32.GetWindowThreadProcessId(h, ctypes.byref(p))
-            if p.value == pid and u32.IsWindowVisible(h) and u32.GetWindowTextLengthW(h):
-                found.append(h)
-            return True
-        u32.EnumWindows(cb, 0)
-        return found[0] if found else None
+    def find_place(pid):
+        """在隔離桌面的執行緒上找 pid 的視窗、記下初始位置並移到 (0, 0)。"""
+        h = ve._find(pid)
+        if h:
+            r = wt.RECT()
+            u32.GetWindowRect(h, ctypes.byref(r))
+            vstate["first_rect"][pid] = [r.left, r.top, r.right, r.bottom]
+            ve.place(h, (0, 0))
+        return h
 
     def keeper():
         """背景執行緒：Viewer 視窗一出現就移到第二螢幕最底層（不啟用）；每 50 ms 看前景是不是 Viewer。"""
@@ -267,13 +274,10 @@ def main(argv=None):
             except Exception:  # noqa: BLE001 — 狀態檔正在被改寫
                 pid = None
             if pid:
-                h = vstate["placed"].get(pid) or find_window(pid)
-                if h and pid not in vstate["placed"]:
-                    r = wt.RECT()
-                    u32.GetWindowRect(h, ctypes.byref(r))
-                    vstate["first_rect"][pid] = [r.left, r.top, r.right, r.bottom]
-                    ve.place(h)
-                    vstate["placed"][pid] = h
+                if pid not in vstate["placed"]:
+                    h = ve.on_desktop(DESKTOP, find_place, pid)
+                    if h:
+                        vstate["placed"][pid] = h
                 fg = u32.GetForegroundWindow()
                 p = wt.DWORD()
                 u32.GetWindowThreadProcessId(fg, ctypes.byref(p))
@@ -328,7 +332,7 @@ def main(argv=None):
     def vshot(name, seconds=0.5):
         if not vstate["h"]:
             return None, None
-        frames = ve.capture(vstate["h"], seconds)
+        frames = ve.on_desktop(DESKTOP, ve.capture, vstate["h"], seconds)
         Image.fromarray(frames[-1]).save(shots / name)
         return f"screenshots/{label}/{name}", frames
 
@@ -500,7 +504,7 @@ def main(argv=None):
     def s_viewer():
         fg_before = u32.GetForegroundWindow()
         res = run_job(win.btnViewer.click, 180)
-        st = service.viewer_status(str(wd))
+        st = vstatus()
         check(st["running"], f"Viewer 沒有開啟：{win.labelError.text()}")
         vstate["pid"] = st["pid"]
         check(wait(lambda: st["pid"] in vstate["placed"], 30), "找不到 Viewer 視窗")
@@ -553,7 +557,7 @@ def main(argv=None):
                "seconds": secs, "jobs_started": len(jobs) - n0, "history_added": len(history()) - len(h0),
                "character_json_changes": mt["changes"] - c0, "overrides_after": overrides(), "states_after": states(),
                "happy_peak_len_before": before, "happy_peak_len_after": after,
-               "viewer_pid_same": service.viewer_status(str(wd))["pid"] == vstate["pid"],
+               "viewer_pid_same": vstatus()["pid"] == vstate["pid"],
                "applied_shot": shot(win, "params_applied.png")}
         pump(1.5)
         rec["viewer_shot"] = vshot("params_applied_viewer.png")[0]
@@ -695,7 +699,7 @@ def main(argv=None):
                "files_compared": len(before), "params_same": service.get_params(str(wd)) == p_before,
                "sliders_after": {k: s.value() for k, s in win.sliders.items()}, "sliders_before": sliders0,
                "states": states(), "history_added": len(history()) - len(h0), "jobs_started": len(jobs) - n0,
-               "viewer_pid_same": service.viewer_status(str(wd))["pid"] == vstate["pid"], "screenshot": shot(win, "cancel_done.png")}
+               "viewer_pid_same": vstatus()["pid"] == vstate["pid"], "screenshot": shot(win, "cancel_done.png")}
         win.btnDiscard.click()  # 取消後滑桿留著沒套用的值：放棄它，後面的步驟從已套用的值開始
         rec["sliders_after_discard"] = {k: s.value() for k, s in win.sliders.items()}
         check(info.get("clicked"), "沒有在「正在修復細節」時按到取消")
@@ -740,7 +744,7 @@ def main(argv=None):
                "images_changed": sorted(k for k in after_i if after_i[k] != state["before_images"].get(k)),
                "layers_changed": sorted(k for k in after_l if after_l[k] != state["before_layers"].get(k)),
                "pink_px_viewer_before": p0, "pink_px_viewer_after": p1, "viewer_shot": vname,
-               "viewer_pid_same": service.viewer_status(str(wd))["pid"] == vstate["pid"], "screenshot": shot(win, "replace_part.png")}
+               "viewer_pid_same": vstatus()["pid"] == vstate["pid"], "screenshot": shot(win, "replace_part.png")}
         win.btnShowLayers.setChecked(True)
         pump(0.3)
         rec["layers_shot"] = shot(win, "replace_part_layers.png")
@@ -928,7 +932,7 @@ def main(argv=None):
         text = win.labelError.text()
         rec = {"result_label": res, "error_text": text, "command_line_text": PLAIN_BAD.findall(text),
                "screenshot": shot(win, "viewer_blocked.png")}
-        check(res == "無法執行" and not service.viewer_status(str(wd))["running"], f"{res} {text}")
+        check(res == "無法執行" and not vstatus()["running"], f"{res} {text}")
         check(not rec["command_line_text"], f"主畫面出現命令列文字：{rec['command_line_text']}")
         return rec
 
@@ -954,7 +958,7 @@ def main(argv=None):
                 seen.update(progress=shot(win, "generate_progress.png"), label=win.labelStatus.text())
         t0 = time.time()
         res = run_job(win.btnGenerate.click, 2400, during)
-        st = service.viewer_status(str(wd))
+        st = vstatus()
         r.update(result_label=res, seconds=round(time.time() - t0, 1), during=seen, viewer_running=st["running"],
                  message=win.labelError.text() if not win.labelError.isHidden() else win.statusBar().currentMessage(),
                  stages={k: m.text() for k, (m, _s) in win.stage_marks.items()}, screenshot=shot(win, "generate_done.png"))
@@ -970,6 +974,7 @@ def main(argv=None):
     def s_close():
         pid = vstate["pid"]
         r = service.viewer_close(str(wd)) if pid else {"status": "skipped"}
+        ve.end_viewers(job)  # viewer_close 只關使用者桌面上的 Viewer；隔離桌面的由 Job Object 結束
         pump(1.5)
         left = bool(pid) and alive(pid)
         now = sha_tree(src, skip=("history", "cache", ".staging")) if src_hash is not None else None

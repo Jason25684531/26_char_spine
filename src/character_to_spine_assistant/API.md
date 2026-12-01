@@ -49,8 +49,8 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 | 函式 | 回傳 |
 |---|---|
 | `viewer_open(workdir)` | viewer_bridge.open_viewer 的結果＋message。缺 Java／Viewer（BLOCKED）時 `message`「這台電腦缺少可用的 Java 或 Skeleton Viewer，無法開啟 Viewer」、`next` 指向「環境設定」的「下載並安裝 Viewer／Java」，核心的安裝指令留在 `detail` |
-| `viewer_close(workdir)` | `{status, message, closed}` |
-| `viewer_status(workdir)` | `{status: "ok", running, pid, last_sync, reload}`（reload：執行中為 `"hot"`，否則 `"none"`） |
+| `viewer_close(workdir)` | `{status, message, closed}`。只結束本程式在使用者桌面開的 Viewer；不是本程式啟動的（使用者自己開的）不碰，只清除紀錄 |
+| `viewer_status(workdir)` | `{status: "ok", running, pid, last_sync, reload}`（reload：執行中為 `"hot"`，否則 `"none"`）。`running` 只算本程式在使用者桌面開、看得到視窗的 Viewer；隔離桌面上的 Viewer 是 `false` |
 
 ## 圖層預覽
 
