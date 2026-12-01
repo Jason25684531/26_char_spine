@@ -463,7 +463,8 @@ def test_reused_stage_is_marked(win):
 
 # ---------- 主畫面不出現工程資訊 ----------
 
-FORBIDDEN = re.compile(r"c2s |Traceback|[A-Z]\w*(Error|Exception)\b|[A-Za-z]:[\\/]")
+# 命令列指令、安裝腳本、環境變數、行程編號、鎖檔、Traceback、例外類別、路徑、原始量測值（=0.1977、t=1.08s）
+FORBIDDEN = re.compile(r"(?i:c2s)|\.ps1|PID|\.lock|Traceback|[A-Z]\w*(Error|Exception)\b|[A-Za-z]:[\\/]|=\s*-?\d*\.\d")
 
 
 def _screen_texts(win):
@@ -545,6 +546,13 @@ def _service_results(monkeypatch, tmp_path):
         "viewer": {"status": "BLOCKED", "detail": raw}, "runtime_parse": {"status": "BLOCKED", "detail": "找不到 Java（設定 C2S_JAVA）"}}})
     out.append(service.check(wd))  # 品質檢查：缺工具＋未通過
     return out
+
+
+def test_missing_tools_point_at_the_install_button(win, monkeypatch, tmp_path):
+    win._show_result(_service_results(monkeypatch, tmp_path)[0])
+    text = win.labelError.text()
+    assert "Java" in text and "「環境設定」" in text and "「下載並安裝 Viewer／Java」" in text, text
+    assert not FORBIDDEN.search(text), text
 
 
 def test_busy_project_says_who_in_plain_words(win, monkeypatch, tmp_path):

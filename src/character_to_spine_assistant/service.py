@@ -36,6 +36,8 @@ PARAMS = {"energy": {"label": "動作幅度", "min": 0.0, "max": 2.5, "default":
           "body": {"label": "身體彈性", "min": 0.0, "max": 2.5, "default": 1.0},
           "speed": {"label": "動畫速度", "min": 0.5, "max": 2.0, "default": 1.0}}
 BUSY = "這個專案正在執行另一個工作"
+NO_TOOLS = "這台電腦缺少可用的 Java 或 Skeleton Viewer"
+TOOLS_NEXT = "到「環境設定」按「下載並安裝 Viewer／Java」，裝好後再按「開啟 Viewer」"
 HISTORY = "assistant_history.json"  # 每個 Viewer 發佈版本對應的 motion_overrides（還原時參數跟著回去）
 # 與 install.ps1 相同的釘選值
 VIEWER_URL = "https://esotericsoftware.com/files/sv/skeletonViewer-3.8.99.jar"
@@ -709,8 +711,9 @@ def viewer_open(workdir):
     """開啟時會發佈 spine/、寫 Viewer 與參數紀錄：拿專案鎖，CLI／Agent 正在更新時不會發佈一半的輸出。"""
     with _lock(Path(workdir)):
         r = _open_viewer(Path(workdir))
-    return {**r, "message": r.get("detail") or ("Viewer 已開啟" if r["status"] == "PASS" else r["status"]),
-            **({"next": "到「環境」頁安裝 Skeleton Viewer 與 Java"} if r["status"] == "BLOCKED" else {})}
+    if r["status"] == "BLOCKED":  # 缺 Java／Viewer（核心的安裝指令留在 detail，進階紀錄看得到）
+        return {**r, "message": f"{NO_TOOLS}，無法開啟 Viewer", "next": TOOLS_NEXT}
+    return {**r, "message": r.get("detail") or ("Viewer 已開啟" if r["status"] == "PASS" else r["status"])}
 
 
 @_safe
@@ -972,6 +975,8 @@ PART_WORDS = {"head": "頭", "hair": "頭髮", "bang": "瀏海", "face": "臉", 
               "cape": "披風", "weapon": "武器", "staff": "法杖", "shadow": "影子"}
 _PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\)[^\s：；，。（）「」'\"]*")  # shortcut: 路徑含空白時只截到空白前；遇到再改
 _EXC = re.compile(r"\b(?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception)\b:?\s*")
+# 主畫面不放的工程資訊：命令列指令、安裝腳本、環境變數（C2S_…）、行程編號、鎖檔、Traceback、原始量測值（=0.1977、t=1.08s）
+_TECH = re.compile(r"(?i:c2s)|\.ps1|PID|\.lock|Traceback|=\s*-?\d*\.\d")
 _BUSY_RAW = re.compile(r"[^；。，]*正被另一個程序使用（([^）]*)）[^；。]*")  # 核心 exclusive() 的 ProjectBusy 訊息
 
 
@@ -994,11 +999,11 @@ def _code(code):
 
 
 def plain(text):
-    """主畫面的最後一道防線：去掉含命令列指令或 Traceback 的子句，路徑只留檔名，去掉例外名稱，檢查代號換成白話。"""
+    """主畫面的最後一道防線：專案被占用換成白話，路徑只留檔名，去掉含工程資訊（_TECH）的子句與例外名稱，檢查代號換成白話。"""
     text = _BUSY_RAW.sub(_busy, str(text or ""))
+    text = _PATH.sub(lambda m: Path(m.group(0).rstrip("\\/")).name or m.group(0), text)  # 先縮路徑：路徑裡的字不連帶刪掉子句
     clauses = re.split(r"(?<=[；。，\n])", text)
-    text = "".join(c for c in clauses if "c2s " not in c and "Traceback" not in c).rstrip("；，、 \n")
-    text = _PATH.sub(lambda m: Path(m.group(0).rstrip("\\/")).name or m.group(0), text)
+    text = "".join(c for c in clauses if not _TECH.search(c)).rstrip("；，、 \n")
     text = _EXC.sub("", text)
     for code, (_where, problem, _do) in CHECK_TEXT.items():
         text = _code(code).sub(problem, text)

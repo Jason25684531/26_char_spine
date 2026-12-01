@@ -49,7 +49,7 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 
 | 函式 | 回傳 |
 |---|---|
-| `viewer_open(workdir)` | viewer_bridge.open_viewer 的結果＋message |
+| `viewer_open(workdir)` | viewer_bridge.open_viewer 的結果＋message。缺 Java／Viewer（BLOCKED）時 `message`「這台電腦缺少可用的 Java 或 Skeleton Viewer，無法開啟 Viewer」、`next` 指向「環境設定」的「下載並安裝 Viewer／Java」，核心的安裝指令留在 `detail` |
 | `viewer_close(workdir)` | `{status, message, closed}` |
 | `viewer_status(workdir)` | `{status: "ok", running, pid, last_sync, reload}`（reload：執行中為 `"hot"`，否則 `"none"`） |
 
@@ -83,7 +83,7 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 
 | 名稱 | 用途 |
 |---|---|
-| `plain(text)` | 主畫面的最後一道防線：去掉含 `c2s ` 指令或 Traceback 的子句、路徑只留檔名、去掉例外類別名稱、檢查代號換成白話 |
+| `plain(text)` | 主畫面的最後一道防線：專案被占用的訊息換成白話；路徑只留檔名；去掉含 `c2s`、`.ps1`、`C2S_` 環境變數、`PID`、`.lock`、Traceback 或原始量測值（`=0.19`、`t=1.08s`）的子句；去掉例外類別名稱；檢查代號換成白話。UI 的主畫面文字都經過它，原文進「進階紀錄」 |
 | `explain_checks(checks, parts=())` | 品質檢查中 FAIL／BLOCKED 的項目 → `[{check, status, part, problem, action, text}]`；`text`＝「哪個部位：什麼問題。建議：怎麼做」，建議只指向介面上有的按鈕與滑桿（`CHECK_TEXT`） |
 | `part_label(name)` | `arm_l` → `左手臂（arm_l）`；認不出來原樣回傳 |
 | `UNEXPECTED`／`UNEXPECTED_NEXT` | 未預期錯誤的白話訊息；技術細節（`detail`）只進「進階紀錄」 |
