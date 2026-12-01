@@ -347,10 +347,6 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
         closed()
         yield "自己看得見的紋理合成", _texture(rgba, vis, fill)
 
-    def generative():
-        raise Unavailable("沒有安裝本機生成式補圖模型")
-        yield  # noqa: unreachable — 讓它是產生器
-
     def imported():
         if not imports:
             raise Unavailable("沒有匯入的外部候選（hq/import/<部件>*.png）")
@@ -378,8 +374,7 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
         gaps.append({"mask": m, "px": int(m.sum()), "bbox": _bbox(m), "baseline": [d["kind"] for d in base],
                      "result": "failed" if base else "kept", "source": "before", "candidate": "重建前的內容", "id": None})
     trail = []
-    for source, produce in (("seethrough", see), ("migan", migan), ("texture", texture), ("local_generative", generative),
-                            ("imported", imported)):
+    for source, produce in (("seethrough", see), ("migan", migan), ("texture", texture), ("imported", imported)):
         todo = [g for g in gaps if g["result"] == "failed"]
         if not todo:
             break

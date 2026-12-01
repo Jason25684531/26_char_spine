@@ -65,3 +65,15 @@ def test_absent_and_present_is_contradiction(synth, tmp_path):
     img = _variant(synth, tmp_path, lambda d: d.update(absent=["arm_r"]))
     code, out, _ = c2s("analyze", img, "--workdir", tmp_path / "w", cwd=tmp_path)
     assert code == 2 and "arm_r" in out
+
+
+def test_resaving_the_source_parts_file_without_changes_does_not_strand_the_project(synth, tmp_path):
+    """圖片旁的 parts.json 被重新存檔（內容整理後沒變）之後，analyze 要讓工作目錄的複本不比來源舊，prepare 才不會一直要求重新 analyze。"""
+    img = _variant(synth, tmp_path, lambda d: None)
+    wd = tmp_path / "w"
+    assert c2s("analyze", img, "--workdir", wd, cwd=tmp_path)[0] == 0
+    src = img.with_suffix(".parts.json")
+    src.write_text(src.read_text(encoding="utf-8") + "\n", encoding="utf-8")  # 只多一個換行，內容相同
+    assert c2s("analyze", img, "--workdir", wd, cwd=tmp_path)[0] == 0
+    code, out, err = c2s("prepare", "--workdir", wd, cwd=tmp_path)
+    assert json.loads(out).get("status") != "needs_input", out

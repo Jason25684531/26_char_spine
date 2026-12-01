@@ -75,11 +75,6 @@ def _max_error(samples, curve):
     return err
 
 
-def _error(seg, curve, kind):
-    """3.8 取樣（10 段折線、rotate 走最短路徑）與原 4.x 三次曲線的最大差。"""
-    return _max_error(_samples(seg, kind), curve)
-
-
 def _convert_timeline(keys, kind, where):
     """4.x 關鍵格 → 3.8 關鍵格，回傳 (關鍵格, 新增數, 最大誤差)。"""
     chans, out_names, tol = CHANNELS[kind], OUT_KEYS[kind], TOLERANCE[kind]

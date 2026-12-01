@@ -115,3 +115,15 @@ def test_cli_part_density_keeps_a_prop_region(workcopy):
     wd = workcopy("synth_b")
     assert cli.main(["mesh", "-w", str(wd), "--on", "--part", "flag=1.5"]) == 0
     assert mesh.status(wd)["parts"]["flag"]["type"] == "region"
+
+
+def test_mesh_repair_notice_survives_repeated_exports(workcopy, monkeypatch):
+    """「網格變形後露出沒有內容」的提醒不得隔一次輸出就消失。"""
+    from character_to_spine import exposure
+    wd = workcopy("synth_b")
+    gaps = {"body": {"px": 12, "bbox": [1, 2, 3, 4]}}
+    monkeypatch.setattr(exposure, "mesh_gaps", lambda _wd: gaps)
+    mesh.configure(wd, True, 2000)
+    for _ in range(3):
+        spine_exporter.export(wd)
+        assert load_json(wd / "rig.json").get("mesh_repair") == gaps

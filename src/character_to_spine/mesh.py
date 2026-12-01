@@ -597,8 +597,7 @@ def rebuild(workdir, settings):
             rig.setdefault("mesh_warnings", []).extend(
                 f"{n}：網格變形後露出 {g['px']} 像素沒有內容（原圖範圍 x={g['bbox'][0]} y={g['bbox'][1]} "
                 f"寬 {g['bbox'][2]} 高 {g['bbox'][3]}），需要補圖或降低這個部件的變形" for n, g in gaps.items())
-            if rig != old:
-                save_json(wd / "rig.json", rig)
+            save_json(wd / "rig.json", rig)  # 上面已存過沒有提醒的版本：這裡一定要存（內容相同時 save_json 自己不寫）
     return rig
 
 

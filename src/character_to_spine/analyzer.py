@@ -328,7 +328,8 @@ def analyze(image, workdir, parts_path=None, preset=None, composition=None, engi
             absent = [a for a in doc.get("absent", []) if preset != BUST or a not in LEGS]  # 半身 preset 本來就沒有腿
             save_json(wd / "parts.json", {"version": 1, "image": image.name, "preset": preset, "absent": absent,
                                           "motion_overrides": doc.get("motion_overrides", {}),
-                                          "source": str(found.resolve()), "parts": parts})
+                                          "source": str(found.resolve()), "parts": parts},
+                      force=True)  # prepare 用修改時間判斷複本是否比來源舊：內容相同也要重寫
     if unsupported:
         _invalidate(wd, unsupported)
         result.update(parts_file=str(found), parts=names, parts_errors=[], status="unsupported", reason=unsupported)
