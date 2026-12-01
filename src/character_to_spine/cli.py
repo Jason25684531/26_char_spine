@@ -10,8 +10,8 @@ from . import C2SError, NeedsInput, ProjectBusy, __version__, pipeline, project_
 from .analyzer import analyze
 from .doctor import doctor
 from .animation_builder import MOTIONS, build_animations, parse_motions
-from . import gen_repair, incremental
-from .image_processor import ENGINES, prepare
+from . import gen_repair, incremental, repair_log
+from .image_processor import ENGINES, prepare, restore_on_error
 from .preview import write_previews
 from .deliver import deliver
 from .exposure import expose
@@ -21,7 +21,7 @@ from .spine_exporter import export
 from .validator import validate
 
 
-READ_ONLY = {"validate", "check"}  # 不取專案鎖：別的工作進行中也能檢查
+READ_ONLY = {"check"}  # 不取專案鎖：別的工作進行中也能檢查。validate 會寫 validation_report.json，要取鎖
 REPORT_HINT = ("照 SKILL.md 第 4～7 步檢查 layer_preview.png、report/visual_check.png 後回報；"
                "回報整份使用使用者提問的語言（中文提問就用中文），檔名與部件名稱是英文也一樣。")
 
@@ -86,6 +86,7 @@ def _parser():
     s = cmd("refine", "逐格檢查動畫品質並自動修正動作幅度（最多 3 輪），結束時 export")
     s.add_argument("--motion", default="happy", type=_motions, help="idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
     s.add_argument("--spine-exe")
+    s.add_argument("--no-cache", action="store_true", help="重算露出圈時不讀也不寫 expose/cache/")
 
     cmd("validate", "檢查輸出內容並產生 validation_report.json")
     s = cmd("check", "唯讀品質檢查：不寫入工作目錄；給 --part／--motion 是快速驗證（不能當交付驗收）")
@@ -93,6 +94,19 @@ def _parser():
     s.add_argument("--motion", help="只看這些動畫（逗號分隔）")
     s.add_argument("--out", help="結果另存成這個 JSON 檔（必須在工作目錄外）")
     cmd("preview", "用內建算圖器輸出動畫預覽 GIF（不是 Spine 的算圖結果）")
+    s = cmd("repair-log", "自行修正的嘗試紀錄（repair_history.json）：add 記一次、allowed 問還能不能試、list 列出")
+    s.add_argument("action", choices=["add", "allowed", "list"])
+    s.add_argument("--key", help="要修的問題：<部件>:<根因>，例如 arm_l:mask")
+    s.add_argument("--strategy", help="這次用的方法，例如 parts_polygon、replace、shrink_motion")
+    s.add_argument("--input", help="這次輸入的雜湊（例如改過的 parts.json 或替換圖的 SHA-256）")
+    s.add_argument("--before", type=float, help="add：修之前的分數（越低越好，例如 c2s check 的問題數）")
+    s.add_argument("--after", type=float, help="add：修之後的分數")
+    s.add_argument("--seconds", type=float, help="add：這次花的秒數")
+    s.add_argument("--adopted", action="store_true", help="add：這次的結果有採用")
+    s.add_argument("--changes", default="", help="add：改了什麼")
+    s.add_argument("--new-issue", action="append", default=[], help="add：這次新出現的問題（可重複）")
+    s.add_argument("--max-attempts", type=int, default=3, help="allowed：同一個問題最多試幾次（預設 3）")
+    s.add_argument("--max-seconds", type=float, default=600, help="allowed：同一個問題最多花幾秒（預設 600）")
 
     sub.add_parser("doctor", help="檢查 Python、套件、Codex、image_gen、Spine 與 Skill 安裝位置")
     s = cmd("spine", "Spine Editor 橋接：import 匯入成新版本專案、open 開啟最新專案、sync 熱更新單一部件圖片")
@@ -108,6 +122,11 @@ def _parser():
     s = cmd("update", "只套用動畫參數：讀正式 parts.json 的 motion_overrides，沒受影響的階段沿用（只改速度約 1 秒）；不含品質修正與驗收")
     s.add_argument("--viewer", action="store_true", help="完成後同步到官方 Skeleton Viewer（沒開就開啟）")
     s.add_argument("--no-cache", action="store_true", help="動畫、露出圈、輸出全部重做")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--keep-workdir", dest="prefer", action="store_const", const="workdir",
+                   help="工作目錄有正式檔沒寫的參數（例如在 Assistant 調的）時：保留它們並寫進正式檔")
+    g.add_argument("--from-source", dest="prefer", action="store_const", const="source",
+                   help="工作目錄有正式檔沒寫的參數時：照正式檔，丟掉它們")
 
     s = cmd("run", "一次跑完整個流程", "required")
     s.add_argument("--motion", default="happy", type=_motions, help="idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
@@ -152,10 +171,11 @@ def _dispatch(a, wd):
             gen_repair.rollback(wd, a.rollback)
         replace = dict(r.split("=", 1) for r in a.replace)
         partial = replace and not gen and (wd / "expose" / "state.json").exists()  # 已裁過露出圈：只換指定部件，並接著輸出
-        out = prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
-        if partial:
-            out = {**out, **pipeline.expose_part(wd, list(replace), a.expand), "export": export(wd)}
-        return out
+        if not partial:
+            return prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
+        with restore_on_error(wd):  # 換圖、露出圈、輸出任何一步失敗：整個工作目錄回到開始前
+            out = prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
+            return {**out, **pipeline.expose_part(wd, list(replace), a.expand), "export": export(wd)}
     if a.command == "review":
         out = gen_repair.review(wd, a.part, a.verdict, a.note, a.by)
         prepare(wd)
@@ -171,13 +191,13 @@ def _dispatch(a, wd):
     if a.command == "expose":
         return expose(wd, cache=not a.no_cache)
     if a.command == "update":
-        out = incremental.update_from_source(wd, a.no_cache)
+        out = incremental.update_from_source(wd, a.no_cache, a.prefer)
         return {**out, "viewer": pipeline._open_viewer(wd)} if a.viewer else out
     if a.command == "export":
         out = export(wd, spine_exe=a.spine_exe)
         return {**out, "deliver": deliver(wd, a.to)} if a.to else out
     if a.command == "refine":
-        return refine(wd, a.motion, a.spine_exe)
+        return refine(wd, a.motion, a.spine_exe, cache=not a.no_cache)
     if a.command == "validate":
         return validate(wd)
     if a.command == "check":
@@ -187,6 +207,9 @@ def _dispatch(a, wd):
         if a.out:
             save_json(a.out, out)
         return out
+    if a.command == "repair-log":
+        return repair_log.command(wd, a.action, a.key, a.strategy, a.input, a.before, a.after, a.seconds, a.adopted,
+                                  a.changes, a.new_issue, a.max_attempts, a.max_seconds)
     if a.command == "preview":
         return {"status": "ok", "previews": write_previews(wd)}
     if a.command == "spine":

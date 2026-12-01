@@ -496,10 +496,40 @@ def prepare(workdir, only=None, replace=None, generated=None, reference=None, st
         return _prepare(workdir, only, replace, generated, reference, strategy, engine, references)
 
 
+def _put_back(files, saved):
+    """files() 列出的檔案回到 saved 的內容：多出來的刪掉、改過或被刪的寫回。"""
+    for p in files():
+        if p not in saved:
+            p.unlink()
+    for p, data in saved.items():
+        if not p.is_file() or p.read_bytes() != data:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+
+
+@contextmanager
+def restore_on_error(wd):
+    """局部替換不論在哪一步、因為什麼失敗，工作目錄（與圖片旁的 overrides/）都回到開始前的樣子，一個檔案都不差。
+    shortcut: 圖片旁的 overrides/ 由同一張圖的工作目錄共用，另一個工作目錄同時寫入又遇到這裡失敗時會被蓋回；要並行時改成整段持有 overrides 鎖。"""
+    wd = Path(wd)
+    odir = overrides_dir(wd, load_json(wd / "parts.json"))
+    roots = [wd] + ([] if odir.resolve().is_relative_to(wd.resolve()) else [odir])
+
+    def files():
+        return [p for r in roots if r.is_dir() for p in r.rglob("*") if p.is_file()]
+    saved = {p: p.read_bytes() for p in files()}
+    try:
+        yield
+    except BaseException:
+        _put_back(files, saved)
+        raise
+
+
 @contextmanager
 def _only_these(wd, names):
     """局部替換（設計 D4）：部件之間互相遮擋，切圖照樣全部重算，但其他部件的圖層、遮罩、補圖遮罩、生成輸入、
-    metadata 紀錄與露出圈狀態放回原樣（prepare 會把它們重寫成整個被遮區都補上的草稿）。"""
+    metadata 紀錄與露出圈狀態放回原樣（prepare 會把它們重寫成整個被遮區都補上的草稿）。
+    失敗時不寫回任何東西：呼叫端（restore_on_error）把整個工作目錄還原。"""
     meta, state_path = load_json(wd / "metadata.json"), wd / "expose" / "state.json"
     state = load_json(state_path)
     others = [e["name"] for e in meta["parts"] if e["name"] not in names]
@@ -509,22 +539,14 @@ def _only_these(wd, names):
                                             *(wd / "masks").glob(f"{n}.*.png"), *(wd / "gen_inputs").glob(f"{n}.png"),
                                             *(wd / "gen_inputs").glob(f"{n}_local.*")) if p.is_file()]
     saved = {p: p.read_bytes() for p in files()}
-    try:
-        yield
-    finally:
-        for p in files():
-            if p not in saved:
-                p.unlink()
-        for p, data in saved.items():
-            if not p.is_file() or p.read_bytes() != data:
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(data)
-        new, old = load_json(wd / "metadata.json"), {e["name"]: e for e in meta["parts"]}
-        new["parts"] = [old.get(e["name"], e) if e["name"] in others else e for e in new["parts"]]
-        if "exposure_scope" in meta:
-            new["exposure_scope"] = meta["exposure_scope"]
-        save_json(wd / "metadata.json", new)
-        save_json(state_path, {k: v for k, v in state.items() if k.rsplit(".", 1)[0] not in names})
+    yield
+    _put_back(files, saved)
+    new, old = load_json(wd / "metadata.json"), {e["name"]: e for e in meta["parts"]}
+    new["parts"] = [old.get(e["name"], e) if e["name"] in others else e for e in new["parts"]]
+    if "exposure_scope" in meta:
+        new["exposure_scope"] = meta["exposure_scope"]
+    save_json(wd / "metadata.json", new)
+    save_json(state_path, {k: v for k, v in state.items() if k.rsplit(".", 1)[0] not in names})
 
 
 def _prepare(workdir, only=None, replace=None, generated=None, reference=None, strategy=None, engine="auto", references=()):

@@ -133,6 +133,32 @@ def test_image_that_can_never_be_placed_fails_before_cutting(workcopy, monkeypat
     assert {p: p.read_bytes() for p in wd.rglob("*") if p.is_file()} == before
 
 
+def _all_files(wd):
+    return {p.relative_to(wd).as_posix(): _sha(p) for p in wd.rglob("*") if p.is_file()}
+
+
+def test_failed_replace_leaves_the_workdir_exactly_as_it_was(workcopy, monkeypatch, tmp_path, capsys):
+    """審查重現：比畫布小、尺寸卻不對的替換圖通過事前檢查，拆圖後才失敗；舊流程已刪掉 expose/state.json 與報告，
+    _only_these 失敗時仍寫回少了被替換部件的狀態，下一次 expose 拿已裁過的圖層蓋掉完整草稿。之後的步驟失敗也一樣要整個還原。"""
+    from character_to_spine import pipeline
+    monkeypatch.chdir(tmp_path)
+    wd = workcopy("synth_a")
+    assert (wd / "validation_report.json").exists() and (wd / "quality" / "quality_report.json").exists()
+    e = next(p for p in load_json(wd / "metadata.json")["parts"] if p["name"] == "body")
+    Image.new("RGBA", (e["w"] + 1, e["h"]), (255, 0, 0, 255)).save(tmp_path / "wrong.png")
+    before = _all_files(wd)
+    assert cli.main(["prepare", "-w", str(wd), "--replace", f"body={tmp_path / 'wrong.png'}"]) == 1
+    assert "無法定位" in capsys.readouterr().err
+    (wd / "c2s_error.log").unlink()  # 失敗的診斷紀錄是唯一允許多出來的檔案
+    assert _all_files(wd) == before
+
+    monkeypatch.setattr(pipeline, "expose_part", lambda *a: (_ for _ in ()).throw(RuntimeError("中途失敗")))
+    assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={_green(wd, tmp_path / 'g.png')}"]) == 1
+    capsys.readouterr()
+    (wd / "c2s_error.log").unlink()
+    assert _all_files(wd) == before
+
+
 def test_replacing_a_part_the_rig_does_not_have_yet_rebuilds_the_rig(tmp_path, monkeypatch):
     from character_to_spine import pipeline, save_json
     save_json(tmp_path / "rig.json", {"preset": "p", "bones": [], "attachments": {}})

@@ -102,6 +102,36 @@ def test_refuses_to_overwrite_a_folder_it_did_not_make(workcopy, tmp_path):
     assert (mine / "重要.txt").exists()
 
 
+def test_redelivering_keeps_the_artists_own_files(workcopy, tmp_path):
+    """審查情境：美術把 .spine 專案存在交付資料夾裡，再匯出一次就被整個資料夾刪掉。
+    現在只移除上一次交付放進去的檔案（摘要的檔案清單），其他檔案不動，並在結果裡說明。"""
+    wd = workcopy("synth_a")
+    out = tmp_path / "交付"
+    deliver(wd, out)
+    (out / "hero.spine").write_bytes(b"artist project")
+    (out / "notes").mkdir()
+    (out / "notes" / "待辦.txt").write_text("x", encoding="utf-8")
+    (out / "spine" / "character9.png").write_bytes(b"old page")  # 假裝上一次交付有這頁：列進摘要的檔案清單
+    with open(out / SUMMARY, "a", encoding="utf-8") as f:
+        f.write("- spine/character9.png\n")
+    r = deliver(wd, out)
+    assert (out / "hero.spine").read_bytes() == b"artist project" and (out / "notes" / "待辦.txt").exists()
+    assert not (out / "spine" / "character9.png").exists()  # 上一次交付放的、這次沒有的：移除
+    assert r["kept"] == ["hero.spine", "notes/待辦.txt"] and "hero.spine" in r["message"], r
+    assert set(r["files"]) == set(_files(out)) - {"hero.spine", "notes/待辦.txt"}
+
+
+def test_pages_the_atlas_no_longer_names_are_removed_and_not_delivered(workcopy, tmp_path):
+    """頁數變少時 export 沒刪舊的 character2.png，deliver 又照檔名複製所有 character*.png：舊貼圖頁跟著交付。"""
+    from character_to_spine.spine_exporter import export
+    wd = workcopy("synth_a")
+    stale = wd / "spine" / "character2.png"
+    shutil.copyfile(wd / "spine" / "character.png", stale)
+    assert "spine/character2.png" not in deliver(wd, tmp_path / "a")["files"]  # 頁面清單取自 Atlas
+    export(wd)
+    assert not stale.exists()
+
+
 @pytest.mark.skipif(not V150.is_dir(), reason="沒有 v1.5.0 的驗收輸出")
 def test_v150_workdir_copy_delivers_and_viewer_accepts_it(tmp_path):
     wd = tmp_path / "01_magician"

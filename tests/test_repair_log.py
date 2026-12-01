@@ -53,3 +53,32 @@ def test_resume_skips_finished_repairs(tmp_path):
     again = repair_log.load_defects(tmp_path)
     assert [j["part"] for j in repair_log.jobs(again)] == ["hair"]
     assert again[0]["status"] == "unresolved" and "best.png" in again[0]["evidence"]
+
+
+def test_cli_records_attempts_refuses_useless_retries_and_keeps_a_budget(tmp_path, monkeypatch, capsys):
+    """Skill 的「自己檢查並修正」流程經由 c2s repair-log 使用這份紀錄：每次嘗試都記下，同方法同輸入沒採用過就不再試，
+    同一個問題有次數與時間預算，紀錄存在工作目錄（中斷後接續）。"""
+    import json
+    from character_to_spine import cli
+    monkeypatch.chdir(tmp_path)
+    wd = tmp_path / "w"
+    wd.mkdir()
+
+    def c2s(*args):
+        code = cli.main(["repair-log", "-w", str(wd), *args])
+        return code, json.loads(capsys.readouterr().out or "{}")
+    ask = lambda inp: c2s("allowed", "--key", "arm_l:mask", "--strategy", "parts_polygon", "--input", inp, "--max-attempts", "2")[1]
+    assert ask("h1")["allowed"]
+    assert c2s("add", "--key", "arm_l:mask", "--strategy", "parts_polygon", "--input", "h1", "--before", "5", "--after", "6",
+               "--seconds", "30", "--changes", "arm_l 多邊形往外 4 px", "--new-issue", "seam:arm_l+body")[0] == 0
+    no = ask("h1")
+    assert not no["allowed"] and "同一份輸入" in no["reason"] and no["attempts_left"] == 1
+    assert ask("h2")["allowed"]
+    c2s("add", "--key", "arm_l:mask", "--strategy", "parts_polygon", "--input", "h2", "--before", "5", "--after", "2",
+        "--seconds", "40", "--adopted")
+    no = ask("h3")
+    assert not no["allowed"] and "次數用完" in no["reason"] and no["best"]["input"] == "h2"
+    listed = c2s("list", "--key", "arm_l:mask")[1]
+    assert [a["input"] for a in listed["attempts"]] == ["h1", "h2"] and listed["attempts"][0]["new_issues"] == ["seam:arm_l+body"]
+    assert c2s("add", "--key", "arm_l:mask")[0] == 1  # 缺欄位：不記
+    assert len(c2s("list")[1]["attempts"]) == 2

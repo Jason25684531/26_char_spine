@@ -123,7 +123,7 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
         stage("rig", "rig.json", lambda: build_rig(wd, preset))
         stage("animate", "animations.json", lambda: build_animations(wd, motion))
         stage("expose", "expose/state.json", lambda: expose(wd, cache=not no_cache))  # 被遮區只留動畫會露出的那一圈
-        stage("refine", "quality/quality_report.json", lambda: refine(wd, motion, spine_exe))  # 品質檢查與自我修正，結束時 export
+        stage("refine", "quality/quality_report.json", lambda: refine(wd, motion, spine_exe, cache=not no_cache))  # 品質檢查與自我修正，結束時 export
         stage("validate", "validation_report.json", lambda: validate(wd))
         stage("preview", "preview", lambda: write_previews(wd))
         stage("report", "report/visual_check.png", lambda: str(report(wd)))  # 修補優先順序、三格對照、視覺驗收總覽

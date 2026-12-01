@@ -150,7 +150,8 @@ def _grown(f, name, k):
     (y, x), r = f["box"][name], k // 2
     box = (slice(max(0, y.start - r), min(a.shape[0], y.stop + r)), slice(max(0, x.start - r), min(a.shape[1], x.stop + r)))
     out = np.zeros(a.shape, bool)
-    out[box] = cv2.dilate((a[box] > 0.5).astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool)
+    if a[box].size:  # 部件整個移出畫面右邊或下面時範圍是空的：膨脹不到任何像素（OpenCV 不收空陣列）
+        out[box] = cv2.dilate((a[box] > 0.5).astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool)
     return out, box
 
 
@@ -585,21 +586,22 @@ def _worst(worst):
     return {f"{k}:{s}": w for (k, s), w in sorted(worst.items())}
 
 
-def _sync_exposure(wd):
+def _sync_exposure(wd, cache=True):
     """圖層是照別的動畫裁的（指紋不同）就重算露出圈。還沒跑過 expose 的工作目錄不動。"""
     if (wd / "expose" / "state.json").exists() and load_json(wd / "metadata.json").get("exposure_scope") != scope_fingerprint(wd):
-        expose(wd)
+        expose(wd, cache=cache)
 
 
-def refine(workdir, motion="happy", spine_exe=None):
-    """自我修正迴圈。結束時 export 一次（含 Spine CLI 匯入）並寫出 quality/quality_report.json。"""
+def refine(workdir, motion="happy", spine_exe=None, cache=True):
+    """自我修正迴圈。結束時 export 一次（含 Spine CLI 匯入）並寫出 quality/quality_report.json。
+    cache=False：重算露出圈時不讀也不寫 expose/cache/（c2s run --no-cache）。"""
     wd = Path(workdir)
     qdir = wd / "quality"
     shutil.rmtree(qdir, ignore_errors=True)
     tuning = {}  # 每次從 1 開始，重跑結果相同
     save_json(wd / "tuning.json", tuning)
     build_animations(wd, motion)
-    _sync_exposure(wd)  # 上一輪留下的圖層可能是照縮小過的動作裁的：先照完整幅度重算，量測才不會把裁掉的地方當成破洞
+    _sync_exposure(wd, cache)  # 上一輪留下的圖層可能是照縮小過的動作裁的：先照完整幅度重算，量測才不會把裁掉的地方當成破洞
     ctx = _context(wd)
     _prepare_context(ctx, build_skeleton(wd))
     rounds, best = [], None
@@ -654,7 +656,7 @@ def refine(workdir, motion="happy", spine_exe=None):
 
     save_json(wd / "tuning.json", best["tuning"])  # 採用最佳那一輪（含回升）
     build_animations(wd, motion)
-    _sync_exposure(wd)  # 動作為了別的異常被調整過：露出圈要對最後的動畫重算
+    _sync_exposure(wd, cache)  # 動作為了別的異常被調整過：露出圈要對最後的動畫重算
     final = best["anomalies"]
     if any(g["kept"] for g in regrow):  # 回升後的異常影格另存，供 Agent 檢視
         skel = build_skeleton(wd)

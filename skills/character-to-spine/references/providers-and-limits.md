@@ -19,7 +19,7 @@
 
 ## 專案鎖
 
-同一個角色同時只能有一個寫入者：`c2s` 的寫入指令、Assistant 與經由 `c2s` 操作的 Agent 共用 `<工作目錄>/.c2s.lock`。被擋下的一方回報 BLOCKED、結束碼 4，不寫任何檔案。`c2s check` 與 `c2s validate`、`c2s viewer validate` 是唯讀的，不需要鎖。不同角色互不影響。鎖由作業系統管理，程式結束就釋放：不要手動刪除鎖檔。
+同一個角色同時只能有一個寫入者：`c2s` 的寫入指令、Assistant 與經由 `c2s` 操作的 Agent 共用 `<工作目錄>/.c2s.lock`。被擋下的一方回報 BLOCKED、結束碼 4，不寫任何檔案。`c2s check` 與 `c2s viewer validate` 是唯讀的，不需要鎖；`c2s validate` 會改寫 `validation_report.json`，跟寫入指令一樣要取鎖。不同角色互不影響。鎖由作業系統管理，程式結束就釋放：不要手動刪除鎖檔。
 
 ## 做不到的事（照實告訴使用者）
 

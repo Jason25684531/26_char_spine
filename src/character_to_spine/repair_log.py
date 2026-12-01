@@ -78,6 +78,28 @@ def best(history, key):
     return min(mine, key=lambda a: a["after"]) if mine else None
 
 
+def command(wd, action, key=None, strategy=None, input_hash=None, before=None, after=None, seconds=None, adopted=False,
+            changes="", new_issues=(), max_attempts=3, max_seconds=600):
+    """c2s repair-log：add 記一次嘗試；allowed 問這個方法用這份輸入還能不能試（失敗紀錄與預算）；list 列出紀錄（中斷後接續用）。"""
+    history = load_history(wd)
+    if action == "list":
+        return {"status": "ok", "attempts": [h for h in history if key in (None, h["key"])], "best": best(history, key) if key else None}
+    need = {"--key": key, "--strategy": strategy, "--input": input_hash,
+            **({"--before": before, "--after": after, "--seconds": seconds} if action == "add" else {})}
+    missing = [k for k, v in need.items() if v is None]
+    if missing:
+        raise C2SError(f"c2s repair-log {action} 需要 {'、'.join(missing)}")
+    if action == "add":
+        history = record(wd, key, strategy, input_hash, before, after, seconds, adopted, changes, new_issues)
+        return {"status": "ok", "recorded": history[-1], "attempts": sum(h["key"] == key for h in history)}
+    left, secs = budget_left(history, key, max_attempts, max_seconds)
+    reason = ("這個方法用同一份輸入試過、沒有採用，換方法或換輸入" if failed_before(history, key, strategy, input_hash)
+              else f"這個問題已經試了 {max_attempts} 次，次數用完" if left <= 0
+              else f"這個問題已經用掉 {max_seconds} 秒，時間用完" if secs <= 0 else None)
+    return {"status": "ok", "allowed": reason is None, "reason": reason, "attempts_left": max(0, left),
+            "seconds_left": max(0, round(secs, 2)), "best": best(history, key)}
+
+
 def close(defects, job, status, evidence=None):
     """把一次修復涵蓋的缺陷標成 fixed 或 unresolved（預算用完仍在：保留證據，不算修好）。"""
     for d in defects:

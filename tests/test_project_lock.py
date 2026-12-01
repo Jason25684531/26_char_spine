@@ -105,14 +105,19 @@ def test_different_projects_do_not_block_each_other(workcopy, tmp_path, monkeypa
 
 
 def test_read_only_commands_run_while_locked(workcopy, tmp_path, monkeypatch, capsys):
+    """c2s check 唯讀，不需要鎖。c2s validate 會寫 validation_report.json、刪 c2s_error.log，所以要取鎖
+    （以前列在唯讀指令裡，會在別人寫入時改檔案）：被擋下時一個檔案都不動。"""
     monkeypatch.chdir(tmp_path)
     wd = workcopy("synth_a")
     p = _holder(CORE, wd)
     try:
         capsys.readouterr()
-        assert cli.main(["validate", "-w", str(wd)]) in (0, 1)
+        assert cli.main(["check", "-w", str(wd), "--part", "arm_l"]) in (0, 1)
         assert "正被另一個程序使用" not in capsys.readouterr().out
         assert "正被另一個程序使用" not in service.check(wd)["message"]
+        before = _tree(wd)
+        assert cli.main(["validate", "-w", str(wd)]) == 4
+        assert _tree(wd) == before
     finally:
         _stop(p)
 
