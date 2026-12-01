@@ -711,7 +711,7 @@ def main(argv=None):
         pump(0.3)
         rec["log_shot"] = shot(win, "quality_check_log.png")
         win.btnLog.setChecked(False)
-        check(res in ("成功", "失敗", "無法執行") and text and not rec["command_line_text"], f"{res} {rec['command_line_text']}")
+        check(res in ("成功", "失敗", "無法執行", "完成，但有提醒") and text and not rec["command_line_text"], f"{res} {rec['command_line_text']}")
         return rec
 
     def s_part():
