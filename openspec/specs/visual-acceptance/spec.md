@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change animation-liveliness. Update Purpose after archive.
+為每個角色輸出一張標示為 Python Simulation Preview 的視覺驗收圖（`report/visual_check.png`），包含 Idle 與 Happy 的關鍵影格、接觸點標示與拆圖重組對照，供人快速目視檢查拆圖與動作是否合理。
 
 ## Requirements
 

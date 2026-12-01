@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change skill-v1-5-1-desktop-assistant. Update Purpose after archive.
+提供不需系統管理員權限、可選安裝路徑的 `Character-to-Spine-Assistant-v1.5.1-Setup.exe`，安裝 Assistant 與共用核心；Skeleton Viewer、Java、See-through 與補圖模型不隨包散布，改由使用者同意後下載核對或指定既有路徑，解除安裝不動使用者專案，並附繁體中文使用說明。
 
 ## Requirements
 

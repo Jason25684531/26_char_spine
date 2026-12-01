@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change skill-v1-5-1-desktop-assistant. Update Purpose after archive.
+提供 Windows 桌面視窗 Character-to-Spine Assistant，讓不用命令列的使用者匯入角色圖、一鍵生成、調整動畫參數後批次套用並同步官方 Viewer、局部補圖、還原與匯出；所有處理都呼叫與 CLI 相同的共用核心，耗時工作在背景執行且可取消，並保護專案與歷史輸出。
 
 ## Requirements
 

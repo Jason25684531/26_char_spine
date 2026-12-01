@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change skill-v1-5-0-spine38-viewer. Update Purpose after archive.
+改為輸出 Spine 3.8.99 時，先凍結 v1.4.1 基準，再以官方 3.8 runtime 逐格取樣每個角色每段動畫並與基準比對骨頭變換與算圖結果，把問題分成既有、新增、已修正、尚未解決四類，新增且未修正為 0 才算 Zero New Regression；既有素材不重做。
 
 ## Requirements
 

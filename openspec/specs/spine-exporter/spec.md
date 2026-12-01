@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change character-to-spine-mvp. Update Purpose after archive.
+把骨架與動畫輸出成 Spine 3.8.99 的 `spine/character.json` 與圖片（唯一的正式輸出格式），bezier 曲線依 3.8 規則精確換算或細分、不退化為線性；有完整版 Spine CLI 時建立 `.spine` 並往返比對，沒有則記 BLOCKED；另提供標明為 Python Simulation Preview 的預覽 GIF。
 
 ## Requirements
 

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change skill-v1-5-0-spine38-viewer. Update Purpose after archive.
+由 `spine/images/` 的分層 PNG 產生 Spine 3.8 可讀的 `character.atlas` 與貼圖頁，每個附件對應同名 region；打包時不旋轉、裁切、位移或改色並在部件間加間距與外擴防滲色，讓官方 Skeleton Viewer 在含中文與空白的 Windows 路徑下也能直接載入角色。
 
 ## Requirements
 

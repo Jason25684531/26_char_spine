@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change character-to-spine-mvp. Update Purpose after archive.
+依骨架與部件設定產生 Idle、Happy（及選用的 Walk、Shake）的稀疏骨頭關鍵影格並寫入 `animations.json`；幅度依角色高度、肢體所在側與部件的 `motion`、`role` 調整，結果是可在 Spine 繼續編輯的骨架動畫而不是逐幀影片。
 
 ## Requirements
 
@@ -18,7 +18,7 @@ TBD - created by archiving change character-to-spine-mvp. Update Purpose after a
 - **THEN** 兩者的值相同，動畫可以循環播放
 
 ### Requirement: 關鍵影格可在 Spine 編輯
-每條 timeline 的關鍵影格 MUST 是稀疏的姿勢關鍵格，並使用 Spine 4.x 的曲線格式；系統 MUST NOT 以逐幀取樣或影片代替骨架動畫。
+每條 timeline 的關鍵影格 MUST 是稀疏的姿勢關鍵格，並以絕對座標的 bezier 曲線記錄於 `animations.json`（匯出時依 spine-exporter 轉成 Spine 3.8 曲線）；系統 MUST NOT 以逐幀取樣或影片代替骨架動畫。
 
 #### Scenario: 關鍵影格數量
 - **WHEN** 檢查 `happy` 的任一條 timeline

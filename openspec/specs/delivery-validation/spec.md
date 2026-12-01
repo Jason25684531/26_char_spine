@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change character-to-spine-mvp. Update Purpose after archive.
+`c2s validate` 檢查實際輸出（骨架階層、插槽與附件、圖片引用與尺寸、動畫結構、初始姿勢算圖、人工修補、Spine 匯入與往返）並寫出 `validation_report.json`，每項狀態只能是 PASS、FAIL、BLOCKED、NOT_TESTED；並規定兩組真實角色的通用性驗收與從實際輸出組出交付目錄。
 
 ## Requirements
 

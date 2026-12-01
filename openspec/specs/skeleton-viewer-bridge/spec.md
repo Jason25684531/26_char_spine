@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change skill-v1-5-0-spine38-viewer. Update Purpose after archive.
+自動找到 Java 與經版本及 SHA-256 核對的官方 Skeleton Viewer 3.8.99 並直接開啟角色；同步時先在暫存位置產生並驗證 JSON、Atlas 與貼圖頁，再以原子替換發佈（JSON 最後）、失敗自動回復上一版，只有 Viewer 行程未重啟且畫面確實改變才記為熱更新成功。
 
 ## Requirements
 

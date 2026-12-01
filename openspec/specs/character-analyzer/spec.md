@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change character-to-spine-mvp. Update Purpose after archive.
+讀入 PNG／JPG 角色圖，在工作目錄建立 RGBA 工作複本與 `analysis.json`，並檢查作為部件語意唯一輸入的 `parts.json`（名稱、多邊形或遮罩、z 順序）；缺少必要部件時停在分析階段並列出接續步驟，不以猜測的範圍代替，也不修改原圖。
 
 ## Requirements
 

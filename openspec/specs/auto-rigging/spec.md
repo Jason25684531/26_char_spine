@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change character-to-spine-mvp. Update Purpose after archive.
+依 preset（如 `humanoid-chibi`）與 `metadata.json`，從部件的 pivot 與圖層資料推算人形骨架，額外部件各自成為骨頭、插槽依 z 由後到前排列；必要部件的圖層不齊時拒絕綁定並列出缺少的部件與補齊方式，程式不含任何角色專屬座標。
 
 ## Requirements
 

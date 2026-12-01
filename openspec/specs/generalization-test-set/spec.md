@@ -1,7 +1,7 @@
 # generalization-test-set Specification
 
 ## Purpose
-TBD - created by archiving change character-generalization. Update Purpose after archive.
+以 `examples/generalization/manifest.json` 定義固定的五類泛化測試集（正面 Q 版、3/4 側面、手持道具、複雜遮擋、不同身形或非人形），排除參與過開發的角色、在第一次執行前凍結成功標準、素材不足時標 BLOCKED，且不把使用者圖片傳到外部服務。
 
 ## Requirements
 

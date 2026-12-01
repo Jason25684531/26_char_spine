@@ -1,7 +1,7 @@
 # repair-risk Specification
 
 ## Purpose
-TBD - created by archiving change quality-hardening. Update Purpose after archive.
+在 prepare 階段以實測值（`hidden_ratio`、`holdout_error`、`contour_hidden`）判定每個被遮擋部件的補圖是否可靠並輸出補圖遮罩；不可靠且在動畫中露出超過門檻的部件改標 `needs_manual` 並列入 `repair_tasks.md`，不宣稱補圖成功。
 
 ## Requirements
 

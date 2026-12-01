@@ -1,7 +1,7 @@
 # scope-handling Specification
 
 ## Purpose
-TBD - created by archiving change character-generalization. Update Purpose after archive.
+讓 `parts.json` 以 `unsupported` 宣告整張圖超出支援範圍（`c2s` 以結束碼 3 結束、不產生骨架與動畫），或以 `absent` 宣告看不到的必要部件（不建骨頭與動畫、其餘照常並列為可選補畫）；沒有這兩個欄位的既有角色輸出不變，Skill 文件說明何時使用。
 ## Requirements
 ### Requirement: 宣告超出支援範圍
 `parts.json` SHALL 接受頂層欄位 `unsupported`（非空字串，說明原因）。出現時，`c2s analyze` 與 `c2s run` MUST 以狀態 `unsupported`、結束碼 3 結束，把原因寫入 `analysis.json` 與 `validation_report.json`，且 MUST NOT 產生骨架、動畫或 Spine JSON。

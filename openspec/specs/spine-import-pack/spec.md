@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change animation-liveliness. Update Purpose after archive.
+交付目錄中每個角色的 Spine 專案資料夾附一份匯入說明（`skeleton.spine` 版本字串、本機 Spine 版本、檔案 SHA-256、圖形介面與 CLI 匯入步驟、匯入後驗收清單），讓人能在完整版 Spine 中自行匯入；沒有完整版時標明 `.spine` 驗收為 BLOCKED。
 
 ## Requirements
 
