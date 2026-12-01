@@ -20,7 +20,7 @@ RECORD = "incremental.json"
 STAGES = ("animate", "expose", "export")
 VERSION = {"animate": "1", "expose": exposure.ALGO, "export": "1"}  # 各階段的演算法版本；程式本身改了另由 CODE_ID 涵蓋
 # 露出範圍會讀（也會改寫）的檔案。expose/cache/ 是它自己的快取，內容由這些推得，不列入
-EXPOSE_FILES = ("rig.json", "metadata.json", "source_rgba.png", "layers", "masks", "repair_masks", "expose/draft", "expose/state.json",
+EXPOSE_FILES = ("metadata.json", "source_rgba.png", "layers", "masks", "repair_masks", "expose/draft", "expose/state.json",
                 "seethrough_candidates", "gen_inputs")
 LABELS = {"animate": "重算動畫", "expose": "重算露出範圍", "export": "輸出 Spine 3.8"}
 # 缺陷的根因 → 修復時要重做的最小階段（設計 D10，incremental-repair）。layer＝只改寫那個部件的圖層（prepare --replace）；
@@ -65,21 +65,32 @@ def _environment(wd):
             hashlib.sha256(run.read_bytes()).hexdigest() if run.exists() else None]
 
 
+def _rigid(wd):
+    """骨架去掉網格的雜湊：網格在 expose 之後、輸出之前才重建（mesh.rebuild），不是 animate／expose 的輸入。"""
+    p = Path(wd) / "rig.json"
+    if not p.exists():
+        return None
+    rig = load_json(p)
+    return _json({**{k: v for k, v in rig.items() if k not in ("mesh_warnings", "mesh_repair")},
+                  "attachments": {n: {k: v for k, v in a.items() if k != "mesh"} for n, a in rig["attachments"].items()}})
+
+
 def _components(wd, stage, motions, anims=None):
     """階段的輸入成分 {名稱: 雜湊}。anims：預估的 animations.json 內容（plan 在 animate 之前用）；None＝讀檔。"""
     out = {"version": VERSION[stage], "code": exposure.CODE_ID}
     parts = load_json(wd / "parts.json") if (wd / "parts.json").exists() else {}
     if stage == "animate":
-        out.update(motions=motions, inputs=_files(wd, ["rig.json", "tuning.json", "animations.json"]),
+        out.update(motions=motions, rig=_rigid(wd), inputs=_files(wd, ["tuning.json", "animations.json"]),
                    overrides=_json(parts.get("motion_overrides", {})))
     elif stage == "expose":
-        out.update(pose=_json(exposure.pose_animations(wd, anims)), files=_files(wd, EXPOSE_FILES),
-                   parts=_json({k: v for k, v in parts.items() if k != "motion_overrides"}), environment=_json(_environment(wd)))
+        out.update(pose=_json(exposure.pose_animations(wd, anims)), rig=_rigid(wd), files=_files(wd, EXPOSE_FILES),
+                   parts=_json({k: v for k, v in parts.items() if k not in ("motion_overrides", "mesh")}),
+                   environment=_json(_environment(wd)))
     else:  # export：讀的與寫出的檔案
         spine = wd / "spine"
         pages = sorted(f"spine/{p.name}" for p in spine.glob("character*.png") if re.fullmatch(r"character\d*\.png", p.name))
         out.update(animations=_json(anims if anims is not None else load_json(wd / "animations.json")),
-                   inputs=_files(wd, ["rig.json", "layers"]),
+                   inputs=_files(wd, ["rig.json", "layers"]), mesh=_json(parts.get("mesh")),
                    outputs=_files(wd, ["spine/character.json", "spine/character.atlas", "spine/images", *pages]))
     return out
 

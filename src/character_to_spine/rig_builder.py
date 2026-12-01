@@ -189,9 +189,5 @@ def build_rig(workdir, preset=None):
            "roles": roles,
            "motion": {n: e.get("motion", 1.0) for n, e in parts.items()},
            "contacts": _contacts(wd, meta, parts, world), "soles": soles}
-    settings = load_json(wd / "parts.json").get("mesh") if (wd / "parts.json").exists() else None
-    if settings and settings.get("enabled"):  # Mesh 停用時不經過 mesh 模組
-        from . import mesh
-        mesh.attach(wd, rig, settings)
     save_json(wd / "rig.json", rig)
     return {"status": "ok", "bones": [b["name"] for b in bones], "slots": [s["name"] for s in slots]}

@@ -111,6 +111,21 @@ def _unsafe(*paths):
             "請把圖片移到名稱單純的資料夾後重試") if bad else None
 
 
+def _run_tree(cmd, input=None, timeout=None, capture_output=True, **k):
+    """subprocess.run，但逾時時結束整棵行程樹：npm 安裝的 CLI 是 .cmd，只結束 cmd.exe 的話真正的子行程還握著輸出管線，
+    run 要等它自己結束才回來（實測等待上限 2 秒、12 秒後才回）。
+    shortcut: 只有 Windows 結束整棵樹（taskkill /T）；其他平台只結束直接的子行程，要支援時改用行程群組。"""
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **k) as p:
+        try:
+            out, err = p.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if sys.platform == "win32":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, **NO_WINDOW)
+            p.kill()
+            raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
 def _call(agent, exe, prompt, timeout, run, image=None, model=None):
     """回傳 (標準輸出, 錯誤說明, 給進階紀錄的細節)；逾時丟 _Timeout（逾時不自動重試，交給使用者決定）。
     送圖的唯一出口：使用者沒有同意交給這個 Agent 就不送（呼叫者忘了檢查也一樣）。
@@ -122,9 +137,12 @@ def _call(agent, exe, prompt, timeout, run, image=None, model=None):
             copy = Path(cwd) / Path(image).name
             shutil.copyfile(image, copy)
             prompt, image = prompt.replace(str(image), str(copy)), copy
+        if agent != "claude" and UNSAFE & set(str(cwd)):  # Codex 的 argv 帶暫存路徑（-i、-C）；Claude 的不帶
+            return "", "暫存資料夾的路徑含有 & | % 等符號（通常來自 Windows 帳號名稱），無法安全交給 AI", str(cwd)
         try:
-            r = run(command(agent, exe, cwd, image, model), input=prompt, cwd=cwd, capture_output=True,
-                    text=True, encoding="utf-8", errors="replace", timeout=timeout, **NO_WINDOW)
+            r = (_run_tree if run is subprocess.run else run)(
+                command(agent, exe, cwd, image, model), input=prompt, cwd=cwd, capture_output=True,
+                text=True, encoding="utf-8", errors="replace", timeout=timeout, **NO_WINDOW)
         except subprocess.TimeoutExpired:
             raise _Timeout(f"{NAMES[agent]} 超過 {timeout} 秒沒有完成，已停止；專案沒有變更") from None
         except OSError as e:
