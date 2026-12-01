@@ -227,8 +227,11 @@ def _dispatch(a, wd):
         if a.action == "sync":
             return viewer_bridge.sync(wd, restore=a.restore)
         return getattr(viewer_bridge, {"open": "open_viewer"}.get(a.action, a.action))(wd)
-    from . import viewer_bridge
-    viewer_bridge.remember(wd)  # 流程改寫 spine/ 之前：之後的同步才存得到原本發佈的那一版
+    try:  # 流程改寫 spine/ 之前：之後的同步才存得到原本發佈的那一版。Viewer 是選用元件，載入失敗不擋流程
+        from . import viewer_bridge
+        viewer_bridge.remember(wd)
+    except Exception:  # noqa: BLE001
+        pass
     return pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, spine_exe=a.spine_exe, resume=a.resume, engine=a.engine,
                         references=a.reference, viewer=a.viewer, no_cache=a.no_cache)
 
