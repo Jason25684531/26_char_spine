@@ -50,3 +50,5 @@ docs/*
 examples/*
 # README 用圖要進版控，否則 GitHub 上看不到
 !docs/img/
+!docs/motion/
+docs/motion/frames/
