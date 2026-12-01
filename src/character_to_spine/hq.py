@@ -34,7 +34,7 @@ NEAR = 48             # 「旁邊」：離補圖區這個距離內（px）
 REVIEW_PX = 50         # 只有一個來源判定是別的部件的像素超過這個數：部件待複核
 CLOUD_PURPOSE = "image_generation"
 # 生成式候選只用在剛體道具與頭／身體後方的背層：v1.5.1 審查 head／body 用紋理合成的 8 個部件全數變差，v1.5.2 先導 arm_r 補圖變差
-GENERATIVE_BASIS = "v1.5.1 審查 head／body 紋理合成 8/8 變差；v1.5.2 先導目視 guitar、hair_back 變好，arm_r 變差"
+GENERATIVE_BASIS = "v1.5.1 審查：頭與身體用紋理合成 8/8 變差；v1.5.2 先導角色兩位審查者：剛體道具與後方背層變好，手臂變差"
 
 
 def generative_roles(entries):
