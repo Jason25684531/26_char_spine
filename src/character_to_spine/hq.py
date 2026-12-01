@@ -282,11 +282,13 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
             yield f"{Path(path).name}（人工提供）", fused
 
     n, lab = cv2.connectedComponents(fill.astype(np.uint8), connectivity=8)
-    touch = cv2.dilate(vis.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+    nv, lv, sv, _ = cv2.connectedComponentsWithStats(vis.astype(np.uint8), connectivity=8)
+    body = np.isin(lv, [i for i in range(1, nv) if sv[i, cv2.CC_STAT_AREA] >= FRAGMENT_FRAC * sv[1:, cv2.CC_STAT_AREA].max()])
+    touch = cv2.dilate(body.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)  # 主體（不算碎屑）旁邊
     gaps = []
     for i in range(1, n):
         m = lab == i
-        if not (m & touch).any():  # 和看得見的像素不相連：補上只會多一塊漂浮碎塊（fragment），維持重建前
+        if not (m & touch).any():  # 和部件主體不相連：補上只會多一塊漂浮碎塊（fragment），維持重建前
             gaps.append({"mask": m, "px": int(m.sum()), "bbox": _bbox(m), "baseline": [], "result": "detached",
                          "source": "before", "candidate": "重建前的內容", "id": None})
             continue

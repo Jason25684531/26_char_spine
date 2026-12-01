@@ -355,3 +355,22 @@ def test_gap_not_touching_the_part_is_not_filled(tmp_path, no_migan):
     assert set(gaps) == {"adopted", "detached"} and gaps["detached"]["bbox"] == [76, 88, 16, 6]
     layer = _canvas(wd, "back")
     assert not layer[island, 3].any() and (layer[full_back & front, 3] == 255).all()
+
+
+def test_gap_touching_only_a_speck_of_the_part_is_not_filled(tmp_path, no_migan):
+    """缺口只碰到部件看得見的一小點（4 px 的碎屑），沒碰到主體：補上仍是漂浮碎塊，記為 detached、維持重建前。"""
+    island = np.zeros((96, 96), bool)
+    island[89:94, 78:92] = True
+    speck = np.zeros((96, 96), bool)
+    speck[90:92, 76:78] = True
+    cand = _clean_back()
+    cand[island, :3], cand[island, 3] = RED, 255
+    wd, rgba, full_back, front = make_wd(tmp_path, [("seethrough_seed1", cand)], fronts=((30, 60, 40, 86), (88, 96, 78, 96)))
+    rgba[speck, :3], rgba[speck, 3] = RED, 255
+    _png(wd / "source_rgba.png", rgba)
+    _png(wd / "masks" / "back.visible.png", ((full_back & ~front | speck) * 255).astype(np.uint8))
+    _png(wd / "masks" / "back.amodal.png", ((full_back | island | speck) * 255).astype(np.uint8))
+    r = hq.reconstruct(wd)
+    gaps = {tuple(g["bbox"]): g["result"] for g in r["parts"]["back"]["gaps"]}
+    assert gaps[(78, 89, 14, 5)] == "detached"
+    assert not _canvas(wd, "back")[island, 3].any()
