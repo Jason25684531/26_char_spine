@@ -1265,6 +1265,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def _after_export(self, result):
         path = result.get("path")
         note = f"\n\n{result['note']}" if result.get("note") else ""
+        if self.automated:  # --selftest：沒有人可以回答對話框
+            return
         if _ok(result) and path and self._ask("匯出完成", f"角色資產已匯出到：\n{path}{note}", "開啟資料夾", "關閉"):
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
 
@@ -1517,7 +1519,7 @@ def selftest(win, workdir, out):
         ver = json.loads((root / "spine" / "character.json").read_text(encoding="utf-8"))["skeleton"].get("spine")
         same = (root / "spine" / "character.json").read_bytes() == (Path(workdir) / "spine" / "character.json").read_bytes()
         files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
-        ok = label == "成功" and ver == "3.8.99" and same and "character.atlas" in files
+        ok = label == "成功" and ver == "3.8.99" and same and "spine/character.atlas" in files
         return {"result": "PASS" if ok else "FAIL", "label": label, "spine": ver, "json_matches_workdir": same,
                 "files": len(files), "path": str(root)}
 

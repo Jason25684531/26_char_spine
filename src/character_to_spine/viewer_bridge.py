@@ -236,6 +236,33 @@ def _save_published(spine, rels):
         shutil.copy2(spine / r, pub / r)
 
 
+def _send_to_back(pid, timeout=10.0):
+    """背景模式：Viewer 的視窗一出現就排到所有視窗後面（不啟用、不移動、不改大小），回傳有沒有找到視窗。
+    Viewer 3.8.99 沒有啟動位置的選項，只能在視窗出現後處理，所以會先在螢幕中央出現一瞬間。"""
+    if os.name != "nt":
+        return False
+    import ctypes.wintypes as wt
+    u = ctypes.windll.user32
+    u.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    found = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def each(h, _):
+        owner = wt.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(owner))
+        if owner.value == pid and u.IsWindowVisible(h):
+            found.append(h)
+        return True
+    end = time.time() + timeout
+    while time.time() < end and not found:
+        u.EnumWindows(each, 0)
+        if not found:
+            time.sleep(0.02)
+    for h in found:
+        u.SetWindowPos(h, 1, 0, 0, 0, 0, 0x0013)  # HWND_BOTTOM；SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+    return bool(found)
+
+
 def remember(wd):
     """舊版程式發佈的專案還沒有 .published：spine/ 仍是 Viewer 顯示的那一版時存一份。要改寫 spine/ 的操作（export）前呼叫。"""
     spine = Path(wd) / "spine"
@@ -419,7 +446,8 @@ def open_viewer(wd):
     p = subprocess.Popen([exe, "-jar", info["jar"], "character.json"], cwd=wd / "spine", env=_viewer_env(wd), startupinfo=si,
                          stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
-    time.sleep(1.0)
+    if not (si and _send_to_back(p.pid)):
+        time.sleep(1.0)
     if p.poll() is not None:
         return {"status": "FAIL", "detail": f"Viewer 啟動後立即結束（exit={p.returncode}）"}
     image, created = _proc_image(p.pid)

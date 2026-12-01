@@ -411,3 +411,9 @@ def test_jvm_reads_quoted_user_home_with_spaces(tmp_path, monkeypatch):
     out = subprocess.run([java, "-XshowSettings:properties", "-version"], env=env, capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     assert f"user.home = {home}" in [line.strip() for line in out.stderr.splitlines()], out.stderr
+
+
+def test_send_to_back_reports_no_window_for_a_process_without_one():
+    import os
+    from character_to_spine import viewer_bridge
+    assert viewer_bridge._send_to_back(os.getpid(), timeout=0.2) is False  # 測試行程沒有可見視窗：不會誤動別人的視窗
