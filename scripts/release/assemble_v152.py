@@ -3,7 +3,8 @@
     python scripts/release/assemble_v152.py --commit <release commit> [--characters output/v1.5.2/characters]
 
 - Character-to-Spine-v1.5.2-Developer-Master/：Source（git archive）、OpenSpec、Build、Tests、Security-Reports、Acceptance、
-  Characters、Documentation（PDF 與原稿）、Build-Manifest.json、SHA256SUMS.txt；前置檢查不過時 APP 放在 APP-Internal/ 並附 LIMITATIONS.md。
+  Characters/{Interview,Additional,Regression}、Documentation（PDF 與原稿）、Interview-Presentation（pptx 與 pdf，取自 docs/v1.5.2，缺就列在 README）、
+  README.md、RELEASE_GATE.md（由 gates.json 產生）、BUILD_MANIFEST.json、SHA256SUMS.txt；前置檢查不過時 APP 放在 APP-Internal/ 並附 LIMITATIONS.md。
 - Character-to-Spine-v1.5.2-PoC/：APP（Setup、Portable/ 內含 c2s.exe）、Skills/character-to-spine、Documentation（User-Guide、
   Architecture）、Licenses、README.md、CHANGELOG.md、THIRD_PARTY_NOTICES、SHA256SUMS.txt。
 
@@ -35,6 +36,7 @@ DM_NAME = "Character-to-Spine-v1.5.2-Developer-Master"
 POC_NAME = "Character-to-Spine-v1.5.2-PoC"
 DOCS_PDF = ("Architecture", "User-Guide", "Visual-Report")
 POC_DOCS = ("Architecture", "User-Guide")
+PRESENTATION = ("Interview-Presentation.pptx", "Interview-Presentation.pdf")
 STATUSES = ("PoC Completed", "PoC RC")
 RESOLVED = {"fixed", "verified", "closed"}
 INTERVIEW = set(v151.GROUPS["Interview"])
@@ -129,7 +131,7 @@ def poc_scan(folder):
         rel = f.relative_to(folder)
         why = ("專有核心原始碼" if "character_to_spine" in rel.parts and f.suffix.lower() in (".py", ".pyc") and f.stem not in ("__init__", "__main__")
                else "wheel" if f.suffix.lower() == ".whl"
-               else "面試素材" if any(Path(p).stem in INTERVIEW for p in rel.parts)
+               else "面試素材" if f.suffix.lower() == ".pptx" or any(Path(p).stem in INTERVIEW or p.startswith("Interview-Presentation") for p in rel.parts)
                else "內部報告" if INTERNAL.search(f.name) else "")
         if not why:
             data = f.read_bytes()
@@ -148,7 +150,18 @@ def _zips(folder):
     return [p.relative_to(folder).as_posix() for p in folder.rglob("*.zip") if "_internal" not in p.relative_to(folder).parts]
 
 
-def _readme(kind, commit, status, problems, app_in_poc):
+def release_gate_md(commit, status):
+    """RELEASE_GATE.md：gates.json 的白話表格；沒有 gates.json 回傳 None。"""
+    g = _load(ACC / "gates.json")
+    if g is None:
+        return None
+    rows = "".join(f"| {x.get('id')} | {x.get('name')} | {x.get('status')} | {x.get('detail', '')} | {x.get('evidence', '')} |\n"
+                   for x in g.get("gates", []))
+    return (f"# Character-to-Spine v1.5.2 Release Gate\n\n發布狀態：**{status}**　release commit：{commit}\n\n"
+            f"| 編號 | Gate | 結果 | 說明 | 證據 |\n|---|---|---|---|---|\n{rows}")
+
+
+def _readme(kind, commit, status, problems, app_in_poc, no_slides=()):
     lines = [f"# Character-to-Spine v1.5.2 {kind}", "", f"發布狀態：**{status}**　release commit：{commit}", "",
              "這是內部概念驗證（PoC），沒有取得 Spine 商業散布授權；Spine Skeleton Viewer 與 Runtime 由使用者自行取得，本包不散布。", ""]
     if kind == "PoC":
@@ -156,8 +169,11 @@ def _readme(kind, commit, status, problems, app_in_poc):
                   if app_in_poc else "這一版沒有附 APP 與 Skill：前置檢查沒有通過，原因見 Developer Master 的 README。", "",
                   "核心程式編譯成原生模組，只提高逆向分析的成本，不能防止逆向；安裝檔沒有程式碼簽章。", ""]
     else:
-        lines += ["內容：Source、OpenSpec、Build、Tests、Security-Reports、Acceptance、Characters、Documentation。", "",
-                  "## 前置檢查", ""] + ([f"- {p}" for p in problems] or ["全部通過，APP 已放進 PoC。"])
+        lines += ["內容：Source、OpenSpec、Build、Tests、Characters（Interview／Additional／Regression）、Acceptance、Security-Reports、"
+                  "Documentation、Interview-Presentation、RELEASE_GATE.md、BUILD_MANIFEST.json。", ""]
+        if no_slides:
+            lines += ["缺少的面試簡報（docs/v1.5.2）：" + "、".join(no_slides), ""]
+        lines += ["## 前置檢查", ""] + ([f"- {p}" for p in problems] or ["全部通過，APP 已放進 PoC。"])
         if problems:
             lines += ["", "APP 沒有放進 PoC；若有建置，放在 `APP-Internal/`，限制見 `APP-Internal/LIMITATIONS.md`。"]
     return "\n".join(lines) + "\n"
@@ -199,8 +215,9 @@ def assemble(commit, characters, audit=None):
             chars.append({"group": group.name, "name": wd.name, "lacking": lacking, "rejected_previews": rejected})
     for n in DOCS_PDF:
         v151.put(DOCS / f"{n}.pdf", dm / "Documentation" / f"{n}.pdf")
+    no_slides = [n for n in PRESENTATION if not v151.put(DOCS / n, dm / "Interview-Presentation" / n)]
     for p in sorted(DOCS.iterdir()) if DOCS.is_dir() else []:
-        if p.suffix.lower() != ".pdf":
+        if p.suffix.lower() != ".pdf" and p.name not in PRESENTATION:
             v151.put(p, dm / "Documentation" / "source" / p.name)
 
     # PoC
@@ -230,12 +247,14 @@ def assemble(commit, characters, audit=None):
 
     gate_status = (_load(ACC / "gates.json") or {}).get("release_status")
     status = gate_status if gate_status in STATUSES and app_in_poc else "PoC RC"
-    (dm / "README.md").write_text(v151.clean(_readme("Developer Master", commit, status, problems, app_in_poc)), encoding="utf-8")
+    (dm / "README.md").write_text(v151.clean(_readme("Developer Master", commit, status, problems, app_in_poc, no_slides)), encoding="utf-8")
     if poc.is_dir():
         (poc / "README.md").write_text(_readme("PoC", commit, status, problems, app_in_poc), encoding="utf-8")
+    if gate_md := release_gate_md(commit, status):
+        (dm / "RELEASE_GATE.md").write_text(v151.clean(gate_md), encoding="utf-8")
     summary = {"version": "1.5.2", "release_commit": commit, "release_status": status, "app_in_poc": app_in_poc,
-               "problems": problems, "characters": chars, "missing_sources": list(v151.missing), "build": build}
-    (dm / "Build-Manifest.json").write_text(v151.clean(json.dumps(summary, ensure_ascii=False, indent=1)), encoding="utf-8")
+               "problems": problems, "characters": chars, "missing_sources": list(v151.missing), "missing_presentation": no_slides, "build": build}
+    (dm / "BUILD_MANIFEST.json").write_text(v151.clean(json.dumps(summary, ensure_ascii=False, indent=1)), encoding="utf-8")
     if zips := [f"{d.name}/{z}" for d in (dm, poc) if d.is_dir() for z in _zips(d)]:
         raise SystemExit(f"交付資料夾裡有 .zip（版面規定不壓縮）：{zips}")
     for d in (dm, poc):
