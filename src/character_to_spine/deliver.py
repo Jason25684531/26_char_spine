@@ -28,10 +28,11 @@ def _original(wd):
 
 
 def _delivered(out):
-    """上一次交付放進 out 的檔案：它的摘要「檔案清單」列的（含摘要本身），只取 out 裡面的路徑。"""
+    """上一次交付放進 out 的檔案：它的摘要「檔案清單」列的，只取 out 裡面的路徑。
+    摘要本身不算：交付中途失敗時它留著，資料夾仍認得出是交付資料夾（成功時最後覆寫）。"""
     text = (out / SUMMARY).read_text(encoding="utf-8")
     listed = text.split("## 檔案清單", 1)[1] if "## 檔案清單" in text else ""
-    rels = [line[2:].strip() for line in listed.splitlines() if line.startswith("- ")] + [SUMMARY]
+    rels = [line[2:].strip() for line in listed.splitlines() if line.startswith("- ") and line[2:].strip() != SUMMARY]
     return [out / r for r in rels if (out / r).resolve().is_relative_to(out.resolve())]
 
 

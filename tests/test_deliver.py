@@ -177,3 +177,20 @@ def test_export_with_nothing_changed_keeps_the_quality_report(workcopy):
     img.save(layer)
     export(wd)  # 輸出變了：報告失效
     assert not report.exists()
+
+
+def test_a_delivery_that_fails_midway_can_be_retried_into_the_same_folder(workcopy, tmp_path, monkeypatch):
+    """審查：重新交付先刪舊的驗收摘要，複製或驗證失敗後資料夾只剩檔案沒有摘要，之後每次都被拒絕為「不是交付資料夾」。"""
+    from character_to_spine import deliver as mod
+    validate = mod.validate
+    wd = workcopy("synth_a")
+    out = tmp_path / "交付"
+    deliver(wd, out)
+    (out / "hero.spine").write_bytes(b"artist project")
+    monkeypatch.setattr(mod, "validate", lambda *a, **k: (_ for _ in ()).throw(OSError("磁碟已滿")))
+    with pytest.raises(OSError):
+        deliver(wd, out)
+    monkeypatch.setattr(mod, "validate", validate)
+    r = deliver(wd, out)
+    assert r["status"] == "ok" and r["kept"] == ["hero.spine"], r
+    assert (out / SUMMARY).exists() and (out / "hero.spine").read_bytes() == b"artist project"
