@@ -44,7 +44,9 @@ def core_imports():
 hidden += core_imports()
 
 # Essentials 版本身沒有 WebEngine／3D，列出來是防止日後換成完整 PySide6 時被帶進來
+# psutil、yaml：產品不用；建置機剛好裝了時會被 numpy 的選用匯入帶進來（實測：授權檢查因此失敗）
 EXCLUDES = ["tkinter", "_tkinter", "unittest", "pydoc_data", "pytest", "matplotlib", "scipy", "pandas", "torch", "IPython",
+            "psutil", "yaml", "_yaml",
             "PySide6.Qt3DCore", "PySide6.Qt3DRender", "PySide6.Qt3DInput", "PySide6.Qt3DLogic", "PySide6.Qt3DAnimation",
             "PySide6.Qt3DExtras", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
             "PySide6.QtWebChannel", "PySide6.QtWebSockets", "PySide6.QtQuick", "PySide6.QtQuick3D", "PySide6.QtQuickWidgets",
