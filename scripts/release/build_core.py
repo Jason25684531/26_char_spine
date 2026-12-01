@@ -35,7 +35,8 @@ def compile_package(out_dir, only=None, exclude=None, quiet=True):
     out_root = Path(out_dir).resolve()
     out_pkg = out_root / PKG
     shutil.rmtree(out_pkg, ignore_errors=True)
-    shutil.copytree(src_dir, out_pkg)  # 含 tools/*.jar 等套件資料
+    # 不複製 __pycache__／.pyc：那是原始碼的 bytecode，co_filename 還帶開發機絕對路徑（發布包稽核會命中）
+    shutil.copytree(src_dir, out_pkg, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"))  # 含 tools/*.jar
 
     excl = {m.strip() for m in exclude or ()}
 
