@@ -4,7 +4,7 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 
 - `status`：`ok`、`PASS`、`FAIL`、`BLOCKED`、`needs_input`、`cancelled`、`unchanged`、`warning`（restore：只還原了 Viewer 顯示；generate：角色已生成但有檢查沒有通過或無法執行）
 - 長時間函式接受 `progress(stage, fraction 0～1 或 None, 中文訊息, reused=False)`（`reused=True`＝這個階段沿用既有結果；UI 也接受附帶 `{"reused": True}` 的 dict，沒給當作 False）與 `cancelled() -> bool`（都可為 None）。取消＝目前階段跑完就停，回 `{"status": "cancelled", "done": [已完成階段]}`。
-- 會寫入工作目錄的函式（generate、apply_params、replace_part、restore、set_param、viewer_open、viewer_close）同一專案同時只允許一個（跨行程鎖檔 `<workdir>/.c2s.lock`）；第二個回 `{"status": "BLOCKED", "message": <核心 ProjectBusy 的原文，含持有者 PID 與鎖檔>}`；主畫面經 `plain()` 換成「另一個程式正在處理這個角色（命令列或 AI Agent 的工作／另一個 Assistant 視窗），請等它完成後再試」。
+- 會寫入工作目錄的函式（generate、apply_params、replace_part、resplit_part、repair_part、restore、set_param、viewer_open、viewer_close）同一專案同時只允許一個（跨行程鎖檔 `<workdir>/.c2s.lock`）；第二個回 `{"status": "BLOCKED", "message": <核心 ProjectBusy 的原文，含持有者 PID 與鎖檔>}`；主畫面經 `plain()` 換成「另一個程式正在處理這個角色（命令列或 AI Agent 的工作／另一個 Assistant 視窗），請等它完成後再試」。
 
 ## 常數（service.py）
 
@@ -37,12 +37,43 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 | 函式 | 做什麼 |
 |---|---|
 | `generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, ..., image=None)` | 傳工作目錄時原圖依序取 `image`、最近專案記下的圖、parts.json 的來源。圖片旁沒有 `<圖名>.parts.json`、工作目錄也沒有 parts.json 時，**呼叫 pipeline 之前**就回 `needs_input`（需要 Agent 分析或提供 parts.json）。完整流程（`pipeline.run(resume=True)`）；`engine="auto"` 遇到 See-through 記憶體不足（核心刻意不自動退回）時改用 `legacy` 重跑，訊息註明「這次使用基本拆圖引擎」。`message` 分三種：`生成完成，驗收全部通過`（PASS）；`角色已生成，但有 N 項檢查沒有通過或無法執行：…`（有 spine/character.json，status 改為 `warning`，`next`「按『品質檢查』查看逐項結果」，問題用 `CHECK_TEXT` 的白話，例如試用版 Spine 的 spine_import）；`生成失敗：…`（沒有 spine/character.json，status 改為 FAIL）。後兩種的 `detail` 是 validation_report 的原始項目（進階紀錄用）。記憶體不足改用基本引擎時 `message` 只寫「電腦記憶體不足」，數字在 progress 訊息。`viewer=True` 時先 viewer sync（Viewer 沒開時同步後再開啟），同步成功就把操作前的已發佈檔與被改到的工作目錄檔存進這次的 history，還原回得到生成前那一版 |
-| `apply_params(workdir, ..., no_cache=False, changes=None)` | `changes`（`{motion: {name: 數值或 None}}`，數值夾在範圍內；不支援的參數直接回 FAIL、不動任何檔案）在交易裡寫入 parts.json → animate → expose → export → viewer sync；`steps` 內有各階段結果。UI 的「套用參數並同步 Viewer」與需求輸入都只呼叫它一次。任何階段失敗或取消：工作目錄（parts.json 的參數、animations.json、expose/、spine/ 等）還原到開始前，回 FAIL／cancelled，`message` 含「已還原到操作前」，`params` 為還原後的參數（UI 據此移回滑桿）。還原時個別檔案寫不回去（例如被其他程式開著）會繼續處理其他檔案，回 FAIL 並在 `message` 列出沒還原成功的檔案。Viewer 同步回 BLOCKED（缺 Java／Viewer）時不算成功：回 `BLOCKED`、`message`「已套用參數，輸出的 Spine 檔已更新；但這台電腦缺少可用的 Java 或 Skeleton Viewer，Viewer 沒有更新」、`next` 指向「環境設定」的「下載並安裝 Viewer／Java」，原因在 `steps.viewer.detail`；spine/ 是這組參數的輸出（export 已寫入；同步沒有發佈，所以沒有新增 history）。不論結果，`params` 都是操作後的參數。export 直接寫 spine/、不先放回舊檔（放回會讓開著的 Viewer 先載入舊版而不重載貼圖）；同步成功後這次的 `spine/history/<版本>/` 有操作前已發佈的檔案（核心 viewer_bridge 取自 `spine/.published/`，CLI 的發佈也一樣）與這次改到的工作目錄檔（`assistant_workdir/`、`assistant_created.json`）（隨 history 的 20 份上限清理） |
+| `apply_params(workdir, ..., no_cache=False, changes=None, mesh=None)` | `mesh`＝`{enabled, target, mode, per_part}`（核心 `mesh.configure` 的參數；`mode` 為 `adaptive` 或 `uniform`，`per_part`＝`{部件: 面數}`）。在同一個交易與專案鎖裡，先寫入 `changes` 的動畫參數，再呼叫 `mesh.configure`，之後才 animate → expose → export → viewer sync；失敗或取消時整個工作目錄（含 parts.json 的 mesh 設定）還原到操作前。`target` 不在 100～10,000 之間，或核心沒有網格功能時，**不開交易、不動任何檔案**，直接回 `needs_input`（`message` 寫出目前值與範圍）。只要工作目錄存在，回傳多一個 `mesh` 鍵（＝`mesh_status(workdir)`）。`changes`（`{motion: {name: 數值或 None}}`，數值夾在範圍內；不支援的參數直接回 FAIL、不動任何檔案）在交易裡寫入 parts.json → animate → expose → export → viewer sync；`steps` 內有各階段結果。UI 的「套用參數並同步 Viewer」與需求輸入都只呼叫它一次。任何階段失敗或取消：工作目錄（parts.json 的參數、animations.json、expose/、spine/ 等）還原到開始前，回 FAIL／cancelled，`message` 含「已還原到操作前」，`params` 為還原後的參數（UI 據此移回滑桿）。還原時個別檔案寫不回去（例如被其他程式開著）會繼續處理其他檔案，回 FAIL 並在 `message` 列出沒還原成功的檔案。Viewer 同步回 BLOCKED（缺 Java／Viewer）時不算成功：回 `BLOCKED`、`message`「已套用參數，輸出的 Spine 檔已更新；但這台電腦缺少可用的 Java 或 Skeleton Viewer，Viewer 沒有更新」、`next` 指向「環境設定」的「下載並安裝 Viewer／Java」，原因在 `steps.viewer.detail`；spine/ 是這組參數的輸出（export 已寫入；同步沒有發佈，所以沒有新增 history）。不論結果，`params` 都是操作後的參數。export 直接寫 spine/、不先放回舊檔（放回會讓開著的 Viewer 先載入舊版而不重載貼圖）；同步成功後這次的 `spine/history/<版本>/` 有操作前已發佈的檔案（核心 viewer_bridge 取自 `spine/.published/`，CLI 的發佈也一樣）與這次改到的工作目錄檔（`assistant_workdir/`、`assistant_created.json`）（隨 history 的 20 份上限清理） |
 | `replace_part(workdir, part, png, ..., expand=False)` | UI 讀結果的 `affected`（相鄰、可能也要重新補圖的部件；沒有這個鍵當作空清單），非空時詢問「一併更新相鄰部件」，同意就以 `expand=True` 再呼叫一次。替換一個部件（prepare 的 replace）→ expose → export → viewer sync。重算露出範圍時，與它相鄰、被它遮住的部件的補圖圈也可能改變（核心 `prepare --replace` 的行為）。任何階段失敗或取消：layers/、metadata.json、overrides/ 等全部還原到開始前，回 FAIL／cancelled 與「已還原到操作前」。成功與 BLOCKED 的處理同 apply_params（補圖前的 layers/、metadata.json 存進這次的 history） |
+| `resplit_part(workdir, part, ..., expand=False, quality="standard")` | 重新拆圖：核心 prepare 強制重切這個部件，其他部件的圖層與紀錄放回原樣 → expose → export → viewer sync |
+| `repair_part(workdir, part, ..., expand=False, quality="standard")` | 重新補圖（本機來源）：只重算這個部件的露出圈補圖 → expose → export → viewer sync |
 | `speed_note(workdir, motion, speed)` | 這個速度會讓動畫短於品質檢查下限（`validator.HAPPY_MIN_SECONDS`）時回提示文字，否則回空字串；UI 顯示在速度滑桿下方 |
 | `check(workdir)` | validate ＋ viewer validate；`checks: [{name, status, detail}]`；不改素材 |
 | `restore(workdir)` | Viewer 回到上一個發佈版本，參數一起回到該版；那一版有工作目錄紀錄時 layers/、metadata.json 等一起放回（之後套用參數不會把補的圖帶回來）。放回後已發佈的 spine/images 與 layers/ 仍有像素不同的部件時回 `warning`，`message`「只還原了 Viewer 顯示，圖層仍是新版：…」；`params` 為還原後的參數 |
 | `export_assets(workdir, dest)` | 產生精簡交付資料夾 `dest/<角色名>/`（核心 `deliver`，與 `c2s export --to` 相同：spine/、layers/、preview/、原圖、總覽圖、`驗收摘要.md`）；回 `{status, message, path, files, kept, note}`：`kept`＝交付資料夾裡美術自己放、沒被動的檔案（核心 deliver 有回才有，否則空清單），`note`＝這件事的白話（沒有時空字串，也接在 `message` 後面）。UI 完成後顯示 `path` 與 `note` 並提供「開啟資料夾」 |
+
+### 局部操作的共同規則（replace_part、resplit_part、repair_part）
+
+- 只改寫指定的部件。重算後補圖圈也會變的相鄰部件列在 `affected`；`expand=True`（「一併更新相鄰部件」）才一起改寫。
+- `quality`：`QUALITY_MODES = {"standard": "Standard", "high": "High Quality"}`，原樣傳給核心 `pipeline.expose_part`。High Quality 以區域為單位從多個候選各取通過檢查的部分。
+- 失敗、取消或被品質檢查擋下時，交易把這次改的檔案還原，Viewer 與部件維持上一版。
+- 被擋下（核心 `pipeline.Blocked`，有必要缺陷時不發布）回 `{"status": "BLOCKED", "message": "沒有套用，Viewer 與部件維持上一版：<部件>：<白話缺陷>…", "defects": [...], "candidate": <這次產生的候選圖層路徑或 None>, "affected": [...], "next": ...}`。`defects` 全是 `uncovered`（露出空白）時 `next` 建議「一併更新相鄰部件後再做一次」，其他情況建議換補圖來源或修正後的圖。UI 用 `candidate` 做修復前後比較。
+- 還原本身失敗時保留 FAIL 與沒還原的檔案清單，不改成 BLOCKED。
+
+## 網格（Mesh）
+
+| 函式 | 回傳 |
+|---|---|
+| `mesh_status(workdir)` | 唯讀。`{status: "ok", enabled, target, mode, per_part, triangles, vertices, parts, warnings}`：`triangles`／`vertices` 是實際值；`target`、`mode`、`per_part` 取自 parts.json 的 `mesh`（停用時也有值，預設 2000、`adaptive`、`{}`），介面才有東西可顯示。核心沒有網格功能時 `{status: "unavailable", message, next}` |
+| `mesh_preview(workdir)` | `{部件: {vertices: [[x, y]…], triangles: [i…]}}`，原圖像素座標，給預覽畫網格線；停用或核心沒有網格功能時是 `{}` |
+| `MESH_RANGE` | `(100, 10000)`：全角色目標面數範圍 |
+
+## 部件檢視與候選
+
+這幾個函式唯讀、不拿專案鎖。
+
+| 函式 | 回傳 |
+|---|---|
+| `part_image(workdir, part)` | `(單一部件的 RGBA 圖層, 它在原圖上的左上角 (x, y))`；沒有這個部件的圖層時 `(None, (0, 0))` |
+| `part_candidates(workdir, part)` | 自動補圖替這個部件試過的來源：`[{label, ok, reason, raw}]`，依嘗試順序；第一個 `ok` 的是目前採用的。`label` 是白話來源名稱，`raw` 是 metadata 原始紀錄（進階紀錄用） |
+| `check_candidate(workdir, part, png)` | `(能不能套用, 原因)`：用核心放人工修補圖的同一個檢查（讀得到、不是全透明、尺寸能定位）；UI 在呼叫 `replace_part` 前先用它 |
+| `advanced_ai(workdir)` | `(能不能用, 原因)`。進階 AI＝把圖送雲端生成補圖，要有這個角色的雲端處理同意紀錄，而且 Assistant 要有可呼叫的雲端影像生成服務。v1.5.2 的 Assistant 還沒接上雲端影像生成，一律回 `(False, 原因)` |
+| `defects(workdir)` | 上次完整品質檢查（`quality/quality_report.json` 的 `check.defects`）留下的缺陷清單，每項至少有 `part`、`kind`；沒有或讀不到時是 `[]`。UI 據此在部件清單標記問題部件 |
+| `explain_defect(d)` | 一個缺陷 → 一句白話（不含類型代號與數值），例如「這個部件裡混進了別的部件的畫面（看起來是頭髮），出現在 Happy 動畫」；說明表是 `DEFECT_TEXT` |
 
 ## Viewer
 
