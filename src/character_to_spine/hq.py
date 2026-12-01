@@ -18,7 +18,7 @@ from PIL import Image
 from . import C2SError, cleanliness, gen_repair, inpaint, load_json, material, save_json
 from .analyzer import ALPHA_MIN
 from .fusion import SEAM_BAND, SEAM_DELTA_MAX, fuse, judge
-from .ownership import GAP, MATCH, _touching
+from .ownership import GAP, MATCH, _touching, back_layers
 from .providers import REPAIR_PROVIDERS
 from .rig_builder import default_role
 
@@ -41,10 +41,10 @@ def generative_roles(entries):
     """{部件: {allowed, role, reason}}：角色依 parts／rig 模板的 role（沒填用 rig_builder.default_role）。
     允許：prop（剛體道具）；hair 而且 z 在所有 head／body 之下（背層）。其他角色的缺口維持重建前並列入人工補畫。"""
     role = {n: e.get("role") or default_role(n) for n, e in entries.items()}
-    front_z = [e["z"] for n, e in entries.items() if role[n] in ("head", "body")]
+    behind = back_layers([{"name": n, "z": e["z"], "role": role[n]} for n, e in entries.items()])
     out = {}
     for n, e in entries.items():
-        back = role[n] == "hair" and all(e["z"] < z for z in front_z)
+        back = n in behind
         ok = role[n] == "prop" or back
         out[n] = {"allowed": ok, "role": role[n], "reason": "剛體道具" if role[n] == "prop" else
                   "背層（hair，z 在 head／body 之下）" if back else "不在允許清單（剛體道具、背層）"}
@@ -156,7 +156,8 @@ def _small(mask):
 
 def _settle_moves(before, after, allowed):
     """歸屬精修的搬移哪些撤回（像素回到原本的部件）。回傳 (新 vis, {撤回的接收部件: px})：
-    - 不在允許清單的部件不接收搬入的像素（v1.5.2 先導：arm_r 多出吉他邊飾與花葉碎屑）
+    - 不在允許清單的部件不接收搬入的像素（v1.5.2 先導：arm_r 多出吉他邊飾與花葉碎屑）；整塊被接收部件原有的像素
+      包住的例外（臉上被判給後髮的五官）：留在別的部件會在接收部件中間開洞
     - 原部件被搬走一圈、剩下的原圖像素成了碎點：撤回碰到它的那塊搬移
     - 搬進來在新部件裡自成碎點（先導角色實測：c2s check 多出的 1～5 px fragment 多數是這種）"""
     out = {n: m.copy() for n, m in after.items()}
@@ -167,10 +168,16 @@ def _settle_moves(before, after, allowed):
         for p, b in before.items():
             out[p] |= blob & b
         reverted[q] = reverted.get(q, 0) + int(blob.sum())
-    for q in out:
-        if q not in allowed and (out[q] & ~before[q]).any():
-            give_back(out[q] & ~before[q], q)
     k = np.ones((3, 3), np.uint8)
+    for q in out:
+        if q in allowed or not (out[q] & ~before[q]).any():
+            continue
+        n, lab = cv2.connectedComponents((out[q] & ~before[q]).astype(np.uint8), connectivity=8)
+        for c in range(1, n):
+            blob = lab == c
+            ring = cv2.dilate(blob.astype(np.uint8), k).astype(bool) & ~blob
+            if (ring & ~before[q]).any():
+                give_back(blob, q)
     for p in out:
         for speck in _small(out[p]):
             if (speck & ~before[p]).any():
@@ -509,9 +516,10 @@ def reconstruct(workdir, imports=None):
         if (wd / e["file"]).exists():
             lay = np.array(Image.open(wd / e["file"]).convert("RGBA"))
             before[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]] = lay
-        if e["status"] == "replaced":  # 人工修補圖：通過純度就原樣保留；不通過時它仍是各缺口的基準
+        human = e["status"] == "replaced"
+        if human:  # 人工修補圖：通過純度、歸屬也沒變就原樣保留；不通過時它仍是各缺口的基準
             rec["audit"] = audit(rgba, before, n, vis[n], r["front"], owner_of, pals[n], pals)
-            if not rec["audit"]:
+            if not rec["audit"] and np.array_equal(vis[n], vis0[n]):
                 rec.update(status="pass", adopted={"source": "replaced", "candidate": "已發布的人工修補圖", "id": None})
                 report["parts"][n] = rec
                 continue
@@ -550,7 +558,10 @@ def reconstruct(workdir, imports=None):
             layer[holes, 3] = 255
         out = vis[n] | fill
         layer[~out] = 0  # 圖層＝kept＋各缺口的結果；範圍外的舊內容（含歸屬精修移走的像素）不留
-        layer[vis[n]] = rgba[vis[n]]  # kept：原圖可見且歸屬正確的像素逐像素等於原圖（含移進來的）
+        # kept：原圖可見且歸屬正確的像素逐像素等於原圖（含移進來的）。人工修補圖只寫這次移進來的：其餘可見範圍以人工的為準，
+        # 擦掉（留成透明）的別部件碎片、改過的像素都不拿原圖蓋回去
+        keep = vis[n] & ~vis0[n] if human else vis[n]
+        layer[keep] = rgba[keep]
         layer = np.where(vis[n][..., None], layer, cleanliness.drop_dust(layer))  # 碎屑只清補圖與舊內容，不動 kept
         out_layers[n], contours[n], fills[n] = layer, out, (r["required"], r["speculative"])
     report["manual"] = [n for n, r in report["parts"].items() if r["status"] == "failed"]
@@ -574,9 +585,11 @@ def _publish(wd, meta, entries, rgba, out_layers, contours, fills, vis, report):
             resized.append(n)
         Image.fromarray(layer[y:y + h, x:x + w]).save(wd / e["file"])
         rec = report["parts"][n]
-        # 圖層由原圖可見像素與採用的候選重建；來源以 hq 紀錄為準，不再是先前採用的補圖或人工修補圖
-        e.update(x=x, y=y, w=w, h=h, quality="high", hq=rec, status="auto_repaired", reason=None,
-                 repair_reliable=rec["status"] == "pass", repair_source=f"hq/report.json#{(rec['adopted'] or {}).get('id')}")
+        e.update(x=x, y=y, w=w, h=h, quality="high", hq=rec)
+        if e["status"] != "replaced":  # 人工修補圖仍是人工修補圖：狀態與來源不改，重建的內容記在 hq
+            e.update(status="auto_repaired", reason=None, repair_reliable=rec["status"] == "pass")
+            if rec["adopted"]:  # 採用了候選：來源以 hq 紀錄為準。只因歸屬變動重寫的，來源不變
+                e["repair_source"] = "hq/report.json" + (f"#{rec['adopted']['id']}" if rec["adopted"]["id"] else "")
         Image.fromarray(contours[n].astype(np.uint8) * 255).save(wd / "masks" / f"{n}.outline.png")  # 完整部件輪廓＝編輯安全範圍
         Image.fromarray(np.where(vis[n], rgba[..., 3], 0).astype(np.uint8)).save(wd / "masks" / f"{n}.visible.png")
         req, spec = fills[n]
@@ -584,7 +597,9 @@ def _publish(wd, meta, entries, rgba, out_layers, contours, fills, vis, report):
         Image.fromarray((contours[n] * 255).astype(np.uint8)).save(wd / "masks" / f"{n}.amodal.png")
         (wd / "repair_masks" / f"{n}.png").unlink(missing_ok=True)
     for n, rec in report["parts"].items():
-        if rec["status"] == "failed":
+        if rec["status"] == "failed" and entries[n]["status"] == "replaced":
+            entries[n].update(quality="high", hq=rec)  # 沒通過的缺口列在 hq/report.json 的 manual；人工修補的狀態不改
+        elif rec["status"] == "failed":
             entries[n].update(status="needs_manual", quality="high", hq=rec,
                               reason="High Quality 有缺口的候選全部未通過檢查，那些缺口維持重建前的內容（hq/report.json 的 gaps），需要人工補畫或外部候選")
     meta["quality"] = "high"

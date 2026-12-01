@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image
 
 from . import material, save_json
+from .rig_builder import default_role
 
 ALPHA_MIN = 8
 MATCH = 0.10      # 圖層像素與原圖的平均誤差（0~1）在這以內算「畫的是同一個東西」（與融合的 VISIBLE_MAE_MAX 相同）
@@ -38,6 +39,14 @@ def _touching(grab, base, k=3):
     touch = cv2.dilate(base.astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool)
     keep = np.unique(lab[touch & (lab > 0)])
     return np.isin(lab, keep[keep > 0])
+
+
+def back_layers(parts):
+    """背層：role 是 hair、而且 z 在所有 head／body 之下的部件名稱（role 沒填用 rig_builder.default_role）。
+    它整個在頭與身體後面：頭、身體不透明，不會從它們中間露出來。"""
+    role = {p["name"]: p.get("role") or default_role(p["name"]) for p in parts}
+    front = [p["z"] for p in parts if role[p["name"]] in ("head", "body")]
+    return {p["name"] for p in parts if role[p["name"]] == "hair" and all(p["z"] < z for z in front)}
 
 
 def tag_owners(rgba, layers, hint_vis):
@@ -265,10 +274,28 @@ def build(rgba, parts, hints, layer_sets):
         conf[back] = np.where(hint[back] < 0, CONF_NONE,
                               np.where(hint_cover[back], CONF_COVER, np.where(hint_tagged[back], CONF_NONE, CONF_HINT)))
         moved &= ~back
+    ring_k = np.ones((3, 3), np.uint8)
+    # 背層（後髮）的圖層在臉後面畫的是深色，和臉上的深色妝（眼眶、鼻、嘴）同色：上面只憑顏色相符就把它們改判給背層，
+    # 頭的圖層上開洞。顏色之外的證據都說是前面的部件：多邊形、它自己的圖層蓋著這裡、而且這一塊被它確定的像素圍住
+    # （背層不會從不透明的頭中間露出來）。髮際線那種一側連著背層的不算圍住，仍歸背層
+    behind = back_layers(order)
+    for qi, n in enumerate(names):
+        if n not in behind:
+            continue
+        for j in range(qi + 1, len(names)):
+            _, lab, stats, _ = cv2.connectedComponentsWithStats(((owner == qi) & (hint == j) & cover[j]).astype(np.uint8))
+            for c in range(1, len(stats)):
+                x, y, bw, bh = stats[c, :4]
+                y0, x0, y1, x1 = max(0, y - 1), max(0, x - 1), y + bh + 1, x + bw + 1
+                blob = lab[y0:y1, x0:x1] == c
+                ring = cv2.dilate(blob.astype(np.uint8), ring_k).astype(bool) & ~blob
+                if (owner[y0:y1, x0:x1][ring] == j).mean() >= HOLE_RING:
+                    owner[y0:y1, x0:x1][blob] = j
+                    conf[y0:y1, x0:x1][blob] = CONF_COVER
+                    moved[y0:y1, x0:x1][blob] = False
     # 鏤空的遮擋物（蕾絲）孔裡看得到後面的部件，被陰影壓暗：留在後面部件的圖層上會變成一圈點狀殘留。
     # 被同一個前面部件包圍的極小像素島歸那個部件（看起來就是它的孔），後面的部件在那裡由補圖接手
     hole_max = max(6, round(HOLE_FRAC * int(fg.sum())))
-    ring_k = np.ones((3, 3), np.uint8)
     for qi in range(len(names) - 1):
         _, lab, stats, _ = cv2.connectedComponentsWithStats(((owner == qi) & fg).astype(np.uint8))
         for c in np.nonzero(stats[1:, cv2.CC_STAT_AREA] <= hole_max)[0] + 1:

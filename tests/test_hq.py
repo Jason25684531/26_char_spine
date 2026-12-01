@@ -491,3 +491,93 @@ def test_part_whose_moves_were_all_taken_back_is_not_rewritten(tmp_path, no_miga
     r = hq.reconstruct(wd)
     assert r["reverted_moves"]["front"] == 60
     assert f.read_bytes() == published
+
+
+def _set(wd, name, **fields):
+    meta = json.loads((wd / "metadata.json").read_text(encoding="utf-8"))
+    next(e for e in meta["parts"] if e["name"] == name).update(fields)
+    (wd / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def _entry(wd, name):
+    return next(e for e in json.loads((wd / "metadata.json").read_text(encoding="utf-8"))["parts"] if e["name"] == name)
+
+
+def _move_into_front(monkeypatch, moved):
+    real = hq.refine_owner
+
+    def refine(rgba_, vis, z, st):
+        new, moves, review = real(rgba_, vis, z, st)
+        new["back"], new["front"] = new["back"] & ~moved, new["front"] | moved
+        return new, moves + [{"part": "back", "to": "front", "basis": ["test"], "px": int(moved.sum()), "bbox": hq._bbox(moved)}], review
+    monkeypatch.setattr(hq, "refine_owner", refine)
+
+
+RING = ((30, 40, 40, 86), (46, 60, 40, 86), (40, 46, 40, 50), (40, 46, 56, 86))  # front 中間留一個 6×6 的洞（y40..46、x50..56）
+
+
+def test_move_enclosed_by_the_receiver_is_kept_outside_the_allow_list(tmp_path, no_migan, monkeypatch):
+    """搬入的像素整塊被接收部件原有的像素包住（臉上的五官）：接收部件不在允許清單也不撤回，否則它中間留一個洞。"""
+    wd, rgba, full_back, front = make_wd(tmp_path, fronts=RING)
+    hole = np.zeros((96, 96), bool)
+    hole[40:46, 50:56] = True
+    _move_into_front(monkeypatch, hole)
+    r = hq.reconstruct(wd)
+    assert "front" not in r["reverted_moves"]
+    assert (_canvas(wd, "front")[hole] == rgba[hole]).all()
+    assert r["parts"]["front"]["generative"]["allowed"] is False  # 允許清單本身沒變
+
+
+def test_human_repaired_part_with_failed_gaps_stays_human_repaired(tmp_path, no_migan):
+    """人工修補圖的缺口沒通過檢查：列在報告的人工補畫，但 metadata 的狀態與來源不得改成 needs_manual／hq/report.json#None。"""
+    wd, *_ = make_wd(tmp_path, back_before=_dirty_back(), back_status="replaced")
+    r = hq.reconstruct(wd)
+    assert "back" in r["manual"]
+    e = _entry(wd, "back")
+    assert e["status"] == "replaced" and e.get("repair_source") is None and e["hq"]["status"] == "failed"
+
+
+def test_human_repaired_part_rewritten_by_a_move_stays_human_repaired(tmp_path, no_migan, monkeypatch):
+    """人工修補圖因歸屬變動被重寫：仍是人工修補圖，來源不得變成 hq/report.json#None。"""
+    wd, rgba, full_back, front = make_wd(tmp_path, fronts=RING)
+    _set(wd, "front", status="replaced")
+    hole = np.zeros((96, 96), bool)
+    hole[40:46, 50:56] = True
+    _move_into_front(monkeypatch, hole)
+    hq.reconstruct(wd)
+    e = _entry(wd, "front")
+    assert (_canvas(wd, "front")[hole] == rgba[hole]).all()  # 確實重寫了
+    assert e["status"] == "replaced" and e.get("repair_source") is None
+
+
+def test_layer_rewritten_only_for_ownership_keeps_its_source_record(tmp_path, no_migan, monkeypatch):
+    """沒有採用任何候選、只因歸屬變動重寫的圖層：來源紀錄不得變成指向不存在候選的 hq/report.json#None。"""
+    wd, rgba, full_back, front = make_wd(tmp_path, fronts=RING)
+    _set(wd, "front", repair_source="generated/front_1.png")
+    hole = np.zeros((96, 96), bool)
+    hole[40:46, 50:56] = True
+    _move_into_front(monkeypatch, hole)
+    hq.reconstruct(wd)
+    assert _entry(wd, "front")["repair_source"] == "generated/front_1.png"
+
+
+def test_pixels_a_human_erased_are_not_painted_back_when_the_part_is_rebuilt(tmp_path, no_migan, monkeypatch):
+    """人工修補圖真的要重建（歸屬有淨變動）時，人工在可見範圍內擦掉的像素（別部件的碎片）不得被原圖寫回，改過的像素也照舊；
+    這次移進來的像素等於原圖。再跑一次結果相同。"""
+    wd, rgba, full_back, front = make_wd(tmp_path, fronts=RING)
+    f = wd / _entry(wd, "front")["file"]
+    lay = np.array(Image.open(f).convert("RGBA"))
+    lay[:3, :3] = 0            # 擦掉左上角（畫布 y30..33、x40..43）
+    lay[5:8, 10:20, :3] = 7    # 改過的一小塊（畫布 y35..38、x50..60）
+    Image.fromarray(lay).save(f)
+    _set(wd, "front", status="replaced")
+    hole = np.zeros((96, 96), bool)
+    hole[40:46, 50:56] = True
+    _move_into_front(monkeypatch, hole)
+    for _ in range(2):
+        hq.reconstruct(wd)
+        got = _canvas(wd, "front")
+        assert not got[30:33, 40:43, 3].any()
+        assert (got[35:38, 50:60, :3] == 7).all()
+        assert (got[hole] == rgba[hole]).all() and (got[46:60, 40:86] == rgba[46:60, 40:86]).all()
+        assert _entry(wd, "front")["status"] == "replaced"
