@@ -34,7 +34,8 @@ def _sample(keys, kind, t):
             # Spine 4.x：每個 channel 四個數字 [t1, v1, t2, v2]（絕對座標），先由時間解出曲線參數再求值
             out = {}
             for j, c in enumerate(base):
-                c1t, c1v, c2t, c2v = curve[4 * j:4 * j + 4]
+                seg = curve[4 * j:4 * j + 4]  # 先取出再解包：直接解包切片會讓 Cython 3.3 編譯時當掉
+                c1t, c1v, c2t, c2v = seg
                 out[c] = _bezier(_solve(times[i], c1t, c2t, times[i + 1], t), vals[i][c], c1v, c2v, vals[i + 1][c])
             return out
     return vals[-1]

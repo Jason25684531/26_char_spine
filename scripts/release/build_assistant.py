@@ -256,7 +256,7 @@ def main(argv=None):
     ap.add_argument("--out", default=str(ROOT / "output" / f"v{ver}"))
     ap.add_argument("--core", choices=("none", "cython"), default="none",
                     help="none：核心維持 bytecode（未保護）；cython：核心編成 .pyd（需 C 編譯器）")
-    ap.add_argument("--exclude-core", default="preview",
+    ap.add_argument("--exclude-core", default="",
                     help="--core cython 時這些模組維持 .py（目前 Cython 無法編譯者）")
     a = ap.parse_args(argv)
     out, work = Path(a.out).resolve(), ROOT / "build" / "assistant"
