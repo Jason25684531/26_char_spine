@@ -152,3 +152,20 @@ def test_run_viewer_blocked_still_succeeds(synth, tmp_path, monkeypatch, capsys)
     _fake_viewer(monkeypatch)  # 已開啟時由 open_viewer 自己改成同步；續跑也一定會呼叫
     assert cli.main(["run", str(img), "--motion", "happy", "-w", str(tmp_path / "w"), "--resume", "--viewer"]) == 0
     assert json.loads(capsys.readouterr().out)["steps"]["viewer"]["status"] == "PASS"
+
+
+def test_quality_option_on_run_and_prepare_defaults_to_standard_and_is_passed_on(tmp_path, monkeypatch, capsys):
+    """設計 D8：c2s run／prepare 的 --quality standard|high，預設 standard；cli 只傳遞，模式由核心處理。"""
+    for sub in ("run", "prepare"):
+        code, out, err = c2s(sub, "--help", cwd=tmp_path)
+        assert code == 0 and "--quality {standard,high}" in out, (out, err)
+    assert c2s("run", "x.png", "--quality", "best", cwd=tmp_path)[0] == 2  # argparse 拒絕
+    monkeypatch.chdir(tmp_path)
+    seen = []
+    record = lambda *a, **k: seen.append(k.get("quality", "standard")) or {"status": "ok"}
+    monkeypatch.setattr(cli.pipeline, "run", record)
+    monkeypatch.setattr(cli, "prepare", record)
+    for sub in (["run", "x.png"], ["prepare"]):
+        for extra in ([], ["--quality", "high"]):
+            assert cli.main([*sub, "-w", str(tmp_path / "w"), *extra]) == 0
+    assert seen == ["standard", "high"] * 2
