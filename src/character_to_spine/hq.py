@@ -154,10 +154,12 @@ def _small(mask):
     return [lab == c for c in range(1, n) if stats[c, cv2.CC_STAT_AREA] < FRAGMENT_FRAC * main]
 
 
-def _settle_moves(before, after, allowed):
+def _settle_moves(before, after, allowed, behind=()):
     """歸屬精修的搬移哪些撤回（像素回到原本的部件）。回傳 (新 vis, {撤回的接收部件: px})：
     - 不在允許清單的部件不接收搬入的像素（v1.5.2 先導：arm_r 多出吉他邊飾與花葉碎屑）；整塊被接收部件原有的像素
       包住的例外（臉上被判給後髮的五官）：留在別的部件會在接收部件中間開洞
+    - 背層（behind：ownership.back_layers）不接收整塊被前面部件包住的像素：背層不會從不透明的頭、身體中間露出來
+      （臉上的深色妝和後髮同色，See-through 與材質兩個來源其實都只是顏色相符）
     - 原部件被搬走一圈、剩下的原圖像素成了碎點：撤回碰到它的那塊搬移
     - 搬進來在新部件裡自成碎點（先導角色實測：c2s check 多出的 1～5 px fragment 多數是這種）"""
     out = {n: m.copy() for n, m in after.items()}
@@ -169,14 +171,19 @@ def _settle_moves(before, after, allowed):
             out[p] |= blob & b
         reverted[q] = reverted.get(q, 0) + int(blob.sum())
     k = np.ones((3, 3), np.uint8)
+    front = np.zeros(next(iter(before.values())).shape, bool)  # 背層以外的部件原有的像素
+    for p, m in before.items():
+        if p not in behind:
+            front |= m
     for q in out:
-        if q in allowed or not (out[q] & ~before[q]).any():
+        if not (out[q] & ~before[q]).any() or (q in allowed and q not in behind):
             continue
         n, lab = cv2.connectedComponents((out[q] & ~before[q]).astype(np.uint8), connectivity=8)
         for c in range(1, n):
             blob = lab == c
             ring = cv2.dilate(blob.astype(np.uint8), k).astype(bool) & ~blob
-            if (ring & ~before[q]).any():
+            inside = not (ring & ~(front if q in behind else before[q])).any()
+            if inside == (q in behind):  # 背層：被前面的部件包住就撤回；不在允許清單的部件：沒被自己包住就撤回
                 give_back(blob, q)
     for p in out:
         for speck in _small(out[p]):
@@ -483,7 +490,8 @@ def reconstruct(workdir, imports=None):
     gen = generative_roles({n: entries[n] for n in names})
     vis0 = vis
     vis, moves, review = refine_owner(rgba, vis, z, st)
-    vis, reverted = _settle_moves(vis0, vis, {n for n in names if gen[n]["allowed"]})
+    vis, reverted = _settle_moves(vis0, vis, {n for n in names if gen[n]["allowed"]},
+                                  back_layers([{"name": n, "z": z[n], "role": gen[n]["role"]} for n in names]))
     owner_of = np.full(fg.shape, None, object)
     zown = np.full(fg.shape, -10 ** 9, np.int64)
     for n in names:

@@ -581,3 +581,30 @@ def test_pixels_a_human_erased_are_not_painted_back_when_the_part_is_rebuilt(tmp
         assert (got[35:38, 50:60, :3] == 7).all()
         assert (got[hole] == rgba[hole]).all() and (got[46:60, 40:86] == rgba[46:60, 40:86]).all()
         assert _entry(wd, "front")["status"] == "replaced"
+
+
+def _patch_like_back(wd, rgba):
+    """front 中間有一塊（y40..50、x50..60）顏色和 back 一樣，back 的 See-through 候選在那裡也和原圖相符：
+    顏色上兩個來源都說它是 back 的。回傳 (新原圖, 那一塊)。"""
+    patch = np.zeros((96, 96), bool)
+    patch[40:50, 50:60] = True
+    rgba = rgba.copy()
+    rgba[patch, :3] = _stripes(96, 96, RED, DARK)[patch]
+    own = np.zeros_like(rgba)  # front 自己的候選整塊是藍的：那一塊它不認得
+    own[FRONT, :3], own[FRONT, 3] = BLUE, 255
+    _png(wd / "seethrough_candidates" / "front_seethrough_seed1.png", own)
+    _png(wd / "source_rgba.png", rgba)
+    return rgba, patch
+
+
+@pytest.mark.parametrize("back_role, taken", [("hair", False), ("prop", True)])
+def test_back_layer_does_not_take_pixels_enclosed_by_the_part_in_front(tmp_path, no_migan, back_role, taken):
+    """後方背層（hair）不得只憑顏色相符拿走整塊被前面部件包住的像素（臉上的五官）：背層不會從不透明的部件中間露出來。
+    不是背層的部件（道具）照原本的規則（兩個來源同意就改歸）。"""
+    wd, rgba, full_back, front = make_wd(tmp_path, back_candidates=[("seethrough_seed1", _clean_back())], back_role=back_role)
+    rgba, patch = _patch_like_back(wd, rgba)
+    r = hq.reconstruct(wd)
+    assert any(m["part"] == "front" and m["to"] == "back" for m in r["ownership_moves"])  # 歸屬精修確實想搬
+    got = np.array(Image.open(wd / "masks" / "back.visible.png")) > 0
+    assert got[patch].all() == taken and got[patch].any() == taken
+    assert (r["reverted_moves"].get("back", 0) == 100) != taken
