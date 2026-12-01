@@ -365,6 +365,31 @@ def test_restore_after_cli_publish_returns_the_previous_version(workcopy, monkey
     assert out.read_bytes() == v2
 
 
+def test_restore_after_cli_export_returns_the_previous_version(workcopy, monkeypatch, capsys):
+    """審查情境：舊版程式發佈的專案（沒有 .published）改了一個圖層後 c2s export，再同步、--restore 要回到原本那一版。"""
+    from character_to_spine import cli
+    wd = workcopy("synth_a")
+    monkeypatch.setattr(vb, "sample", lambda path, fps=60, env=None: {"animations": {}})
+    monkeypatch.setattr(vb, "detect", lambda: dict(OK))
+    out = wd / "spine" / "character.png"
+
+    def c2s(*args):
+        rc = cli.main([*args, "-w", str(wd)])
+        capsys.readouterr()
+        return rc
+    assert c2s("viewer", "sync") == 0
+    v1 = out.read_bytes()
+    shutil.rmtree(wd / "spine" / vb.PUBLISHED)
+    layer = sorted((wd / "layers").glob("*.png"))[0]
+    im = Image.open(layer).convert("RGBA")
+    im.paste((255, 0, 255, 255), (0, 0, im.width, im.height), im)
+    im.save(layer)
+    assert c2s("export") == 0 and c2s("viewer", "sync") == 0
+    assert out.read_bytes() != v1
+    assert c2s("viewer", "sync", "--restore") == 0
+    assert out.read_bytes() == v1
+
+
 def test_sync_leaves_non_page_png_alone(wd):
     ref = wd / "spine" / "character_ref.png"
     Image.new("RGBA", (5, 5), (1, 2, 3, 255)).save(ref)
