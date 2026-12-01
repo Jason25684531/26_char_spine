@@ -47,3 +47,14 @@ PoC 操作版 的文件與 PDF MUST NOT 含開發機路徑、帳號、私鑰或�
 #### Scenario: 文件掃描
 - **WHEN** 掃描 PoC 操作版 中所有文字檔與 PDF 的文字層
 - **THEN** 沒有開發機路徑與使用者名稱
+
+### Requirement: 面試簡報與面試成果資料夾
+系統 SHALL 另外交付一份面試簡報（可編輯的 PPTX 與內容一致的 PDF）與 `Interview-Final/` 資料夾（面試四張角色的原圖、分層、修復前後、骨架與 Mesh、動畫預覽、Spine 資產）。簡報 MUST NOT 把未完成的功能寫成已完成、把模擬預覽稱為官方 Viewer、或列出沒有量測依據的數字。面試素材 MUST NOT 放進 PoC 操作版。
+
+#### Scenario: 簡報兩種格式一致
+- **WHEN** 比對 PPTX 與 PDF
+- **THEN** 頁數與每頁標題相同
+
+#### Scenario: 動畫檔是真的動畫
+- **WHEN** 檢查 Interview-Final 的動畫預覽
+- **THEN** 每個檔可解碼、多影格、影格之間有變化

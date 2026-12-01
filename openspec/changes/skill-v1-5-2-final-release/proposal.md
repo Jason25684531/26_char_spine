@@ -51,6 +51,17 @@ v1.5.1 停在 Human Acceptance RC（受測 commit `2682822`）：七個重點角
 - **美術 Gate 分兩個**：No Regression（不比重建前差）與 Layer Quality（獨立部件通過目視）。前者通過不代表後者通過。
 - **已取得的授權**：安裝 Cython、免費 MSVC Build Tools、本機安全掃描工具；備份後更新使用者層級的舊版 Skill。
 
+### 2026-12-01 21:10 修訂：最終修補、重新定版與面試交付
+
+第一次交付（release commit 0822c3c，PoC RC）之後，使用者要求在同一個 change 內做最後一輪：
+
+- **美術**：修正像素歸屬（被頭部包住的五官不得判給後髮）、把「预中奖」為繞過早期錯判而多拆的 `face_features` 併回頭部、人工修補過的部件在重建時不得被原圖蓋回（修復保護）、人工修補的狀態與來源紀錄不得遺失。面試四張圖優先。
+- **Skill 與輸出**：Skill 只從可信的位置找 `c2s.exe`；防誤重生不只看骨架檔；盤點工作目錄每個產出的讀寫依賴，日常操作不重寫沒變的檔、不預設產出除錯圖。不搬動既有資料夾。
+- **重新定版**：上述修正納入新的 release commit，重新建置、整輪回歸、角色重做與重審。不再使用 0822c3c 的安裝檔。
+- **交付**：新增面試簡報（PPTX 與 PDF，內容一致）與 `Interview-Final/` 面試成果資料夾；三份 PDF 依最終成果更新；README 更新。面試四張的原始圖片只放 Developer Master 與 Interview-Final，不放 PoC 操作版。
+- **收尾**：verify、程式審查、清理死碼與不用的測試資料後，三個 change 先同步主規格再封存，`v1.5.2` 合併回本機 `main`（使用者本輪明確要求；仍不 push）。
+- 視覺審查範圍經使用者同意擴大到 `Ref_pic/面試作業`、`output/v1.5.2`、`output/work` 底下七個角色的圖片（紀錄在 consent_visual_review.md）。
+
 ## Capabilities
 
 ### New Capabilities
