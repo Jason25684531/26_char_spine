@@ -2,7 +2,7 @@
 name: character-to-spine
 description: 本 Skill 把一張人形或 Q 版 2D 角色圖片（PNG/JPG）拆圖成透明分層、補圖補上被遮住的部分、綁骨架並做成 Spine 動畫（Idle、Happy，可加 Walk、Shake），輸出 Spine 3.8.99 JSON＋Atlas、自動在官方 Skeleton Viewer 顯示與同步、動畫預覽、驗收報告與人工補畫清單。當使用者要把角色圖拆圖、拆補圖、分層、綁骨架、做 Spine 動畫或 Idle／Happy／Walk／Shake 動畫，要在 Skeleton Viewer 預覽或同步，或提到 Character-to-Spine、c2s、parts.json 時使用。
 metadata:
-  version: "1.5.1"
+  version: "1.5.2"
 ---
 
 # Character-to-Spine
