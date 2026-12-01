@@ -74,7 +74,7 @@
 - [ ] 6.6 兩位獨立審查者各自判定；不一致的重新擷取複審；未通過回到 6.3
   現況：沒有審查者判定檔（進行中）；`final_verification.md` 中多數角色 visual_review 仍是 NOT_TESTED。
 - [x] 6.7 04～06 回歸：修改前後完整驗收與畫面比對，無新增缺陷（`art/final_verification.md` 04_jester、05_、06_ 各段「沒有新缺陷」）
-- [x] 6.8 每段動畫的完整循環 GIF 或 MP4、關鍵影格與 Contact Sheet；修復前後對照圖（`output/v1.5.1/characters/*/*/preview/*.gif`；`C:\Project\char_spine\art_work\after\<角色>\<動畫>\sheet_dark.png`、`sheet_light.png`、`ba\`）
+- [x] 6.8 每段動畫的完整循環 GIF 或 MP4、關鍵影格與 Contact Sheet；修復前後對照圖（`output/v1.5.1/characters/*/*/preview/*.gif`；`<專案上層>\art_work\after\<角色>\<動畫>\sheet_dark.png`、`sheet_light.png`、`ba\`）
 - [x] 6.9 修復報告：每個缺陷標示已修復或未修復並附證據 → `art/repair_report.md`（實際檔名 `art/repair_report_interview.md`、`art/repair_report_additional.md`，33 筆都有結論）
 
 ## 7. Skill、打包與文件（代理 E）

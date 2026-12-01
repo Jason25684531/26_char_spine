@@ -121,7 +121,7 @@ High 的差別：
 本輪可用約 2.5 小時。優先順序：資料安全與五項審查 > 純度 Gate 擋發布 > 高品質模式核心 > 兩組吉他角色 > 其餘角色 > UI > 效能 > 交付組裝。做不完的工項維持未完成並如實列在 `RELEASE_GATE.md`，不勾選。
 
 ### D12. 代理的自主規則（寫進每一份派工說明）
-每個代理的派工說明第一行是 `Read C:\Users\a0936\.claude\plugins\cache\cursor-plugins\pstack\0.15.48\skills\poteto-mode\worker.md before anything else.`，其後只有目標、工作線、可改的檔案、完成條件的指令。規則：
+每個代理的派工說明第一行是 `Read <使用者目錄>\.claude\plugins\cache\cursor-plugins\pstack\0.15.48\skills\poteto-mode\worker.md before anything else.`，其後只有目標、工作線、可改的檔案、完成條件的指令。規則：
 1. 先重現問題並留下重現指令與輸出，再改程式。
 2. 每個修正配一個行為測試：修正前失敗、修正後通過。
 3. 同一個問題同一種作法失敗兩次，就停下來寫出這兩次共同的前提並直接驗證它，再換作法。
@@ -149,7 +149,7 @@ High 的差別：
 
 ## Migration Plan
 
-1. 備份 `openspec/` 到 `C:\Project\char_spine\restore_backup\openspec_<日期>\` 並出雜湊清單。
+1. 備份 `openspec/` 到 `<專案上層>\restore_backup\openspec_<日期>\` 並出雜湊清單。
 2. 開整合分支，第一波四條線與基準回歸同時進行。
 3. 各線併回後跑受影響的測試；第二波、角色重做、效能。
 4. 固定 release commit → 整輪回歸 → 打包 → Clean Install → UI 與自然語言入口 → 組裝交付資料夾。

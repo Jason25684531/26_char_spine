@@ -5,7 +5,7 @@
 ## 1. 起點與基準（主執行緒）
 
 - [x] 1.1 確認 `git status` 乾淨、HEAD 為 `63d2362`、`0f890a5` 是其祖先；從它開整合分支 `feat/v1-5-1-final-consolidation`（`git merge-base --is-ancestor 0f890a5 HEAD` 回 0；`main` 的雜湊不變；`viewer_evidence.py` 沒有未提交修改，已在 `18cdfe0`）
-- [x] 1.2 備份 `openspec/` 到 `C:\Project\char_spine\restore_backup\openspec_20261201\` 並產生雜湊清單（以清單比對備份與原始內容，全部相同）
+- [x] 1.2 備份 `openspec/` 到 `<專案上層>\restore_backup\openspec_20261201\` 並產生雜湊清單（以清單比對備份與原始內容，全部相同）
 - [x] 1.3 在 `63d2362` 的獨立 worktree 跑整輪回歸作為基準，`PYTHONPATH` 指向該 worktree 的 `src`（結果檔名含 commit；失敗項逐一列出）→ FO 10.3 的「對 63d2362 跑整輪回歸」
 
 ## 2. 規格進版控與核對（S 線）
