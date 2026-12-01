@@ -1392,6 +1392,17 @@ def test_per_part_mesh_and_density_are_sent(win, calls):
     assert calls["mesh"][0]["per_part"] == {"head": {"enabled": True, "density": 1.5}}
 
 
+def test_density_alone_does_not_pin_the_part_to_no_mesh(win, calls):
+    """Mesh 關著時勾選框顯示未勾選：只調密度不得送出 enabled=False（之後開 Mesh 這個部件會永遠是 region）。"""
+    win.btnMeshToggle.click()
+    win.listParts.setCurrentRow(1)  # head
+    assert not win.checkMeshPart.isChecked()
+    win.spinMeshDensity.setValue(150)
+    win.btnApply.click()
+    assert wait(lambda: win.job is None and calls["apply_params"] == 1)
+    assert calls["mesh"][0]["per_part"] == {"head": {"density": 1.5}}
+
+
 def test_regenerate_applies_current_settings_and_restore_uses_version_restore(win, calls, monkeypatch):
     restored = []
     monkeypatch.setattr(service, "restore", lambda wd: restored.append(wd) or {"status": "ok", "message": "已還原"})

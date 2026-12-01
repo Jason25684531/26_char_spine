@@ -261,7 +261,8 @@ def scope_fingerprint(wd):
     速度是 1 時與 v1.5.0 的指紋相同。"""
     wd = Path(wd)
     rig = load_json(wd / "rig.json")
-    skeleton = [rig["bones"], rig["slots"], rig["attachments"]]
+    # 網格不算：它在露出圈之後才重建，露出圈照 region 算（沒有 mesh 欄位時指紋不變）
+    skeleton = [rig["bones"], rig["slots"], {n: {k: v for k, v in a.items() if k != "mesh"} for n, a in rig["attachments"].items()}]
     return {name: hashlib.sha256(json.dumps([data, skeleton], sort_keys=True).encode()).hexdigest()[:16]
             for name, data in pose_animations(wd).items()}
 
@@ -464,6 +465,9 @@ def expose(workdir, only=None, cache=True):
     wd = Path(workdir)
     meta = load_json(wd / "metadata.json")
     skel = build_skeleton(wd, animations=pose_animations(wd))
+    if any(a.get("type") == "mesh" for slot in skel["skins"][0]["attachments"].values() for a in slot.values()):
+        # 網格在露出圈之後才依最後的圖層重建（mesh.rebuild）：露出圈照 region 算，完整重跑與增量更新的結果才相同
+        skel = mesh.region_skeleton(skel, load_json(wd / "rig.json"))
     cache = wd / "expose" / "cache" if cache else None
     canvas, origin, scale = framing(meta, MAX_SIDE)
     state_path = wd / "expose" / "state.json"

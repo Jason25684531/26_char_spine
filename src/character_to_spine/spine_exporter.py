@@ -163,14 +163,15 @@ def convert_animations(anims):
     return out, stats
 
 
-def build_skeleton(workdir, spine_version=DEFAULT_SPINE_VERSION, stats=None, animations=None):
-    """stats：傳入 dict 時填入曲線轉換的新增關鍵格數與最大誤差。animations：用這份 4.x 動畫代替 animations.json（露出範圍用去掉速度的動畫）。"""
+def build_skeleton(workdir, spine_version=DEFAULT_SPINE_VERSION, stats=None, animations=None, rig=None):
+    """stats：傳入 dict 時填入曲線轉換的新增關鍵格數與最大誤差。animations：用這份 4.x 動畫代替 animations.json（露出範圍用去掉速度的動畫）。
+    rig：用這份骨架代替 rig.json（還沒寫入的網格先驗翻面）。"""
     _check_version(spine_version)
     wd = Path(workdir)
     for needed, cmd in (("rig.json", "c2s rig"), ("animations.json", "c2s animate")):
         if not (wd / needed).exists():
             raise NeedsInput(f"{wd} 缺少 {needed}，請先執行 {cmd}")
-    rig = load_json(wd / "rig.json")
+    rig = load_json(wd / "rig.json") if rig is None else rig
     anims = load_json(wd / "animations.json") if animations is None else animations
     bx, by, bw, bh = rig["bbox"]
     ox, oy = rig["origin"]
@@ -258,6 +259,10 @@ def export(workdir, spine_version=DEFAULT_SPINE_VERSION, spine_exe=None):
         viewer_bridge.remember(wd)
     except Exception:  # noqa: BLE001
         pass
+    settings = load_json(wd / "parts.json").get("mesh") if (wd / "parts.json").exists() else None
+    if settings:  # 沒設定過 Mesh 的專案不經過 mesh 模組。圖層到這裡才定案（expose 之後）：網格建在最後的圖層上
+        from . import mesh
+        mesh.rebuild(wd, settings)
     conv = {}
     data = build_skeleton(wd, spine_version, conv)
     out = wd / "spine"

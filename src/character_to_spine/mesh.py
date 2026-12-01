@@ -122,7 +122,6 @@ def _triangulate(polys, interior, w, h):
     for p in polys:
         loop = [add(q) for q in p]
         loops.append([v for i, v in enumerate(loop) if v != loop[i - 1]])
-    nb = len(pts)
     for q in interior:
         add(q)
     for _ in range(30):
@@ -163,7 +162,6 @@ def _triangulate(polys, interior, w, h):
     a, b, c = v[tri[:, 0]], v[tri[:, 1]], v[tri[:, 2]]
     flip = ((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])) < 0
     tri[flip] = tri[flip][:, [0, 2, 1]]
-    del nb
     return v, tri, hull
 
 
@@ -207,8 +205,7 @@ def build_part(alpha, budget, mode="adaptive", joints=()):
     if len(v) > MAX_VERTICES_PER_ATTACHMENT or not len(tri):
         return None
     return {"vertices": np.round(v, 3).tolist(), "uvs": np.round(v / [w, h], 6).tolist(),
-            "triangles": tri.ravel().tolist(), "hull": int(hull), "margin": int(margin),
-            "spacing": round(spacing, 2) if spacing else None}
+            "triangles": tri.ravel().tolist(), "hull": int(hull), "margin": int(margin)}
 
 
 def max_triangles(alpha):
@@ -557,14 +554,9 @@ def _unflip(wd, rig):
     if not any("mesh" in a for a in rig["attachments"].values()) or not (Path(wd) / "animations.json").exists():
         return
     from .spine_exporter import build_skeleton
-    tmp = Path(wd) / "rig.json"
-    old = tmp.read_bytes()
-    save_json(tmp, rig)  # build_skeleton 讀 rig.json
-    try:
-        bad = {n: k for n, k in flips(build_skeleton(wd)).items() if k}
-    finally:
-        tmp.write_bytes(old)
-    for n, k in bad.items():
+    for n, k in flips(build_skeleton(wd, rig=rig)).items():
+        if not k:
+            continue
         m = rig["attachments"][n]["mesh"]
         m["weights"] = [[[n, 1.0]] for _ in m["weights"]]
         rig.setdefault("mesh_warnings", []).append(f"{n}：加權後動畫中有 {k} 個三角形翻面，改為只綁自己的骨骼（不變形）")
@@ -586,39 +578,54 @@ def _summary(wd, rig, settings):
             "repair_needed": dict(rig.get("mesh_repair", {}))}
 
 
+def rebuild(workdir, settings):
+    """圖層定案之後（expose 之後、輸出之前）依設定重建 rig.json 的網格：建在最後的圖層上，再處理動畫中會翻面的三角形。
+    spine_exporter.export 每次輸出前呼叫，所以完整重跑、增量更新、換圖層與 configure 用的是同一段。回傳 rig。"""
+    wd = Path(workdir)
+    old = load_json(wd / "rig.json")
+    rig = json.loads(json.dumps(old))
+    attach(wd, rig, settings)
+    _unflip(wd, rig)
+    if rig != old:
+        save_json(wd / "rig.json", rig)
+    if settings.get("enabled") and (wd / "animations.json").exists():
+        # 變形後才露出、圖層沒有內容的範圍：列出來，不自己改圖層（tasks 5.6）
+        from .exposure import mesh_gaps
+        gaps = mesh_gaps(wd)
+        if gaps:
+            rig["mesh_repair"] = gaps
+            rig.setdefault("mesh_warnings", []).extend(
+                f"{n}：網格變形後露出 {g['px']} 像素沒有內容（原圖範圍 x={g['bbox'][0]} y={g['bbox'][1]} "
+                f"寬 {g['bbox'][2]} 高 {g['bbox'][3]}），需要補圖或降低這個部件的變形" for n, g in gaps.items())
+            if rig != old:
+                save_json(wd / "rig.json", rig)
+    return rig
+
+
 def configure(workdir, enabled, target=DEFAULT_TARGET, mode="adaptive", per_part=None):
-    """寫入 parts.json 的 mesh 設定、更新 rig.json 的 mesh 欄位並重新匯出 spine/。回傳 status() 的形狀。"""
+    """寫入 parts.json 的 mesh 設定、更新 rig.json 的 mesh 欄位並重新匯出 spine/。回傳 status() 的形狀。
+    任何一步失敗：交易範圍內的檔案回到呼叫前（workdir_snapshot.restore_on_error），再拋出原本的錯誤。"""
     from . import spine_exporter
+    from .workdir_snapshot import restore_on_error
     wd = Path(workdir)
     _validate(enabled, target, mode, per_part)
     for needed in ("parts.json", "rig.json", "metadata.json"):
         if not (wd / needed).exists():
             raise NeedsInput(f"{wd} 缺少 {needed}，請先完成拆圖與綁骨架（c2s run）")
-    rig = load_json(wd / "rig.json")
-    unknown = sorted(set(per_part or {}) - set(rig["attachments"]))
+    unknown = sorted(set(per_part or {}) - set(load_json(wd / "rig.json")["attachments"]))
     if unknown:
         raise NeedsInput("per_part 有不存在的部件：" + ", ".join(unknown))
+    # enabled 沒寫就不存：照 attach 的預設（道具類維持 region），只調密度不會把部件固定成開或關
     settings = {"enabled": bool(enabled), "target": target, "mode": mode,
-                "per_part": {n: {"enabled": bool(c.get("enabled", True)), "density": float(c.get("density", 1.0))}
+                "per_part": {n: {**({"enabled": bool(c["enabled"])} if "enabled" in c else {}), "density": float(c.get("density", 1.0))}
                              for n, c in (per_part or {}).items()}}
-    attach(wd, rig, settings)
-    _unflip(wd, rig)
-    doc = load_json(wd / "parts.json")
-    doc["mesh"] = settings
-    save_json(wd / "parts.json", doc)
-    save_json(wd / "rig.json", rig)
-    if (wd / "animations.json").exists():
-        spine_exporter.export(wd)
-        if settings["enabled"]:  # 變形後才露出、圖層沒有內容的範圍：列出來，不自己改圖層（tasks 5.6）
-            from .exposure import mesh_gaps
-            gaps = mesh_gaps(wd)
-            if gaps:
-                rig["mesh_repair"] = gaps
-                rig.setdefault("mesh_warnings", []).extend(
-                    f"{n}：網格變形後露出 {g['px']} 像素沒有內容（原圖範圍 x={g['bbox'][0]} y={g['bbox'][1]} "
-                    f"寬 {g['bbox'][2]} 高 {g['bbox'][3]}），需要補圖或降低這個部件的變形" for n, g in gaps.items())
-                save_json(wd / "rig.json", rig)
-    return _summary(wd, rig, settings)
+    with restore_on_error(wd):
+        save_json(wd / "parts.json", {**load_json(wd / "parts.json"), "mesh": settings})
+        if (wd / "animations.json").exists():
+            spine_exporter.export(wd)  # 輸出前依設定重建網格（rebuild）
+        else:
+            rebuild(wd, settings)
+    return _summary(wd, load_json(wd / "rig.json"), settings)
 
 
 def status(workdir):
