@@ -44,7 +44,7 @@ DEFAULT_SCENARIOS = "energy,speed,four,check,replace"
 TARGETS = [
     ("character_to_spine_assistant.service", "_snapshot", "snapshot"),
     ("character_to_spine_assistant.service", "_rollback", "rollback"),
-    ("character_to_spine_assistant.service", "_fix_history", "fix_history"),
+    ("character_to_spine_assistant.service", "_keep_workdir", "fix_history"),
     ("character_to_spine_assistant.service", "_mark_published", "mark_published"),
     ("character_to_spine.animation_builder", "build_animations", "animate"),
     ("character_to_spine.exposure", "expose", "expose"),

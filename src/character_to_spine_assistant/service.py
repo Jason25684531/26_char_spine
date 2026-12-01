@@ -110,7 +110,7 @@ SCOPE = ("analysis.json", "parts.json", "parts.template.json", "grid_overlay.png
          "repair_masks", "gen_inputs", "visual_review", "manual", "seethrough_candidates", "reference_candidates", "expose", "overrides",
          "spine", "incremental.json")
 # expose/cache/ 以內容為鍵：還原後留著也不會被誤用，不必每次快照
-_NOT_SNAPSHOT = {"history", ".staging", ".viewer.lock", "viewer_state.json", "cache"}
+_NOT_SNAPSHOT = {"history", ".published", ".staging", ".viewer.lock", "viewer_state.json", "cache"}
 ROLLED_BACK = "已還原到操作前"
 WD_SAVED, WD_CREATED, OV_SAVED = "assistant_workdir", "assistant_created.json", "assistant_overrides"
 
@@ -188,10 +188,11 @@ def _keep_workdir(wd, snap, keep):
     save_json(keep / WD_CREATED, created)
 
 
-def _transaction(wd, plan, ok_msg, progress, cancelled, before=None):
-    """依序執行 plan；任何階段失敗或取消，就把工作目錄還原到開始前（before 再做額外的還原），回傳 FAIL／cancelled。
-    Viewer 同步成功時，把操作前的版本存進這次的 history（_fix_history）。"""
-    snap, old_files = _snapshot(wd), _published_files(wd)
+def _transaction(wd, plan, ok_msg, progress, cancelled):
+    """依序執行 plan；任何階段失敗或取消，就把工作目錄還原到開始前，回傳 FAIL／cancelled。
+    Viewer 同步成功時，把這次改到的工作目錄檔案舊版存進這次的 history（_keep_workdir）。"""
+    viewer_bridge.remember(wd)  # export 改寫 spine/ 之前：history 才存得到操作前已發佈的那一版
+    snap = _snapshot(wd)
     try:
         steps, stop = _steps(plan, progress, cancelled)
         r = stop or _result(steps, ok_msg)
@@ -200,11 +201,6 @@ def _transaction(wd, plan, ok_msg, progress, cancelled, before=None):
              "next": "依訊息修正後再試", **({} if isinstance(e, C2SError) else {"detail": traceback.format_exc()})}
     if r["status"] in ("FAIL", "cancelled"):
         failed = _rollback(wd, snap)
-        if before:
-            try:
-                before()
-            except OSError:
-                failed.append("parts.json（參數）")
         if failed:
             r["status"] = "FAIL"
             r["message"] = (f"{r['message']}；還原時這些檔案沒有還原成功（可能被其他程式開著）：{'、'.join(failed)}。"
@@ -213,7 +209,7 @@ def _transaction(wd, plan, ok_msg, progress, cancelled, before=None):
         else:
             r["message"] = f"{r['message']}；{ROLLED_BACK}，Viewer 仍顯示上一版"
     elif r.get("steps", {}).get("viewer", {}).get("status") == "PASS" and r["steps"]["viewer"].get("history"):
-        _fix_history(wd, snap, old_files, r["steps"]["viewer"]["history"])
+        _keep_workdir(wd, snap, r["steps"]["viewer"]["history"])
     return r
 
 
@@ -396,28 +392,46 @@ def set_param(workdir, motion, name, value):
             "params": get_params(wd)}
 
 
-@_safe
-def set_params(workdir, changes):
-    """批次套用：changes＝{motion: {name: 數值或 None（回到預設）}}，數值夾在範圍內，一次寫入 parts.json；不重算動畫。"""
-    wd = Path(workdir)
+def _refuse_params(wd, changes):
+    """changes 不能寫入時回結果 dict，可以時回 None。"""
     bad = [f"{m}.{n}" for m, t in changes.items() for n in t if m not in MOTIONS or n not in PARAMS]
     if bad:
         return {"status": "FAIL", "message": f"不支援的參數：{'、'.join(bad)}", "next": "重新開啟專案後再調整"}
     if not (wd / "parts.json").exists():
         return {"status": "needs_input", "message": "還沒有部件設定，無法調整參數", "next": "先按「一鍵生成角色」"}
+    return None
+
+
+def clamp(name, value):
+    spec = PARAMS[name]
+    return round(min(spec["max"], max(spec["min"], float(value))), 3)
+
+
+def _write_params(wd, changes):
+    """changes 夾在範圍內合併進 parts.json 的 motion_overrides，一次寫入。呼叫者持有專案鎖。"""
+    ov = load_json(wd / "parts.json").get("motion_overrides", {})
+    for motion, table in changes.items():
+        cur = ov.setdefault(motion, {})
+        for name, value in table.items():
+            if value is None:
+                cur.pop(name, None)
+            else:
+                cur[name] = clamp(name, value)
+        if not cur:
+            ov.pop(motion)
+    _write_overrides(wd, ov)
+
+
+@_safe
+def set_params(workdir, changes):
+    """批次寫入：changes＝{motion: {name: 數值或 None（回到預設）}}，數值夾在範圍內，一次寫入 parts.json；不重算動畫。
+    要重算並同步時改用 apply_params(changes=...)：參數在同一個交易裡寫，失敗或取消時一起還原。"""
+    wd = Path(workdir)
+    refused = _refuse_params(wd, changes)
+    if refused:
+        return refused
     with _lock(wd):
-        ov = load_json(wd / "parts.json").get("motion_overrides", {})
-        for motion, table in changes.items():
-            cur = ov.setdefault(motion, {})
-            for name, value in table.items():
-                spec = PARAMS[name]
-                if value is None:
-                    cur.pop(name, None)
-                else:
-                    cur[name] = round(min(spec["max"], max(spec["min"], float(value))), 3)
-            if not cur:
-                ov.pop(motion)
-        _write_overrides(wd, ov)
+        _write_params(wd, changes)
     return {"status": "ok", "message": f"已寫入 {sum(map(len, changes.values()))} 項參數", "params": get_params(wd)}
 
 
@@ -441,28 +455,6 @@ def _open_viewer(wd):
     if r.get("status") == "PASS" and Path(wd).is_dir():  # 開啟時發佈的就是目前參數：第一次同步後的還原才回得去
         _mark_published(wd)
     return r
-
-
-def _published_files(wd):
-    return viewer_bridge._state(Path(wd)).get("published", {}).get("files", {})
-
-
-def _fix_history(wd, snap, old_files, keep):
-    """export 直接寫 spine/，所以 _sync 存進 history 的是 export 的新檔。同步成功後改放操作前已發佈的檔案（取自快照），
-    版本還原才回到操作前那一版；並把這次改到的工作目錄檔案舊版一起存進去（_keep_workdir）。
-    不在 spine/ 放回舊檔再發佈：放回會讓開著的 Viewer 先重新載入舊版，之後發佈沿用 Atlas 修改時間，
-    Viewer 不重載貼圖（真實視窗驗收：補圖後 Viewer 看不到新圖）。"""
-    wd, keep = Path(wd), Path(keep)
-    if old_files:
-        for f in [f for f in keep.rglob("*") if f.is_file()]:
-            if f.relative_to(keep).as_posix() not in old_files and f.name != "inputs.json":
-                f.unlink()
-        for rel in old_files:
-            data = snap.get(wd / "spine" / rel)
-            if data is not None:
-                (keep / rel).parent.mkdir(parents=True, exist_ok=True)
-                (keep / rel).write_bytes(data)
-    _keep_workdir(wd, snap, keep)
 
 
 def _sync(wd):
@@ -507,7 +499,8 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
         if progress:
             progress(name, 0.95 * names.index(name) / len(names), f"產生中：{name}")
     with _lock(wd):
-        snap, old_files = _snapshot(wd), _published_files(wd)  # 取消時還原；同步後修正 history（_fix_history）
+        viewer_bridge.remember(wd)
+        snap = _snapshot(wd)  # 取消時還原；同步後把改到的工作目錄檔案舊版存進 history（_keep_workdir）
         try:
             run = lambda eng: pipeline.run(image, ",".join(motions), workdir=wd, resume=True, engine=eng, viewer=False,
                                            before_stage=before_stage)
@@ -533,9 +526,9 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
             if progress:
                 progress("viewer", 0.95, "同步到 Skeleton Viewer")
             running = viewer_bridge._running(viewer_bridge._state(wd))
-            v = _sync(wd)  # 先同步（Viewer 沒開也可以）：拿到 history 才能修正成操作前那一版
+            v = _sync(wd)  # 先同步（Viewer 沒開也可以）：拿到 history 才能存進操作前的工作目錄檔案
             if v.get("status") == "PASS" and v.get("history"):
-                _fix_history(wd, snap, old_files, v["history"])
+                _keep_workdir(wd, snap, v["history"])
             if not running and v.get("status") != "FAIL":
                 v = _open_viewer(wd)
             r.setdefault("steps", {})["viewer"] = v
@@ -553,9 +546,14 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
             "next": "按「品質檢查」查看原因"}
 
 
-def apply_params(workdir, progress=None, cancelled=None, no_cache=False):
-    """改過的參數一次套用：一個交易、一次匯出、一次 Viewer 同步。輸入沒變的階段沿用（incremental）；no_cache＝全部重做。"""
-    r = _apply_params(workdir, progress, cancelled, no_cache)
+def apply_params(workdir, progress=None, cancelled=None, no_cache=False, changes=None):
+    """改過的參數一次套用：一個交易、一次匯出、一次 Viewer 同步。輸入沒變的階段沿用（incremental）；no_cache＝全部重做。
+    changes（同 set_params）在交易裡寫入 parts.json：失敗或取消時 parts.json 跟著快照回到操作前。"""
+    if changes:
+        refused = _refuse_params(Path(workdir), changes)
+        if refused:
+            return refused
+    r = _apply_params(workdir, progress, cancelled, no_cache, changes)
     if r["status"] == "FAIL" and "steps" not in r:  # 重算本身失敗（實測：Happy 速度 200% 時 3.8 曲線無法表示某段位移）
         r["next"] = "這組參數目前做不出來：把剛調整的滑桿調小一點，或按滑桿旁的「還原」。Viewer 仍顯示上一版"
     if r["status"] in ("FAIL", "cancelled") and Path(workdir).is_dir():
@@ -563,25 +561,22 @@ def apply_params(workdir, progress=None, cancelled=None, no_cache=False):
     return r
 
 
-def _published_overrides(wd):
-    """參數回到 Viewer 目前顯示那一版的值（set_param 在 apply_params 之前就寫了 parts.json）。"""
-    h = load_json(wd / HISTORY) if (wd / HISTORY).exists() else {}
-    if "published" in h and (wd / "parts.json").exists():
-        _write_overrides(wd, h["published"] or {})
-
-
 @_safe
-def _apply_params(workdir, progress, cancelled, no_cache=False):
+def _apply_params(workdir, progress, cancelled, no_cache=False, changes=None):
     wd = Path(workdir)
     with _lock(wd):
         motions = ",".join(_motions(wd)) or "happy"
+
+        def update():
+            if changes:  # 快照之後才寫：還原時 parts.json 回到操作前
+                _write_params(wd, changes)
+            return incremental.update(wd, progress, cancelled, no_cache, motions)
 
         def viewer():
             if progress:
                 progress("viewer", 0.95, "同步到 Viewer")
             return _sync(wd)
-        r = _transaction(wd, [("update", "", lambda: incremental.update(wd, progress, cancelled, no_cache, motions)),
-                              ("viewer", "", viewer)], "已套用參數", None, cancelled, before=lambda: _published_overrides(wd))
+        r = _transaction(wd, [("update", "", update), ("viewer", "", viewer)], "已套用參數", None, cancelled)
     steps = r.get("steps") or {}
     if "update" in steps:  # 各階段（重做或沿用）攤平成 animate／expose／export，與 viewer 並列
         inner = steps.pop("update")
@@ -711,14 +706,17 @@ def export_assets(workdir, dest):
 
 @_safe
 def viewer_open(workdir):
-    r = _open_viewer(Path(workdir))
+    """開啟時會發佈 spine/、寫 Viewer 與參數紀錄：拿專案鎖，CLI／Agent 正在更新時不會發佈一半的輸出。"""
+    with _lock(Path(workdir)):
+        r = _open_viewer(Path(workdir))
     return {**r, "message": r.get("detail") or ("Viewer 已開啟" if r["status"] == "PASS" else r["status"]),
             **({"next": "到「環境」頁安裝 Skeleton Viewer 與 Java"} if r["status"] == "BLOCKED" else {})}
 
 
 @_safe
 def viewer_close(workdir):
-    r = viewer_bridge.close(Path(workdir))
+    with _lock(Path(workdir)):  # 改寫 viewer_state.json：不能蓋掉同時進行的同步寫下的發佈紀錄
+        r = viewer_bridge.close(Path(workdir))
     return {**r, "message": r["detail"]}
 
 

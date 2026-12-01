@@ -96,10 +96,11 @@ def _candidates(which, run):
 
 def command(agent, exe, cwd, image=None, model=None):
     """非互動、只讀的指令；提示一律走 stdin（不放 argv：.cmd 經過 cmd.exe，換行會截斷、& | % 會被當成指令）。
-    Claude：只允許 Read，拒絕寫檔與 Bash。Codex：唯讀沙箱，圖片以附件交給它。不用略過權限檢查的旗標。"""
+    cwd 是只放了這次要給它的圖片（或什麼都沒有）的暫存資料夾。Claude：有圖片時只能讀 cwd（只給 Read 會讓它讀得到整顆硬碟，實測），
+    沒有圖片時連 Read 都不給；拒絕寫檔與 Bash。Codex：唯讀沙箱，圖片以附件交給它。不用略過權限檢查的旗標。"""
     if agent == "claude":
-        return [exe, "-p", "--allowedTools", "Read", "--disallowedTools", "Bash", "Edit", "Write", "NotebookEdit",
-                "--permission-mode", "dontAsk", "--add-dir", str(cwd), *(["--model", model] if model else [])]
+        return [exe, "-p", *(["--allowedTools", "Read(./**)"] if image else []), "--disallowedTools", "Bash", "Edit", "Write",
+                "NotebookEdit", *([] if image else ["Read"]), "--permission-mode", "dontAsk", *(["--model", model] if model else [])]
     return [exe, "exec", *(["-i", str(image)] if image else []), "--skip-git-repo-check", "-C", str(cwd),
             "--sandbox", "read-only", *(["-m", model] if model else []), "-"]
 
@@ -110,19 +111,32 @@ def _unsafe(*paths):
             "請把圖片移到名稱單純的資料夾後重試") if bad else None
 
 
-def _call(agent, exe, prompt, cwd, timeout, run, image=None, model=None):
-    """回傳 (標準輸出, 錯誤說明, 給進階紀錄的細節)；逾時丟 _Timeout（逾時不自動重試，交給使用者決定）。"""
-    try:
-        r = run(command(agent, exe, cwd, image, model), input=prompt, cwd=str(cwd), capture_output=True,
-                text=True, encoding="utf-8", errors="replace", timeout=timeout, **NO_WINDOW)
-    except subprocess.TimeoutExpired:
-        raise _Timeout(f"{NAMES[agent]} 超過 {timeout} 秒沒有完成，已停止；專案沒有變更") from None
-    except OSError as e:
-        return "", f"{NAMES[agent]} 無法執行", str(e)
-    tail = "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-5:])
-    if r.returncode != 0:
-        return "", f"{NAMES[agent]} 執行失敗", f"exit={r.returncode}\n{tail}"
-    return r.stdout or "", None, tail
+def _call(agent, exe, prompt, timeout, run, image=None, model=None):
+    """回傳 (標準輸出, 錯誤說明, 給進階紀錄的細節)；逾時丟 _Timeout（逾時不自動重試，交給使用者決定）。
+    送圖的唯一出口：使用者沒有同意交給這個 Agent 就不送（呼叫者忘了檢查也一樣）。
+    Agent 在新的暫存資料夾執行，裡面只有這張圖的複本（提示裡的圖片路徑換成複本）：讀不到圖片旁與工作目錄的其他檔案。"""
+    if image is not None and not service.consented([agent]):
+        return "", _no_consent([agent]), ""
+    with tempfile.TemporaryDirectory(prefix="c2s-ai-", ignore_cleanup_errors=True) as cwd:
+        if image is not None:
+            copy = Path(cwd) / Path(image).name
+            shutil.copyfile(image, copy)
+            prompt, image = prompt.replace(str(image), str(copy)), copy
+        try:
+            r = run(command(agent, exe, cwd, image, model), input=prompt, cwd=cwd, capture_output=True,
+                    text=True, encoding="utf-8", errors="replace", timeout=timeout, **NO_WINDOW)
+        except subprocess.TimeoutExpired:
+            raise _Timeout(f"{NAMES[agent]} 超過 {timeout} 秒沒有完成，已停止；專案沒有變更") from None
+        except OSError as e:
+            return "", f"{NAMES[agent]} 無法執行", str(e)
+        tail = "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-5:])
+        if r.returncode != 0:
+            return "", f"{NAMES[agent]} 執行失敗", f"exit={r.returncode}\n{tail}"
+        return r.stdout or "", None, tail
+
+
+def _no_consent(names):
+    return f"還沒有同意把圖片交給 {'、'.join(NAMES[n] for n in names)}，沒有把圖片送給它"
 
 
 def _check(image, doc):
@@ -181,9 +195,13 @@ def make_parts(image, workdir=None, hint="", which=None, timeout=600, run=subpro
         return _save_parts(image, target, doc, workdir, {**base, "cache": "hit",
                                                          "message": "這張圖分析過了：沿用上次的結果，沒有呼叫 AI"})
     order, why = _candidates(which, run)
+    # 偵測是現在做的，可能多出啟動後才登入、使用者沒同意過的 AI：只交給同意過的
+    refused = [n for n, _ in order if not service.consented([n])]
+    order = [(n, exe) for n, exe in order if n not in refused]
     if not order:
-        return {**base, "status": "BLOCKED", "message": f"沒有可用的 AI：{why}",
-                "next": "到「AI 設定」檢查，或改為提供這張圖的部件設定檔（<圖名>.parts.json）"}
+        return {**base, "status": "BLOCKED", "message": _no_consent(refused) if refused else f"沒有可用的 AI：{why}",
+                "next": "到「AI 設定」按「重新檢查」後，再按「一鍵生成角色」同意把圖片交給它；或改為提供這張圖的部件設定檔（<圖名>.parts.json）"
+                if refused else "到「AI 設定」檢查，或改為提供這張圖的部件設定檔（<圖名>.parts.json）"}
     prompt = PARTS_PROMPT.format(image=image, width=width, height=height,
                                  hint=f"使用者補充：{hint}" if hint else "", spec=parts_format())
     calls, problem, detail = 0, "", ""
@@ -191,7 +209,7 @@ def make_parts(image, workdir=None, hint="", which=None, timeout=600, run=subpro
         for _ in range(1 + retries):
             calls += 1
             try:
-                out, problem, detail = _call(name, exe, prompt, image.parent, timeout, run, image, model)
+                out, problem, detail = _call(name, exe, prompt, timeout, run, image, model)
             except _Timeout as e:
                 return {**base, "status": "FAIL", "message": str(e), "next": "按「重試」再試一次，或到「AI 設定」把等待上限調長",
                         "agent": name, "agent_calls": calls}
@@ -207,7 +225,8 @@ def make_parts(image, workdir=None, hint="", which=None, timeout=600, run=subpro
                 return _save_parts(image, target, doc, workdir, {
                     **base, "agent": name, "agent_calls": calls,
                     "message": f"{NAMES[name]} 已分析完成並通過檢查" + (f"（呼叫 {calls} 次，含失敗重試）" if calls > 1 else "")})
-    return {**base, "status": "FAIL", "message": problem, "next": "按「重試」再試一次，或改為提供 parts.json",
+    return {**base, "status": "FAIL", "message": problem + (f"；{_no_consent(refused)}" if refused else ""),
+            "next": "按「重試」再試一次，或改為提供 parts.json",
             "agent": name, "agent_calls": calls, "detail": detail}
 
 
@@ -227,7 +246,8 @@ def _parse(text):
 
 
 def adjust_motion(workdir, text, which=None, timeout=300, run=subprocess.run, motion=None, model=None, retries=0):
-    """motion：使用者在介面選取的動畫；需求沒有點名其他動畫時只改這一段。參數一次寫入（service.set_params）。"""
+    """motion：使用者在介面選取的動畫；需求沒有點名其他動畫時只改這一段。不寫檔：回傳的 updates 交給
+    service.apply_params(changes=...)，在同一個交易裡寫入並重算，失敗或取消時一起還原。"""
     wd = Path(workdir)
     if motion:
         text = f"（目前選取的動畫：{motion}；需求沒有點名其他動畫時只調整 {motion}）{text}"
@@ -241,7 +261,7 @@ def adjust_motion(workdir, text, which=None, timeout=300, run=subprocess.run, mo
         for _ in range(1 + retries):
             calls += 1
             try:
-                out, problem, _detail = _call(name, exe, prompt, wd, timeout, run, model=model)
+                out, problem, _detail = _call(name, exe, prompt, timeout, run, model=model)
             except _Timeout as e:
                 return {"status": "FAIL", "message": str(e), "next": "按「重試」再試一次，或直接拉滑桿", "agent": name, "agent_calls": calls}
             if problem is None:
@@ -257,10 +277,7 @@ def adjust_motion(workdir, text, which=None, timeout=300, run=subprocess.run, mo
                 if not changes:
                     problem = f"{NAMES[name]} 沒有給出可用的參數"
                     continue
-                res = service.set_params(wd, changes)
-                if res["status"] != "ok":
-                    return {**res, "agent": name, "agent_calls": calls}
-                done = [{"motion": m, "name": k, "value": res["params"][m][k]} for m, t in changes.items() for k in t]
+                done = [{"motion": m, "name": k, "value": service.clamp(k, v)} for m, t in changes.items() for k, v in t.items()]
                 return {"status": "ok", "message": f"已更新 {len(done)} 個參數", "agent": name, "agent_calls": calls,
-                        "changes": done, "params": res["params"]}
+                        "changes": done, "updates": changes}
     return {"status": "FAIL", "message": problem, "next": "換個說法再試，或直接拉滑桿", "agent": name, "agent_calls": calls}

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import shutil
 
 import numpy as np
 import pytest
@@ -287,6 +288,81 @@ def test_publish_killed_midway_reopens_as_a_complete_version(wd, monkeypatch, ki
     assert vb.validate(wd)["status"] == "PASS"
     assert vb.sync(wd, restore=True)["status"] == "PASS"
     assert _atlas_pages_exist(spine) and _digest(spine) == v1
+
+
+@pytest.mark.parametrize("killed_at", ["save:character.png", "save:images/p0.png", "replace:images/p0.png",
+                                       "replace:character.png", "replace:character.json", "drop"])
+def test_killed_publish_recovers_to_exactly_the_old_version(wd, monkeypatch, killed_at):
+    """發佈到一半程式被關掉（含正在把舊檔存進 history 的時候）：重新開啟時先做的回復要讓 spine/ 整個是上一版，
+    不能留下新舊混合或寫到一半的檔案。"""
+    monkeypatch.setattr(vb.atlas, "MAX_PAGE", 40)
+    vb.sync(wd)
+    spine = wd / "spine"
+    v1 = _digest(spine)
+    monkeypatch.setattr(vb.atlas, "MAX_PAGE", 2048)
+    Image.new("RGBA", (20, 30), (0, 0, 255, 255)).save(wd / "layers" / "p0.png")
+    kind, _, rel = killed_at.partition(":")
+    real_copy, real_replace = vb.shutil.copy2, vb._replace
+
+    def copy(src, dst, *a, **k):
+        dst = os.fspath(dst)
+        if kind == "save" and (spine / vb.JOURNAL).exists() and ("/" + rel) in dst.replace("\\", "/") and "history" in dst:
+            with open(dst, "wb") as f:  # 寫到一半
+                f.write(open(src, "rb").read()[:40])
+            raise SystemExit("程式被關掉")
+        return real_copy(src, dst, *a, **k)
+
+    def replace(src, dst, tries=20):
+        if kind == "replace" and dst == spine / rel:
+            raise SystemExit("程式被關掉")
+        real_replace(src, dst, tries)
+
+    def drop(*a):
+        raise SystemExit("程式被關掉")
+    monkeypatch.setattr(vb.shutil, "copy2", copy)
+    monkeypatch.setattr(vb, "_replace", replace)
+    if kind == "drop":
+        monkeypatch.setattr(vb, "_drop_stale_pages", drop)
+    with pytest.raises(SystemExit):
+        vb.sync(wd)
+    monkeypatch.undo()
+    vb._recover(spine)  # 重新開啟後的第一次同步先做這一步
+    assert _digest(spine) == v1 and not (spine / vb.JOURNAL).exists()
+
+
+def test_restore_after_cli_publish_returns_the_previous_version(workcopy, monkeypatch, capsys):
+    """c2s update 的 export 直接改寫 spine/：之後的同步要把原本發佈的那一版存進 history，c2s viewer sync --restore
+    才真的回到上一版（c2s update --viewer 也一樣）。"""
+    from character_to_spine import cli, incremental
+    wd = workcopy("synth_a")
+    monkeypatch.setattr(vb, "sample", lambda path, fps=60, env=None: {"animations": {}})
+    monkeypatch.setattr(vb, "detect", lambda: dict(OK))
+    out = wd / "spine" / "character.json"
+
+    def c2s(*args):
+        rc = cli.main([*args, "-w", str(wd)])
+        capsys.readouterr()
+        return rc
+
+    def speed(v):
+        incremental.write_overrides(wd, {"happy": {"speed": v}})
+    assert c2s("viewer", "sync") == 0
+    v1 = out.read_bytes()
+    shutil.rmtree(wd / "spine" / vb.PUBLISHED)  # 舊版程式發佈的專案：還沒有上一版的副本
+    speed(1.5)
+    assert c2s("update") == 0 and c2s("viewer", "sync") == 0
+    v2 = out.read_bytes()
+    assert v2 != v1
+    assert c2s("viewer", "sync", "--restore") == 0
+    assert out.read_bytes() == v1
+    assert c2s("viewer", "sync") == 0 and out.read_bytes() == v2  # 輸入仍是新版：再同步回到 v2
+    state = json.loads((wd / "spine" / "viewer_state.json").read_text(encoding="utf-8"))
+    (wd / "spine" / "viewer_state.json").write_text(json.dumps({**state, "pid": 4242}), encoding="utf-8")
+    monkeypatch.setattr(vb, "_running", lambda s: True)  # Viewer 開著：c2s update --viewer 直接同步
+    speed(0.8)
+    assert c2s("update", "--viewer") == 0 and out.read_bytes() not in (v1, v2)
+    assert c2s("viewer", "sync", "--restore") == 0
+    assert out.read_bytes() == v2
 
 
 def test_sync_leaves_non_page_png_alone(wd):

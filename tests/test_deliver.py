@@ -144,3 +144,22 @@ def test_v150_workdir_copy_delivers_and_viewer_accepts_it(tmp_path):
     assert v["checks"]["atlas"]["status"] == "PASS" and v["checks"]["pages"]["status"] == "PASS"
     if v["checks"]["viewer"]["status"] == "PASS":  # 有 Java 與 Viewer 時官方 runtime 也要解析成功
         assert v["status"] == "PASS", v
+
+
+def test_export_with_nothing_changed_keeps_the_quality_report(workcopy):
+    from character_to_spine import save_json
+    from character_to_spine.spine_exporter import export
+    wd = workcopy("synth_a")
+    export(wd)
+    report = wd / "quality" / "quality_report.json"
+    report.parent.mkdir(exist_ok=True)
+    save_json(report, {"kept": True})
+    export(wd)  # 內容相同：c2s export --to 之後交付摘要仍讀得到品質報告
+    assert report.exists()
+    layer = next((wd / "layers").glob("*.png"))
+    from PIL import Image
+    img = Image.open(layer).convert("RGBA")
+    img.putpixel((img.width // 2, img.height // 2), (1, 2, 3, 255))
+    img.save(layer)
+    export(wd)  # 輸出變了：報告失效
+    assert not report.exists()

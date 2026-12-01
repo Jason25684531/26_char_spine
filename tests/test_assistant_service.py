@@ -80,6 +80,24 @@ def test_project_lock_blocks_a_second_job(workcopy):
     assert not (wd / ".assistant.lock").exists()
 
 
+def test_viewer_open_and_close_wait_for_the_project_lock(workcopy, monkeypatch):
+    """Agent 的 c2s update 在 animate 與 export 之間時按「開啟 Viewer」：不能發佈一半更新的輸出、不能改寫 Viewer 的紀錄。"""
+    wd = workcopy("synth_a")
+    import threading
+    touched = []
+    monkeypatch.setattr(service.viewer_bridge, "open_viewer", lambda wd: touched.append("open") or {"status": "PASS"})
+    monkeypatch.setattr(service.viewer_bridge, "close", lambda wd: touched.append("close") or {"status": "ok", "detail": "x"})
+    out = []
+    with project_lock(wd, "c2s update"):
+        for fn in (service.viewer_open, service.viewer_close):
+            t = threading.Thread(target=lambda fn=fn: out.append(fn(wd)))
+            t.start()
+            t.join()
+    assert not touched and not (wd / service.HISTORY).exists()
+    assert all(r["status"] == "BLOCKED" and "c2s update" in r["message"] and r["next"] == "等目前的工作完成後再試" for r in out), out
+    assert service.viewer_open(wd)["status"] == "PASS" and service.viewer_close(wd)["status"] == "ok"
+
+
 def test_replace_part_changes_only_that_layer(workcopy, monkeypatch, tmp_path):
     wd = workcopy("synth_a")
     _fake_sync(monkeypatch, [])
@@ -150,6 +168,7 @@ def _fake_run(outputs, calls):
 
 
 def test_agent_detect_and_make_parts(monkeypatch, synth, tmp_path):
+    service.give_consent(agent.AGENTS)  # 送圖前一定要有同意
     monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.exe")
     calls = []
     found = agent.detect(_fake_run([], calls), which=lambda n: f"C:/bin/{n}.exe" if n == "claude" else None)
@@ -182,7 +201,8 @@ def test_agent_adjust_motion_clamps_into_parts_json(workcopy, monkeypatch):
     r = agent.adjust_motion(wd, "更活潑", which="codex",
                             run=_fake_run(['好的：{"happy": {"energy": 9, "speed": 1.5}, "nope": {}}'], []))
     assert r["status"] == "ok", r
-    assert load_json(wd / "parts.json")["motion_overrides"]["happy"] == {"energy": 2.5, "speed": 1.5}
+    assert {(c["name"], c["value"]) for c in r["changes"] if c["motion"] == "happy"} == {("energy", 2.5), ("speed", 1.5)}
+    assert "nope" not in r["updates"] and not load_json(wd / "parts.json").get("motion_overrides")  # 套用時才寫
 
 
 def test_recent_skips_entries_without_workdir(monkeypatch, tmp_path):
@@ -292,17 +312,32 @@ def test_replace_part_failure_restores_everything(workcopy, monkeypatch, tmp_pat
     assert _tree(wd) == before
 
 
-def test_apply_params_failure_rolls_back_to_published_params(workcopy, monkeypatch):
+def test_apply_params_failure_rolls_back_to_previous_params(workcopy, monkeypatch):
     wd = workcopy("synth_a")
-    (wd / service.HISTORY).write_text(json.dumps({"published": {"happy": {"energy": 1.2}}}), encoding="utf-8")
     service._write_overrides(wd, {"happy": {"energy": 1.2}})
     anims = (wd / "animations.json").read_bytes()
-    service.set_param(wd, "happy", "energy", 2.0)
     monkeypatch.setattr(service.incremental.exposure, "expose", lambda _wd, **_: (_ for _ in ()).throw(service.C2SError("expose 壞了")))
-    r = service.apply_params(wd)
+    r = service.apply_params(wd, changes={"happy": {"energy": 2.0}})
     assert r["status"] == "FAIL" and "已還原到操作前" in r["message"], r
     assert (wd / "animations.json").read_bytes() == anims
     assert service.get_params(wd)["happy"]["energy"] == 1.2 and r["params"]["happy"]["energy"] == 1.2
+
+
+def test_cancel_after_blocked_sync_keeps_the_params_that_were_there(workcopy, monkeypatch):
+    """沒開 Viewer（同步 BLOCKED、沒有 assistant_history.json）時套用 1.5，再套用 2.0 並取消：
+    parts.json 要留在 1.5（spine/ 的輸出也還是 1.5），下次套用才不會把沒人確認過的 2.0 偷偷發佈出去。"""
+    wd = workcopy("synth_a")
+    monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "BLOCKED", "detail": "沒有 Java"})
+    assert service.apply_params(wd, changes={"happy": {"energy": 1.5}})["status"] == "BLOCKED"
+    assert not (wd / service.HISTORY).exists()
+    out = (wd / "spine" / "character.json").read_bytes()
+    checks = iter(range(99))
+    r = service.apply_params(wd, cancelled=lambda: next(checks) >= 2, changes={"happy": {"energy": 2.0}})
+    assert r["status"] == "cancelled" and "已還原到操作前" in r["message"], r
+    assert service.get_params(wd)["happy"]["energy"] == 1.5 and r["params"]["happy"]["energy"] == 1.5
+    assert (wd / "spine" / "character.json").read_bytes() == out
+    bad = service.apply_params(wd, changes={"happy": {"nope": 1}})
+    assert bad["status"] == "FAIL" and service.get_params(wd)["happy"]["energy"] == 1.5
 
 
 def test_generate_new_image_without_parts_json_needs_input_before_pipeline(monkeypatch, tmp_path):
@@ -446,6 +481,19 @@ def test_restore_after_replace_brings_layers_back_and_next_apply_keeps_them(work
     assert _sha_dir(wd / "layers")["arm_l.png"] == layers["arm_l.png"] and service._stale_layers(wd) == []
 
 
+def test_restore_works_for_a_project_published_by_the_old_version(workcopy, monkeypatch):
+    """舊版程式發佈過的專案（沒有 spine/.published）：第一次套用參數後還原，也要回到套用前那一版。"""
+    import shutil
+    wd = workcopy("synth_a")
+    _real_sync(monkeypatch)
+    assert service.apply_params(wd)["status"] == "ok"
+    shutil.rmtree(wd / "spine" / service.viewer_bridge.PUBLISHED)
+    out = wd / "spine" / "character.json"
+    v1 = out.read_bytes()
+    assert service.apply_params(wd, changes={"happy": {"energy": 1.4}})["status"] == "ok" and out.read_bytes() != v1
+    assert service.restore(wd)["status"] == "ok" and out.read_bytes() == v1
+
+
 def test_restore_warns_when_layers_differ_from_viewer(workcopy, monkeypatch, tmp_path):
     wd = workcopy("synth_a")
     monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "PASS", "restored_from": "x"})
@@ -495,6 +543,7 @@ def test_replace_part_publishes_new_image_without_reverting_spine_and_restore_go
 
 
 def test_agent_prompt_goes_through_stdin_and_unsafe_paths_are_refused(monkeypatch, synth, tmp_path):
+    service.give_consent(agent.AGENTS)  # 送圖前一定要有同意
     monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.cmd")
     image, _ = synth("synth_b")
     seen = []
@@ -522,6 +571,7 @@ def test_agent_prompt_goes_through_stdin_and_unsafe_paths_are_refused(monkeypatc
 
 
 def test_make_parts_fails_when_agent_leaves_old_parts_json_untouched(monkeypatch, synth, tmp_path):
+    service.give_consent(agent.AGENTS)  # 送圖前一定要有同意
     monkeypatch.setattr(agent.shutil, "which", lambda n: f"C:/bin/{n}.exe")
     image, _ = synth("synth_b")
     img = tmp_path / image.name

@@ -249,7 +249,6 @@ def export(workdir, spine_version=DEFAULT_SPINE_VERSION, spine_exe=None):
     wd = Path(workdir)
     conv = {}
     data = build_skeleton(wd, spine_version, conv)
-    (wd / "quality" / "quality_report.json").unlink(missing_ok=True)  # 重新匯出後需要重跑 c2s refine 才有有效的品質報告
     out = wd / "spine"
     images = out / "images"
     images.mkdir(parents=True, exist_ok=True)
@@ -270,6 +269,8 @@ def export(workdir, spine_version=DEFAULT_SPINE_VERSION, spine_exe=None):
     # Viewer 只看 JSON／Atlas 的修改時間：貼圖變了 JSON 內容相同也要重寫，Viewer 才會重新載入
     if written or not (json_path.is_file() and json_path.read_text(encoding="utf-8") == json.dumps(data, ensure_ascii=False, indent=2)):
         save_json(json_path, data)
+        # 輸出真的變了，舊的品質報告才失效；內容相同的重新匯出（例如 c2s export --to）不動它
+        (wd / "quality" / "quality_report.json").unlink(missing_ok=True)
     report = {"json": str(json_path), "spine_version": spine_version, **conv,
               "spine_import": import_to_spine(json_path, out / "character.spine", spine_exe)}
     save_json(wd / "export_report.json", report)

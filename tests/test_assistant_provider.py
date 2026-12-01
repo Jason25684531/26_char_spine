@@ -51,6 +51,7 @@ def art(synth, tmp_path):
     img = tmp_path / "art" / image.name
     img.parent.mkdir()
     img.write_bytes(image.read_bytes())
+    service.give_consent(agent.AGENTS)  # 送圖前一定要有同意；不同意的情境另外測
     return img, image.with_name(image.stem + ".parts.json").read_text(encoding="utf-8")
 
 
@@ -115,6 +116,31 @@ def test_auto_tries_agents_in_order(art):
     assert [Path(c[0]).stem for c in agent_calls(log)] == ["claude", "codex"]
 
 
+def test_auto_never_sends_the_image_to_an_ai_without_consent(art, own_config):
+    """啟動時只有 Claude 可用、只同意了 Claude；之後 Codex 也登入了（沒按重新檢查）。Claude 失敗時不能改把圖片交給 Codex。"""
+    img, parts = art
+    (own_config / "assistant.json").unlink()
+    service.give_consent(["claude"])
+    log = []
+    r = agent.make_parts(img, img.parent / "wd", retries=0,
+                         run=fake_run([subprocess.CompletedProcess([], 1, "", "boom"), parts], log))
+    assert [Path(c[0]).stem for c in agent_calls(log)] == ["claude"], r
+    assert r["status"] == "FAIL" and "Codex" in r["message"] and "同意" in r["message"], r
+    (own_config / "assistant.json").unlink()  # 一家都沒同意：完全不呼叫，白話說明
+    log.clear()
+    r = agent.make_parts(img, img.parent / "wd", retries=0, run=fake_run([parts], log))
+    assert r["status"] == "BLOCKED" and not agent_calls(log) and "同意" in r["message"] and "c2s" not in r["message"], r
+
+
+def test_send_point_refuses_an_image_without_consent(art, own_config):
+    """送圖的出口自己把關：呼叫者忘了檢查同意也送不出去。"""
+    img, _ = art
+    (own_config / "assistant.json").unlink()
+    log = []
+    out, problem, _ = agent._call("codex", "C:/bin/codex.exe", "看圖", 5, fake_run(["{}"], log), image=img)
+    assert not log and out == "" and "同意" in problem
+
+
 # ---------- 6. Agent 只讀、本機寫檔 ----------
 
 def test_agents_get_read_only_access_and_local_code_writes_validated_json(art):
@@ -129,11 +155,58 @@ def test_agents_get_read_only_access_and_local_code_writes_validated_json(art):
         cmd = agent_calls(log)[0]
         assert not any("Edit(" in c or c == "workspace-write" for c in cmd), cmd
         if which == "claude":
-            assert cmd[cmd.index("--allowedTools") + 1] == "Read" and "--model" in cmd and "m-1" in cmd
+            assert cmd[cmd.index("--allowedTools") + 1] == "Read(./**)" and "--model" in cmd and "m-1" in cmd
         else:
             assert cmd[cmd.index("--sandbox") + 1] == "read-only" and cmd[cmd.index("-m") + 1] == "m-1"
-            assert str(img) in cmd and cmd[-1] == "-"  # 圖片以附件交給 Codex
+            assert img.name == Path(cmd[cmd.index("-i") + 1]).name and cmd[-1] == "-"  # 圖片（暫存資料夾裡的複本）以附件交給 Codex
         assert all(k.get("creationflags") == getattr(subprocess, "CREATE_NO_WINDOW", 0) for _, k in log)
+
+
+def _sees(log, seen):
+    """假 Agent 的回覆：記下它被放在哪個資料夾、那裡有哪些檔案（暫存資料夾在呼叫結束後就刪掉）。"""
+    def look(answer):
+        def run(cmd):
+            cwd = log[-1][1]["cwd"]
+            seen.append((cmd, cwd, sorted(os.listdir(cwd)), log[-1][1]["input"]))
+            return subprocess.CompletedProcess(cmd, 0, answer, "")
+        return run
+    return look
+
+
+def test_parts_agent_sees_only_the_consented_image(art):
+    """同意的是這一張圖：AI 在只放了它的暫存資料夾執行，讀不到圖片旁的其他檔案；結果照樣讀回並寫出。"""
+    img, parts = art
+    (img.parent / "其他角色.psd").write_bytes(b"secret")
+    for which in ("claude", "codex"):
+        log, seen = [], []
+        img.with_name(img.stem + ".parts.json").unlink(missing_ok=True)
+        r = agent.make_parts(img, img.parent / "wd", which=which, refresh=True, run=fake_run([_sees(log, seen)(parts)], log))
+        assert r["status"] == "ok" and load_json(img.with_name(img.stem + ".parts.json"))["parts"] == json.loads(parts)["parts"], r
+        cmd, cwd, files, prompt = seen[0]
+        assert Path(cwd).resolve() != img.parent.resolve() and files == [img.name]
+        assert str(img) not in prompt and str(Path(cwd) / img.name) in prompt
+        assert str(img.parent) not in " ".join(cmd)
+        if which == "claude":
+            assert cmd[cmd.index("--allowedTools") + 1] == "Read(./**)"  # 只能讀執行資料夾（實測：不給規則時也只讀得到這裡）
+        else:
+            assert cmd[cmd.index("-C") + 1] == cwd and cmd[cmd.index("-i") + 1] == str(Path(cwd) / img.name)
+        assert not Path(cwd).exists()  # 用完就刪
+
+
+def test_motion_agent_gets_no_files_at_all(workcopy):
+    """動作描述只有文字：AI 在空的暫存資料夾執行，不能讀工作目錄（圖層、原圖）。"""
+    wd = workcopy("synth_a")
+    for which in ("claude", "codex"):
+        log, seen = [], []
+        r = agent.adjust_motion(wd, "更活潑", which=which, run=fake_run([_sees(log, seen)('{"happy": {"energy": 1.3}}')], log))
+        assert r["status"] == "ok", r
+        cmd, cwd, files, _ = seen[0]
+        assert files == [] and Path(cwd).resolve() != wd.resolve() and str(wd) not in " ".join(cmd)
+        if which == "claude":
+            assert "--allowedTools" not in cmd and "--add-dir" not in cmd
+            assert "Read" in cmd[cmd.index("--disallowedTools") + 1:cmd.index("--permission-mode")]
+        else:
+            assert cmd[cmd.index("-C") + 1] == cwd and "-i" not in cmd
 
 
 def test_no_new_output_fails_and_old_parts_json_is_untouched(art):
@@ -208,13 +281,18 @@ def test_failed_validation_is_not_cached(art, own_config):
 
 
 def test_adjust_motion_writes_once_and_counts_calls(workcopy, monkeypatch):
+    """Agent 只把描述換成參數、不寫檔；套用時在 apply_params 的交易裡一次寫入。"""
     wd = workcopy("synth_a")
+    monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "unchanged"})
     writes = []
     real = service._write_overrides
     monkeypatch.setattr(service, "_write_overrides", lambda *a: writes.append(1) or real(*a))
     r = agent.adjust_motion(wd, "更活潑", which="codex",
                             run=fake_run(['{"happy": {"energy": 9, "speed": 1.5}, "idle": {"hair": 1.2}}'], []))
-    assert r["status"] == "ok" and r["agent_calls"] == 1 and len(writes) == 1, r
+    assert r["status"] == "ok" and r["agent_calls"] == 1 and not writes, r
+    assert {(c["motion"], c["name"], c["value"]) for c in r["changes"]} == {("happy", "energy", 2.5), ("happy", "speed", 1.5),
+                                                                            ("idle", "hair", 1.2)}
+    assert service.apply_params(wd, changes=r["updates"])["status"] == "ok" and len(writes) == 1
     assert load_json(wd / "parts.json")["motion_overrides"] == {"happy": {"energy": 2.5, "speed": 1.5}, "idle": {"hair": 1.2}}
 
 
