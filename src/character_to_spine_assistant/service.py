@@ -29,6 +29,11 @@ from character_to_spine.spine_exporter import export
 from character_to_spine.validator import HAPPY_MIN_SECONDS, validate
 from character_to_spine.workdir_snapshot import in_scope, outside_overrides, rollback as _rollback, snapshot as _snapshot
 
+try:
+    from character_to_spine import mesh as _mesh
+except ImportError:  # 核心還沒有網格功能：介面停用網格區並說明原因
+    _mesh = None
+
 STAGES = ("analyze", "prepare", "rig", "animate", "expose", "export", "validate")
 OUTPUTS = {"analyze": "analysis.json", "prepare": "metadata.json", "rig": "rig.json", "animate": "animations.json",
            "expose": "expose/state.json", "export": "spine/character.json", "validate": "validation_report.json"}
@@ -475,23 +480,58 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
             "next": "按「品質檢查」查看原因", "detail": raw}
 
 
-def apply_params(workdir, progress=None, cancelled=None, no_cache=False, changes=None):
+def apply_params(workdir, progress=None, cancelled=None, no_cache=False, changes=None, mesh=None):
     """改過的參數一次套用：一個交易、一次匯出、一次 Viewer 同步。輸入沒變的階段沿用（incremental）；no_cache＝全部重做。
-    changes＝{motion: {name: 數值或 None（回到預設）}}，數值夾在範圍內，在交易裡寫入 parts.json：失敗或取消時 parts.json 跟著快照回到操作前。"""
-    if changes:
-        refused = _refuse_params(Path(workdir), changes)
-        if refused:
-            return refused
-    r = _apply_params(workdir, progress, cancelled, no_cache, changes)
+    changes＝{motion: {name: 數值或 None（回到預設）}}，數值夾在範圍內，在交易裡寫入 parts.json：失敗或取消時 parts.json 跟著快照回到操作前。
+    mesh＝mesh.configure 的參數 {enabled, target, mode, per_part}：在同一個交易與專案鎖裡、動畫參數寫入之後執行。"""
+    refused = (_refuse_params(Path(workdir), changes) if changes else None) or (_refuse_mesh(mesh) if mesh else None)
+    if refused:
+        return refused
+    r = _apply_params(workdir, progress, cancelled, no_cache, changes, mesh)
     if r["status"] == "FAIL" and "steps" not in r:  # 重算本身失敗（實測：Happy 速度 200% 時 3.8 曲線無法表示某段位移）
         r["next"] = "這組參數目前做不出來：把剛調整的滑桿調小一點，或按滑桿旁的「還原」。Viewer 仍顯示上一版"
     if Path(workdir).is_dir():
         r["params"] = get_params(workdir)  # 操作後（失敗或取消時是還原後）的參數：UI 依此判斷這批值是否已寫入、把滑桿移回
+        if _mesh is not None:
+            r["mesh"] = mesh_status(workdir)
     return r
 
 
+MESH_RANGE = (100, 10000)
+NO_MESH = "這個版本的核心還沒有網格功能"
+
+
+def _refuse_mesh(mesh):
+    if _mesh is None:
+        return {"status": "needs_input", "message": NO_MESH, "next": "更新到含網格功能的版本；其他功能照常可用"}
+    target = mesh.get("target", 2000)
+    if not MESH_RANGE[0] <= target <= MESH_RANGE[1]:
+        return {"status": "needs_input", "message": f"網格面數要在 100～10,000 之間（目前是 {target}）",
+                "next": "把面數調回範圍內再套用"}
+    return None
+
+
 @_safe
-def _apply_params(workdir, progress, cancelled, no_cache=False, changes=None):
+def mesh_status(workdir):
+    """目前的網格設定與實際面數（唯讀）；核心沒有網格功能時 status＝unavailable。
+    核心的 status 停用時 target 為 None、也不帶 mode／per_part：設定取自 parts.json 的 mesh（設計 D5），介面才有值可顯示。"""
+    if _mesh is None:
+        return {"status": "unavailable", "message": NO_MESH, "next": "更新到含網格功能的版本；其他功能照常可用"}
+    wd = Path(workdir)
+    pj = wd / "parts.json"
+    cfg = {"target": 2000, "mode": "adaptive", "per_part": {},
+           **((load_json(pj).get("mesh") or {}) if pj.exists() else {})}
+    return {**_mesh.status(wd), **{k: cfg[k] for k in ("target", "mode", "per_part")}}
+
+
+@_safe
+def mesh_preview(workdir):
+    """{部件: {vertices, triangles}}（原圖座標），給預覽畫網格線。"""
+    return _mesh.preview(Path(workdir)) if _mesh is not None else {}
+
+
+@_safe
+def _apply_params(workdir, progress, cancelled, no_cache=False, changes=None, mesh=None):
     wd = Path(workdir)
     with _lock(wd):
         motions = ",".join(_motions(wd)) or "happy"
@@ -499,6 +539,8 @@ def _apply_params(workdir, progress, cancelled, no_cache=False, changes=None):
         def update():
             if changes:  # 快照之後才寫：還原時 parts.json 回到操作前
                 _write_params(wd, changes)
+            if mesh:
+                _mesh.configure(wd, **mesh)
             return incremental.update(wd, progress, cancelled, no_cache, motions)
 
         def viewer():

@@ -10,6 +10,7 @@ import com.esotericsoftware.spine.Animation.MixBlend;
 import com.esotericsoftware.spine.Animation.MixDirection;
 import com.esotericsoftware.spine.Animation.Timeline;
 import com.esotericsoftware.spine.attachments.AttachmentLoader;
+import com.esotericsoftware.spine.attachments.MeshAttachment;
 import com.esotericsoftware.spine.attachments.RegionAttachment;
 
 /** Lives in the runtime package because the shrunk Viewer jar dropped most public getters.
@@ -38,8 +39,8 @@ public class Sampler {
 		loader.setAccessible(true);
 		loader.set(json, new AttachmentLoader() {
 			public RegionAttachment newRegionAttachment (Skin skin, String name, String path) { return new RegionAttachment(name); }
-			// Our exporter only writes region attachments; other types are skipped (SkeletonJson drops null).
-			public com.esotericsoftware.spine.attachments.MeshAttachment newMeshAttachment (Skin skin, String name, String path) { return null; }
+			public MeshAttachment newMeshAttachment (Skin skin, String name, String path) { return new MeshAttachment(name); }
+			// Other types are not written by our exporter; SkeletonJson drops null.
 			public com.esotericsoftware.spine.attachments.BoundingBoxAttachment newBoundingBoxAttachment (Skin skin, String name) { return null; }
 			public com.esotericsoftware.spine.attachments.ClippingAttachment newClippingAttachment (Skin skin, String name) { return null; }
 			public com.esotericsoftware.spine.attachments.PathAttachment newPathAttachment (Skin skin, String name) { return null; }
@@ -75,6 +76,17 @@ public class Sampler {
 			out.append("{\"name\":").append(str(s.name)).append(",\"bone\":").append(str(s.boneData.name))
 				.append(",\"attachment\":").append(s.attachmentName == null ? "null" : str(s.attachmentName)).append('}');
 		}
+		// Mesh attachments: counts, setup-pose world vertices, and per animation the number of triangles whose signed area flips vs setup.
+		skeleton.setToSetupPose();
+		skeleton.updateWorldTransform();
+		Array<Slot> meshSlots = new Array<Slot>();
+		java.util.ArrayList<float[]> setupArea = new java.util.ArrayList<float[]>();
+		for (Slot slot : skeleton.getSlots())
+			if (slot.attachment instanceof MeshAttachment) {
+				meshSlots.add(slot);
+				setupArea.add(areas(slot));
+			}
+		int[][] flips = new int[meshSlots.size][data.animations.size];
 		out.append("],\"animations\":{");
 		Array<Animation> animations = data.animations;
 		for (int a = 0; a < animations.size; a++) {
@@ -104,6 +116,12 @@ public class Sampler {
 				for (int i = 0; i < timelines.size; i++)
 					timelines.get(i).apply(skeleton, t, t, null, 1, MixBlend.setup, MixDirection.in);
 				skeleton.updateWorldTransform();
+				for (int m = 0; m < meshSlots.size; m++) {
+					if (!(meshSlots.get(m).attachment instanceof MeshAttachment)) continue;
+					float[] now = areas(meshSlots.get(m)), setup = setupArea.get(m);
+					for (int k = 0; k < now.length; k++)
+						if (now[k] * setup[k] < 0) flips[m][a]++;
+				}
 				frames.append('[');
 				Array<Bone> pose = skeleton.getBones();
 				for (int i = 0; i < pose.size; i++) {
@@ -116,10 +134,56 @@ public class Sampler {
 			}
 			out.append("],\"frames\":[").append(frames).append("]}");
 		}
-		out.append("}}");
+		out.append("},\"meshes\":[");
+		skeleton.setToSetupPose();
+		skeleton.updateWorldTransform();
+		for (int m = 0; m < meshSlots.size; m++) {
+			Slot slot = meshSlots.get(m);
+			MeshAttachment mesh = (MeshAttachment)slot.attachment;
+			float[] world = new float[mesh.getWorldVerticesLength()];
+			mesh.computeWorldVertices(slot, 0, world.length, world, 0, 2);
+			if (m > 0) out.append(',');
+			out.append("{\"slot\":").append(str(slot.getData().name))
+				.append(",\"vertices\":").append(world.length / 2).append(",\"triangles\":").append(mesh.getTriangles().length / 3)
+				.append(",\"hull\":").append(mesh.getHullLength() / 2).append(",\"weighted\":").append(mesh.getBones() != null)
+				.append(",\"max_index\":").append(maxIndex(mesh.getTriangles())).append(",\"setup\":[");
+			for (int k = 0; k < world.length; k++) {
+				if (k > 0) out.append(',');
+				out.append(world[k]);
+			}
+			out.append("],\"flips\":{");
+			for (int a = 0; a < animations.size; a++) {
+				if (a > 0) out.append(',');
+				out.append(str(animations.get(a).name)).append(':').append(flips[m][a]);
+			}
+			out.append("}}");
+		}
+		out.append("]}");
 		PrintStream ps = new PrintStream(System.out, false, "UTF-8");
 		ps.println(out);
 		ps.flush();
+	}
+
+	/** Signed area of each triangle of the slot's mesh in world space. */
+	static float[] areas (Slot slot) {
+		MeshAttachment mesh = (MeshAttachment)slot.attachment;
+		float[] w = new float[mesh.getWorldVerticesLength()];
+		mesh.computeWorldVertices(slot, 0, w.length, w, 0, 2);
+		short[] t = mesh.getTriangles();
+		float[] out = new float[t.length / 3];
+		for (int i = 0; i < out.length; i++) {
+			int a = (t[i * 3] & 0xffff) * 2, b = (t[i * 3 + 1] & 0xffff) * 2, c = (t[i * 3 + 2] & 0xffff) * 2;
+			out[i] = (w[b] - w[a]) * (w[c + 1] - w[a + 1]) - (w[b + 1] - w[a + 1]) * (w[c] - w[a]);
+		}
+		return out;
+	}
+
+	/** Largest vertex index as the runtime stored it (short): a negative value means the index overflowed. */
+	static int maxIndex (short[] t) {
+		int max = Integer.MIN_VALUE;
+		for (short s : t)
+			max = Math.max(max, s);
+		return max;
 	}
 
 	static String str (String s) {

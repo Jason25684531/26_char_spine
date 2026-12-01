@@ -184,10 +184,16 @@ def build_skeleton(workdir, spine_version=DEFAULT_SPINE_VERSION, stats=None, ani
         "bones": bones,
         "slots": rig["slots"],
         "skins": [{"name": "default", "attachments": {
-            s["name"]: {s["attachment"]: {k: v for k, v in rig["attachments"][s["attachment"]].items()
-                                          if v or k in ("width", "height")}} for s in rig["slots"]}}],
+            s["name"]: {s["attachment"]: _attachment(rig["attachments"][s["attachment"]], rig)} for s in rig["slots"]}}],
         "animations": animations,
     }
+
+
+def _attachment(att, rig):
+    if "mesh" in att:
+        from . import mesh
+        return mesh.to_spine(att, rig)
+    return {k: v for k, v in att.items() if v or k in ("width", "height")}
 
 
 def find_spine():
