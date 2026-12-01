@@ -634,3 +634,106 @@ def test_save_json_unique_temp_and_retries_locked_target(monkeypatch, tmp_path):
     monkeypatch.setattr(os, "replace", flaky)
     save_json(target, {"v": 3})
     assert load_json(target) == {"v": 3} and len(tries) == 2 and [p.name for p in tmp_path.iterdir()] == ["a.json"]
+
+
+# ---------- 部件檢視與修復（Final Consolidation 8.2～8.4） ----------
+
+def _paint(wd, part, color=(0, 255, 0, 255)):
+    from PIL import Image
+    f = wd / "layers" / f"{part}.png"
+    im = Image.open(f).convert("RGBA")
+    im.putpixel((im.width // 2, im.height // 2), color)
+    im.save(f)
+
+
+def test_resplit_part_recuts_only_that_part(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+    _fake_sync(monkeypatch, [])
+    clean = _sha_dir(wd / "layers")
+    _paint(wd, "arm_l")  # 這個部件的圖層壞了：重新拆圖要從原圖切回來
+    _paint(wd, "head")  # 別的部件的手動修改不能被一起蓋掉
+    painted = _sha_dir(wd / "layers")
+    r = service.resplit_part(wd, "arm_l")
+    assert r["status"] in ("ok", "warning"), r
+    after = _sha_dir(wd / "layers")
+    assert after["arm_l.png"] == clean["arm_l.png"]
+    assert {n: h for n, h in after.items() if n != "arm_l.png"} == {n: h for n, h in painted.items() if n != "arm_l.png"}
+
+
+def test_repair_part_touches_only_that_part(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+    _fake_sync(monkeypatch, [])
+    _paint(wd, "head")
+    before = _sha_dir(wd / "layers")
+    r = service.repair_part(wd, "arm_l")
+    assert r["status"] in ("ok", "warning"), r
+    after = _sha_dir(wd / "layers")
+    assert [n for n in before if before[n] != after[n]] in ([], ["arm_l.png"])
+
+
+def test_part_repair_cancelled_returns_to_before(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+    _fake_sync(monkeypatch, [])
+    before = _tree(wd)
+    seen = []
+    r = service.resplit_part(wd, "arm_l", progress=lambda s, *a: seen.append(s), cancelled=lambda: "prepare" in seen)
+    assert r["status"] == "cancelled" and "已還原到操作前" in r["message"], r
+    assert _tree(wd) == before
+
+
+def test_advanced_ai_unavailable_without_consent_and_says_why(workcopy):
+    ok, why = service.advanced_ai(workcopy("synth_a"))
+    assert not ok and "同意" in why
+
+
+def test_candidate_that_cannot_be_placed_is_refused_with_reason(workcopy, tmp_path):
+    from PIL import Image
+    wd = workcopy("synth_a")
+    big = tmp_path / "big.png"
+    Image.new("RGBA", (4000, 4000), (255, 0, 0, 255)).save(big)
+    ok, why = service.check_candidate(wd, "arm_l", big)
+    assert not ok and "比畫布大" in why
+    good = tmp_path / "good.png"
+    Image.open(wd / "layers" / "arm_l.png").save(good)
+    assert service.check_candidate(wd, "arm_l", good) == (True, "")
+
+
+def test_defect_explanation_is_plain_and_names_the_other_part():
+    d = {"kind": "foreign", "part": "arm_l", "from": "weapon", "basis": ["ownership", "seethrough"], "px": 812,
+         "bbox": [10, 20, 30, 40]}
+    text = service.explain_defect(d)
+    assert "武器" in text and "foreign" not in text and "812" not in text and "ownership" not in text
+
+
+def test_open_project_reads_defects_of_last_full_check(workcopy):
+    wd = workcopy("synth_a")
+    rep = wd / "quality" / "quality_report.json"
+    doc = json.loads(rep.read_text(encoding="utf-8")) if rep.exists() else {}
+    doc["check"] = {"defects": [{"kind": "foreign", "part": "arm_l", "from": "body", "px": 9, "bbox": [1, 2, 3, 4]}]}
+    rep.parent.mkdir(exist_ok=True)
+    rep.write_text(json.dumps(doc), encoding="utf-8")
+    assert [d["part"] for d in service.open_project(wd)["defects"]] == ["arm_l"]
+
+
+def test_part_blocked_by_purity_rolls_back_and_explains_plainly(workcopy, monkeypatch):
+    from character_to_spine import pipeline
+    wd = workcopy("synth_a")
+    _fake_sync(monkeypatch, [])
+    real = pipeline.expose_part
+    bad = [{"kind": "foreign", "part": "arm_l", "from": "body", "basis": ["ownership", "fill_range"], "px": 40,
+            "bbox": [70, 180, 10, 10], "animation": None, "t": None}]
+
+    def blocked(wd_, names, expand=False, quality="standard"):
+        r = real(wd_, names, expand, quality=quality)
+        keep = wd_ / "candidates" / "t1" / "layers"
+        keep.mkdir(parents=True)
+        (keep / "arm_l.png").write_bytes((wd_ / "layers" / "arm_l.png").read_bytes())
+        raise pipeline.Blocked({**r, "status": "BLOCKED", "defects": bad, "candidates": "candidates/t1",
+                                "message": "沒有發布", "next": "修正"})
+    monkeypatch.setattr(service.pipeline, "expose_part", blocked)
+    before = _tree(wd)
+    r = service.resplit_part(wd, "arm_l", quality="high")
+    assert r["status"] == "BLOCKED" and r["defects"] == bad, r
+    assert "身體" in r["message"] and "foreign" not in r["message"] and "fill_range" not in r["message"]
+    assert r["candidate"].endswith("arm_l.png") and Path(r["candidate"]).is_file()
+    assert {k: v for k, v in _tree(wd).items() if not k.startswith("candidates/")} == before  # 已發布的版本不變

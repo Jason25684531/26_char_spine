@@ -26,7 +26,10 @@ def _replace(wd, tmp_path, name, arr):
     png = tmp_path / f"{name}_fixed.png"
     Image.fromarray(arr).save(png)
     prepare(wd, replace={name: str(png)})
-    return pipeline.expose_part(wd, [name])
+    try:
+        return pipeline.expose_part(wd, [name])
+    except pipeline.Blocked as e:  # 被擋下：不發布，結果放在例外裡
+        return e.result
 
 
 def _kinds(r, name):
