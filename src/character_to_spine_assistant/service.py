@@ -22,11 +22,11 @@ from character_to_spine import (C2SError, NeedsInput, ProjectBusy, __version__, 
 from character_to_spine.animation_builder import MOTIONS, duration
 from character_to_spine.deliver import deliver
 from character_to_spine.doctor import doctor, shared_runtime
-from character_to_spine.gen_repair import overrides_dir
 from character_to_spine.image_processor import composite, prepare
 from character_to_spine.quality import check as quality_check
 from character_to_spine.spine_exporter import export
 from character_to_spine.validator import HAPPY_MIN_SECONDS, validate
+from character_to_spine.workdir_snapshot import in_scope, outside_overrides, rollback as _rollback, snapshot as _snapshot
 
 STAGES = ("analyze", "prepare", "rig", "animate", "expose", "export", "validate")
 OUTPUTS = {"analyze": "analysis.json", "prepare": "metadata.json", "rig": "rig.json", "animate": "animations.json",
@@ -105,75 +105,15 @@ def _steps(plan, progress, cancelled):
     return out, None
 
 
-# 交易範圍（設計 D3）：階段會改寫的檔案。範圍外的檔案（使用者自己放的、預覽影片、Viewer 的歷史與狀態）不快照也不刪除
-SCOPE = ("analysis.json", "parts.json", "parts.template.json", "grid_overlay.png", "source_rgba.png", "metadata.json",
-         "missing_parts.json", "layer_preview.png", "repair_tasks.md", "rig.json", "animations.json", "tuning.json",
-         "run_state.json", "validation_report.json", "export_report.json", "quality/quality_report.json", "layers", "masks",
-         "repair_masks", "gen_inputs", "visual_review", "manual", "seethrough_candidates", "reference_candidates", "expose", "overrides",
-         "spine", "incremental.json")
-# expose/cache/ 以內容為鍵：還原後留著也不會被誤用，不必每次快照
-_NOT_SNAPSHOT = {"history", ".published", ".staging", ".viewer.lock", "viewer_state.json", "cache"}
 ROLLED_BACK = "已還原到操作前"
 WD_SAVED, WD_CREATED, OV_SAVED = "assistant_workdir", "assistant_created.json", "assistant_overrides"
-
-
-def _outside_overrides(wd):
-    """人工修補圖與補圖紀錄的資料夾在工作目錄外（圖片旁的 <圖名>.overrides/）時回傳它，否則 None（已在 SCOPE 的 overrides/）。"""
-    try:
-        odir = overrides_dir(wd, load_json(wd / "parts.json"))
-    except (OSError, ValueError):
-        return None
-    return None if odir.resolve().is_relative_to(wd.resolve()) else odir
-
-
-def _in_scope(wd):
-    wd = Path(wd)
-    out = []
-    for rel in SCOPE:
-        p = wd / rel
-        if p.is_dir():
-            out += [f for f in p.rglob("*") if f.is_file() and not _NOT_SNAPSHOT & set(f.relative_to(wd).parts)]
-        elif p.is_file():
-            out.append(p)
-    odir = _outside_overrides(wd)
-    return out + ([f for f in odir.rglob("*") if f.is_file()] if odir and odir.is_dir() else [])
-
-
-def _snapshot(wd):
-    """交易範圍內的檔案內容（放記憶體；預覽與 Viewer 歷史不在範圍內）。"""
-    return {p: p.read_bytes() for p in _in_scope(wd)}
-
-
-def _rollback(wd, snap):
-    """只動交易範圍內的檔案：多出來的刪掉、改過的寫回。回傳沒有還原成功的檔案（被其他程式開著時）；一個失敗不影響其他。"""
-    failed = []
-    for p in _in_scope(wd):
-        if p not in snap:
-            try:
-                p.unlink()
-            except OSError:
-                failed.append(p.as_posix())
-    # character.json 最後寫：開著的 Viewer 不會讀到新 JSON 配舊 Atlas
-    for p, data in sorted(snap.items(), key=lambda kv: kv[0].name == "character.json"):
-        try:
-            if not p.is_file() or p.read_bytes() != data:
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(data)
-        except OSError:
-            failed.append(p.as_posix())
-    return [_rel(wd, f) for f in failed]
-
-
-def _rel(wd, p):
-    p = Path(p)
-    return p.relative_to(wd).as_posix() if p.is_relative_to(wd) else str(p)
 
 
 def _keep_workdir(wd, snap, keep):
     """這次操作改到的檔案（spine/ 以外，例如 layers/、metadata.json、圖片旁的 overrides/）把舊版存進這次發佈的 history 資料夾
     （跟著 history 的 20 份上限清理），還原那一版時一起放回：工作目錄的圖層＝Viewer 顯示的版本。"""
     wd, keep = Path(wd), Path(keep)
-    odir = _outside_overrides(wd)
+    odir = outside_overrides(wd)
     where = lambda p: (WD_SAVED, p.relative_to(wd)) if p.is_relative_to(wd) else (OV_SAVED, p.relative_to(odir))
     for p, data in snap.items():
         if p.is_relative_to(wd / "spine") or (odir is None and not p.is_relative_to(wd)):
@@ -183,7 +123,7 @@ def _keep_workdir(wd, snap, keep):
             (keep / tag / rel).parent.mkdir(parents=True, exist_ok=True)
             (keep / tag / rel).write_bytes(data)
     created = {WD_SAVED: [], OV_SAVED: []}
-    for p in _in_scope(wd):
+    for p in in_scope(wd):
         if p not in snap and not p.is_relative_to(wd / "spine"):
             tag, rel = where(p)
             created[tag].append(rel.as_posix())
@@ -664,7 +604,7 @@ def restore(workdir):
             h["published"] = ov
             save_json(hist, h)
         src = wd / "spine" / "history" / (r["restored_from"] + ".restored")
-        roots = {WD_SAVED: wd, OV_SAVED: _outside_overrides(wd)}
+        roots = {WD_SAVED: wd, OV_SAVED: outside_overrides(wd)}
         for tag, base in roots.items():  # 這一版的圖層、metadata 與圖片旁的人工修補圖一起放回
             for f in (src / tag).rglob("*") if base and (src / tag).is_dir() else []:
                 if f.is_file():

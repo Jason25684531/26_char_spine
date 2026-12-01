@@ -11,7 +11,7 @@ from .analyzer import analyze
 from .doctor import doctor
 from .animation_builder import MOTIONS, build_animations, parse_motions
 from . import gen_repair, incremental, repair_log
-from .image_processor import ENGINES, prepare, restore_on_error
+from .image_processor import ENGINES, prepare
 from .preview import write_previews
 from .deliver import deliver
 from .exposure import expose
@@ -19,6 +19,7 @@ from .quality import check, refine
 from .rig_builder import PRESETS, build_rig
 from .spine_exporter import export
 from .validator import validate
+from .workdir_snapshot import restore_on_error
 
 
 READ_ONLY = {"check"}  # 不取專案鎖：別的工作進行中也能檢查。validate 會寫 validation_report.json，要取鎖
