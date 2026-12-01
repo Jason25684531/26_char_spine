@@ -62,9 +62,15 @@ def character(group, name, out, art):
     if (wd / "source_rgba.png").exists():
         put(wd / "source_rgba.png", dst / "data" / "source_rgba.png")
     for anim in sorted(p.name for p in (ACC / "viewer" / name).iterdir() if p.is_dir()) if (ACC / "viewer" / name).is_dir() else []:
-        v, e = ACC / "viewer" / name / anim, dst / "evidence" / anim
+        v, e, r2 = ACC / "viewer" / name / anim, dst / "evidence" / anim, ACC / "viewer_r2" / name / anim
+        if r2.is_dir():  # 今天改過並在隔離桌面重新擷取的段落：只放新的擷取，舊的不代表現在的成果
+            for f in sorted(p for p in r2.iterdir() if p.suffix.lower() in (".png", ".gif")):
+                put(f, e / ("viewer_r2_" + f.name))
+            continue_old = False
+        else:
+            continue_old = [name, anim] not in STALE
         for f in ("contact_sheet.png", "zoom_upper_2x.png", f"{anim}_viewer_capture_loop.gif", "before_after_v150_viewer.png"):
-            if (v / f).exists() and [name, anim] not in STALE:  # 擷取之後動畫又改過：舊的 Viewer 畫面不代表現在的成果
+            if (v / f).exists() and continue_old:
                 put(v / f, e / ("viewer_" + f if not f.startswith(anim) else f))
         r = art / "final" / name / anim
         for f in ("sheet_dark.png", "sheet_light.png", f"{anim}_loop.gif"):
@@ -97,7 +103,18 @@ def qa_matrix():
             rv = reviews[k].get(key)
             row[f"review_{k}"] = rv["verdict"] if rv else "NOT_TESTED"
             row[f"review_{k}_defects"] = [f"{d.get('where')}：{d.get('what')}" for d in (rv or {}).get("defects", [])]
-        if list(key) in STALE:
+        r2 = next((x for x in (load(ACC / "viewer_r2" / "viewer_evidence_r2.json") or {}).get("rows", [])
+                   if (x.get("character"), x.get("animation")) == key), None)
+        if r2:  # 今天重新擷取的段落：Viewer 結果與審查結論都以第二輪為準
+            row.update(viewer_playback=r2.get("status", "NOT_TESTED"), viewer_capture="隔離桌面、軟體 OpenGL（第二輪）",
+                       viewer_took_focus=r2.get("focus_taken_launches", r2.get("foreground_hits")))
+            for k in "AB":
+                rr = next((x for x in (load(ACC / "art" / f"rereview_{k}.json") or [])
+                           if (x.get("character"), x.get("animation")) == key), None)
+                row[f"review_{k}_first_round"] = row[f"review_{k}"]
+                row[f"review_{k}"] = rr["verdict"] if rr else "NOT_TESTED"
+                row[f"review_{k}_defects"] = [f"{d.get('where')}：{d.get('what')}" for d in (rr or {}).get("defects", [])]
+        elif list(key) in STALE:
             row.update(viewer_playback="NOT_TESTED", viewer_took_focus=None, review_A_previous=row["review_A"],
                        review_B_previous=row["review_B"], review_A="NOT_TESTED", review_B="NOT_TESTED",
                        note="這段動畫在 Viewer 擷取與美術審查之後改過；check／一致性以角色資料夾 evidence/ 的檔案為準，審查結論是改之前的")
@@ -109,6 +126,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--art", default=r"C:\Project\char_spine\art_work")
     ap.add_argument("--name", default="Character-to-Spine-v1.5.1-RC")
+    ap.add_argument("--commit", default="HEAD", help="Source/ 要放的 commit（與安裝檔相同的 release commit）")
+    ap.add_argument("--zip", help="另外壓成這個檔名的 zip，放在資料夾旁")
     a = ap.parse_args()
     art, out = Path(a.art), OUT151 / a.name
     if out.exists():
@@ -137,16 +156,21 @@ def main():
     put(ACC / "art", acc / "Art")
     for f in ("acceptance.md", "acceptance.json"):
         put(ACC / "ui" / f, acc / "UI" / f)
-    for f in ("clean_install.md", "clean_install.json"):
-        put(ACC / "release" / f, acc / "Install" / f)
+    for f in sorted((ACC / "release").glob("clean_install*.*")):
+        put(f, acc / "Install" / f.name)
+    put(ACC / "restore" / "restore_report.md", acc / "Restore" / "restore_report.md")
+    put(ACC / "restore" / "restore_report.json", acc / "Restore" / "restore_report.json")
+    for f in ("viewer_evidence_r2.md", "viewer_evidence_r2.json"):
+        if (ACC / "viewer_r2" / f).exists():
+            put(ACC / "viewer_r2" / f, acc / "Viewer-Evidence" / f)
     for f in ("viewer_evidence.md", "viewer_evidence.json", "before_after.json"):
         put(ACC / "viewer" / f, acc / "Viewer-Evidence" / f)
-    for run in sorted((ROOT / "output" / "test_runs").glob("v1.5.1_final_*.json")):
+    for run in sorted([*(ROOT / "output" / "test_runs").glob("v1.5.1_final_*.json"), *(ROOT / "output" / "test_runs").glob("v1.5.1_release_*.json")]):
         put(run, acc / "Tests" / run.name)
-    tar = subprocess.run(["git", "-C", str(ROOT), "archive", "HEAD"], capture_output=True, check=True).stdout
+    tar = subprocess.run(["git", "-C", str(ROOT), "archive", a.commit], capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
         t.extractall(out / "Source", filter="data")
-    commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", a.commit], capture_output=True, text=True, check=True).stdout.strip()
     (out / "Source" / "COMMIT.txt").write_text(commit + "\n", encoding="utf-8")
     put(ACC / "README_release.md", out / "README.md")
     for f in ("CHANGELOG.md", "LICENSES.md"):
@@ -158,6 +182,8 @@ def main():
     (out / "SHA256SUMS.txt").write_text("".join(
         f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(out).as_posix()}\n" for p in files), encoding="utf-8")
     size = sum(p.stat().st_size for p in files)
+    if a.zip:
+        shutil.make_archive(str(OUT151 / a.zip.removesuffix(".zip")), "zip", OUT151, a.name)
     print(json.dumps({"out": str(out), "commit": commit, "files": len(files), "mb": round(size / 1e6, 1),
                       "missing": missing, "text_files_with_dev_paths": leaks}, ensure_ascii=False, indent=1))
 
