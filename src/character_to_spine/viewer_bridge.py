@@ -236,13 +236,14 @@ def _save_published(spine, rels):
         shutil.copy2(spine / r, pub / r)
 
 
-def _send_to_back(pid, timeout=10.0):
+def _send_to_back(pid, timeout=10.0, settle=1.5):
     """背景模式：Viewer 的視窗一出現就排到所有視窗後面（不啟用、不移動、不改大小），回傳有沒有找到視窗。
-    Viewer 3.8.99 沒有啟動位置的選項，只能在視窗出現後處理，所以會先在螢幕中央出現一瞬間。"""
+    Viewer 3.8.99 沒有啟動位置的選項，而且建立視窗時會自己要求成為前景視窗（實測 31 次啟動有 6 次搶走前景）：
+    視窗出現後再看 settle 秒，它一變成前景就把前景還給原本的視窗。使用者自己切換視窗時跟著改記那一個。"""
     if os.name != "nt":
         return False
     import ctypes.wintypes as wt
-    u = ctypes.windll.user32
+    u, me = ctypes.windll.user32, ctypes.windll.kernel32.GetCurrentThreadId()
     u.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
     found = []
 
@@ -253,14 +254,24 @@ def _send_to_back(pid, timeout=10.0):
         if owner.value == pid and u.IsWindowVisible(h):
             found.append(h)
         return True
-    end = time.time() + timeout
-    while time.time() < end and not found:
+    seen, prev, end = False, None, time.time() + timeout
+    while time.time() < end:
+        del found[:]
         u.EnumWindows(each, 0)
-        if not found:
-            time.sleep(0.02)
-    for h in found:
-        u.SetWindowPos(h, 1, 0, 0, 0, 0, 0x0013)  # HWND_BOTTOM；SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
-    return bool(found)
+        for h in found:
+            u.SetWindowPos(h, 1, 0, 0, 0, 0, 0x0013)  # HWND_BOTTOM；SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+        front, owner = u.GetForegroundWindow(), wt.DWORD()
+        thread = u.GetWindowThreadProcessId(front, ctypes.byref(owner))
+        if front and owner.value != pid:
+            prev = front
+        elif front and prev and u.IsWindow(prev):  # 與前景執行緒共用輸入狀態時，系統才允許把前景交給別的視窗
+            u.AttachThreadInput(me, thread, True)
+            u.SetForegroundWindow(prev)
+            u.AttachThreadInput(me, thread, False)
+        if found and not seen:
+            seen, end = True, time.time() + settle
+        time.sleep(0.02)
+    return seen
 
 
 def remember(wd):

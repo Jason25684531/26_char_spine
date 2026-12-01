@@ -7,13 +7,18 @@
   載入時依名稱播放。這裡用 JAVA_TOOL_OPTIONS=-Duser.home=<out>/.viewer_home 給 Viewer 一份獨立的偏好檔，
   每段動畫寫入 animationName 後以 c2s viewer open 啟動；不動使用者自己的偏好、不改角色檔案的動畫順序。
 - 獨立偏好檔同時關掉骨頭除錯線、速度 1.0×、依角色高度設縮放。
+- 背景執行：Viewer 以 SW_SHOWNOACTIVATE 啟動，Guard 執行緒每 50 ms 檢查，視窗一出現就移到 C2S_VIEWER_POS（預設第二螢幕）的
+  Z 序最底層；Viewer 取得前景時試著還給原視窗（Windows 前景鎖下常失敗）。每段記錄視窗第一次出現的位置、多久移開、
+  有沒有成為前景視窗（evidence.json 的 window）。
 """
 import argparse
 import ctypes
 import ctypes.wintypes as wt
 import json
 import os
+import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -34,24 +39,89 @@ FPS = 10
 PREFS, zoom_for = vb.PREFS, vb.zoom_for
 
 
+def _find(pid):
+    """pid 的第一個可見、有標題的視窗 handle（沒有就 None）。"""
+    found = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def cb(h, _):
+        p = wt.DWORD()
+        u32.GetWindowThreadProcessId(h, ctypes.byref(p))
+        if p.value == pid and u32.IsWindowVisible(h) and u32.GetWindowTextLengthW(h):
+            found.append(h)
+        return True
+    u32.EnumWindows(cb, 0)
+    return found[0] if found else None
+
+
 def window(pid, timeout=20):
     """回傳 pid 的第一個可見視窗 handle。"""
     end = time.time() + timeout
     while time.time() < end:
-        found = []
-
-        @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
-        def cb(h, _):
-            p = wt.DWORD()
-            u32.GetWindowThreadProcessId(h, ctypes.byref(p))
-            if p.value == pid and u32.IsWindowVisible(h) and u32.GetWindowTextLengthW(h):
-                found.append(h)
-            return True
-        u32.EnumWindows(cb, 0)
-        if found:
-            return found[0]
+        h = _find(pid)
+        if h:
+            return h
         time.sleep(0.2)
     return None
+
+
+def _fg_pid():
+    p = wt.DWORD()
+    u32.GetWindowThreadProcessId(u32.GetForegroundWindow(), ctypes.byref(p))
+    return p.value
+
+
+class Guard:
+    """背景執行緒：從 Popen 那一刻起每 50 ms 找這次啟動的 Viewer（只認自己啟動的 pid），視窗一出現就 place()；
+    記錄視窗第一次出現的位置、多久後移開，以及 Viewer 有沒有成為前景視窗。open_viewer 內部要等 1 秒才回傳 pid，
+    所以暫時包住 subprocess.Popen 在啟動當下拿到 pid。"""
+
+    def __init__(self, prev):
+        self.prev, self.pid, self.h, self.t0, self.stop = prev, None, None, time.time(), False
+        p = wt.DWORD()
+        u32.GetWindowThreadProcessId(prev, ctypes.byref(p))
+        self.log = {"first_rect": None, "first_seen_s": None, "placed_s": None, "foreground_hits": [],
+                    "prev_foreground": {"hwnd": prev or None, "pid": p.value or None}}  # Viewer 搶到前景時要還給這個視窗
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def open(self, wd):
+        orig, guard = subprocess.Popen, self
+
+        class Popen(orig):
+            def __init__(self, args, *a, **k):
+                super().__init__(args, *a, **k)
+                if isinstance(args, list) and "-jar" in args:
+                    guard.pid, guard.t0 = self.pid, time.time()
+        subprocess.Popen = Popen
+        self.thread.start()
+        try:
+            return vb.open_viewer(wd)
+        finally:
+            subprocess.Popen = orig
+
+    def _run(self):
+        while not self.stop:
+            pid = self.pid
+            if pid and not self.h:
+                h = _find(pid)
+                if h:
+                    r = wt.RECT()
+                    u32.GetWindowRect(h, ctypes.byref(r))
+                    self.log["first_rect"] = [r.left, r.top, r.right, r.bottom]
+                    self.log["first_seen_s"] = round(time.time() - self.t0, 3)
+                    place(h, self.prev)
+                    self.h, self.log["placed_s"] = h, round(time.time() - self.t0, 3)
+            if pid and _fg_pid() == pid and len(self.log["foreground_hits"]) < 50:
+                # 前景可能是 Viewer 還沒有標題的另一個視窗（不等於 self.h），所以直接把前景還給啟動前的視窗
+                back = bool(self.prev and u32.SetForegroundWindow(self.prev))
+                self.log["foreground_hits"].append({"t": round(time.time() - self.t0, 2), "returned": back})
+            time.sleep(0.05)
+
+    def done(self):
+        self.stop = True
+        if self.thread.ident:
+            self.thread.join(1)
+        return {**self.log, "viewer_was_foreground": bool(self.log["foreground_hits"])}
 
 
 POS = tuple(int(v) for v in os.environ.get("C2S_VIEWER_POS", "-1320,40").split(","))  # 預設放第二螢幕（主螢幕給使用者）
@@ -195,16 +265,16 @@ def run_segment(wd, anim, length, home, zoom, out, cycle=None):
     (home / ".prefs").mkdir(parents=True, exist_ok=True)
     (home / ".prefs" / "spine-skeletonviewer").write_text(PREFS.format(zoom=zoom, anim=anim), encoding="utf-8")
     vb.close(wd)
-    prev = u32.GetForegroundWindow()
-    r = vb.open_viewer(wd)
-    if r["status"] != "PASS":
-        return {"status": "FAIL", "detail": f"open_viewer：{r}"}
-    pid = r["pid"]
+    guard = Guard(u32.GetForegroundWindow())
     try:
+        r = guard.open(wd)
+        if r["status"] != "PASS":
+            return {"status": "FAIL", "detail": f"open_viewer：{r}", "window": guard.done()}
+        pid = r["pid"]
         h = window(pid)
         if not h:
-            return {"status": "FAIL", "detail": "找不到 Viewer 視窗", "pid": pid}
-        place(h, prev)
+            return {"status": "FAIL", "detail": "找不到 Viewer 視窗", "pid": pid, "window": guard.done()}
+        place(h, guard.prev)
         time.sleep(1.2)
         t0 = time.time()
         frames = capture(h, 2 * length + 0.4)
@@ -213,9 +283,13 @@ def run_segment(wd, anim, length, home, zoom, out, cycle=None):
         c, m = checks(frames, alive, cycle or length, fps)
         sheet = save_frames(frames, out)
         zoom_png = save_zoom(frames, out)
+        rect = wt.RECT()
+        u32.GetWindowRect(h, ctypes.byref(rect))
         return {"status": "PASS" if all(c.values()) else "FAIL", "pid": pid, "checks": c, "metrics": m,
-                "seconds": round(2 * length + 0.4, 2), "loops": 2, "frames_dir": str(out), "contact_sheet": str(sheet), "zoom_upper_2x": zoom_png}
+                "seconds": round(2 * length + 0.4, 2), "loops": 2, "frames_dir": str(out), "contact_sheet": str(sheet), "zoom_upper_2x": zoom_png,
+                "window": {**guard.done(), "capture_rect": [rect.left, rect.top, rect.right, rect.bottom]}}
     finally:
+        guard.done()
         vb.close(wd)
 
 
