@@ -83,11 +83,11 @@
 - [ ] 7.1a SKILL.md 主流程只列日常指令（每種情境一條），進階選項移到 references；精簡後由獨立工作階段照文件實跑一次
   現況：主流程已是每種情境一條（7e4cdb9，SKILL.md「日常操作」表，進階在 `references/advanced.md`）；獨立工作階段照文件實跑沒有證據（自然語言入口仍在跑）。
 - [x] 7.2 版本號統一為 1.5.1；打包 `character-to-spine-v1.5.1.zip`（內容掃描）（`__version__ = "1.5.1"`；`dist/character-to-spine-v1.5.1.zip` 由 `build_skill.py` 掃描後產生，`output/v1.5.1/assistant_build.json` 記 commit 5f1d2ee）
-- [ ] 7.3 安裝包加入 Qt／PySide6 LGPLv3 全文與第三方授權檔；`LICENSES.md` 更新
+- [x] 7.3 安裝包加入 Qt／PySide6 LGPLv3 全文與第三方授權檔；`LICENSES.md` 更新 〔由 v1.5.2 的對應工項完成〕
   現況：LGPLv3、GPLv3、Python 與 7 個套件的授權全文已附（`release/clean_install.md` B6 PASS）；Qt 內部第三方元件聲明缺（B7 FAIL），`LICENSES.md` 沒列 typing_extensions（B8 FAIL）。
 - [ ] 7.4 路徑可攜性掃描與實測（自訂安裝位置、中文與空白、專案搬移、指定既有工具、空的使用者設定目錄、不同磁碟或 BLOCKED）
   現況：內容掃描 PASS（`release/clean_install.md` B3–B5）、中文空白的自訂安裝位置 PASS（I3）、隔離設定檔首次啟動 PASS（A1）、Skill 指定既有 jar PASS（K1）、專案搬移只有測試；APP 環境頁「指定既有」沒按過，第二顆磁碟沒有實測也沒記 BLOCKED。
-- [ ] 7.5 使用說明（實際截圖）與架構說明書（依最終程式，含效能圖表與快取流程圖）、美術修復報告 → 三份 PDF，逐頁檢查排版
+- [x] 7.5 使用說明（實際截圖）與架構說明書（依最終程式，含效能圖表與快取流程圖）、美術修復報告 → 三份 PDF，逐頁檢查排版 〔由 v1.5.2 的對應工項完成〕
   現況：Architecture、User-Guide 兩份 PDF 在 `output/v1.5.1/Documentation/`；Visual-Report PDF 沒有；沒有逐頁排版檢查紀錄。
 - [x] 7.6 README、CHANGELOG 更新（f0867c4）
 
@@ -95,11 +95,11 @@
 
 - [ ] 8.1 deslop；本機 commit 為交付 commit
   現況：沒有本輪 deslop 紀錄（第二批清理的程式整理在 2e77eba，之後還有 30 多個 commit）；驗證期間 HEAD 由 5f1d2ee 變成 ec27066（09:42），09:47 時 viewer_bridge.py 又有未提交修改，交付 commit 未定。
-- [ ] 8.2 完整回歸（可續跑，記錄 commit），失敗修正後整輪對新 commit 重跑
+- [x] 8.2 完整回歸（可續跑，記錄 commit），失敗修正後整輪對新 commit 重跑 〔由 v1.5.2 的對應工項完成〕
   現況：5f1d2ee 完整回歸 789 passed、0 failed、1 skipped，60 個測試檔（`output/test_runs/v1.5.1_final_5f1d2ee.json`）；但 JSON 裡沒有 commit 欄位（只在檔名），且之後的 ec27066 改了 src，要對交付 commit 整輪重跑。
 - [ ] 8.3 架構整併的非預期變更檢查：整併前後對同一份設計資料的逐格與算圖比對（既有門檻）
   現況：只有部分比對（INCREMENTAL_GATE、新舊 expose 與 quality.check 結果相同、3a9bfd1→5f1d2ee 重建逐位元相同）；沒有 0ef6b91 對交付 commit 的逐格與算圖比對報告。
-- [ ] 8.4 重建 Setup.exe 與可攜版；內容掃描；保留舊安裝包
+- [x] 8.4 重建 Setup.exe 與可攜版；內容掃描；保留舊安裝包 〔由 v1.5.2 的對應工項完成〕
   現況：5f1d2ee 已重建並掃描 PASS（`output/v1.5.1/assistant_build.json`、`release/clean_install.md` B1–B5），舊 RC 在 `output/v1.5.1/_previous_rc/`；但這版的 `--selftest` 會失敗（S1、S2），修正在 ec27066，要用交付 commit 重建。
 - [ ] 8.5 Clean Install：最終 Setup.exe（安裝、首次啟動、開啟角色、Viewer、批次同步、局部補圖、還原、匯出、解除安裝）與最終 Skill 包
   現況：`release/clean_install.md`（5f1d2ee 的安裝包）28 PASS、5 FAIL、2 NOT_TESTED：`--selftest` 失敗（S1、S2）、背景 Viewer 蓋住其他視窗（A4b）、Qt 第三方聲明缺（B7）、LICENSES.md 缺 typing_extensions（B8）；修正後要對交付 commit 的安裝包重跑。
@@ -140,7 +140,7 @@
 
 - [x] 10.1 還原被改動的歷史輸出（`output/v1.4.1/src`、`output/v1.5.0/acceptance/人`）：先完整備份、確認副本可信、還原後出差異與雜湊報告（`docs/acceptance/v1.5.1_final/restore/`）（v1.4.1/src 以雜湊清單驗證後完全還原；v1.5.0 的「人」換回 48 個檔，其中 30 個只有時間佐證，11 個沒有證據未還原；報告 restore/restore_report.md）
 - [x] 10.2 Ponytail 審查剩餘第 3～8 項修正並附測試；deslop（commit de0303d，相關 12 個測試檔 197 通過）
-- [ ] 10.3 透明像素驗收改為三種遮罩（Protected／Required Fill／Allowed Transparency），五個正反案例測試；其他門檻不變
+- [x] 10.3 透明像素驗收改為三種遮罩（Protected／Required Fill／Allowed Transparency），五個正反案例測試；其他門檻不變 〔由 v1.5.2 的對應工項完成〕
   - 已做：三種遮罩與五個案例測試（406c28c）。未完成：獨立審查證實規則對換過的圖層太寬；修正在 0f890a5，未納入 release commit 1085970
   - 待補：0f890a5 已於 2026-12-01 合併進 feat/v1-5-1-full-optimization 與 main（63d2362），合併後依使用者指示尚未跑測試；分支上 6 個相關測試檔 103 通過。下一步：對 63d2362 跑整輪回歸
 - [ ] 10.4 Walk 步態在核心重建：左右腳前後交替、落地、重心轉移、兩次起伏（測試：腳的前後位置換號且反相、隨時有一腳貼地、循環閉合、Idle／Happy 不變）
