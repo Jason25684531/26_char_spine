@@ -12,11 +12,11 @@ def _arr(p):
     return np.array(Image.open(p))
 
 
-def _ringed_part(wd):
-    """動畫會露出補圖範圍的部件：(紀錄, 圖層, 圖層座標的露出圈)，取露出圈最大的。"""
+def _ringed_part(wd, name=None):
+    """動畫會露出補圖範圍的部件：(紀錄, 圖層, 圖層座標的露出圈)，取露出圈最大的（或指定的）。"""
     meta = load_json(wd / "metadata.json")
-    e = max((e for e in meta["parts"] if e.get("exposed", {}).get("px") and (wd / "masks" / f"{e['name']}.repair.png").exists()),
-            key=lambda e: e["exposed"]["px"])
+    e = max((e for e in meta["parts"] if e.get("exposed", {}).get("px") and (wd / "masks" / f"{e['name']}.repair.png").exists()
+             and e["name"] == (name or e["name"])), key=lambda e: e["exposed"]["px"])
     lay = _arr(wd / e["file"]).copy()
     ring = (_arr(wd / "masks" / f"{e['name']}.exposed.png") > 0)[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]]
     return e, lay, ring & (lay[..., 3] > 0)
@@ -37,20 +37,42 @@ def _erode(mask, k):
     return cv2.erode(mask.astype(np.uint8), np.ones((k, k), np.uint8), borderValue=0).astype(bool)
 
 
-def test_corrected_outline_with_transparent_outside_passes(workcopy, tmp_path):
-    """美術把估出來的補圖外形往內修（外側切成透明、接到圖層外面）：那是正確輪廓，不是破洞。"""
+def test_corrected_outline_with_transparent_outside_passes(workcopy):
+    """估出來的補圖範圍比正確外形大、蓋到原圖的背景：圖層在那裡透明是正確輪廓，不是破洞（證據：原圖那裡是背景）。"""
     wd = workcopy("synth_b")
-    e, lay, ring = _ringed_part(wd)
-    opaque = lay[..., 3] > 0
-    _, lab = cv2.connectedComponents(np.pad(~opaque, 1, constant_values=True).astype(np.uint8), connectivity=4)
-    outside = (lab == lab[0, 0])[1:-1, 1:-1]  # 圖層外面（裁過露出圈的圖層裡面也有透明處，那不是外面）
-    cut = ring & cv2.dilate(outside.astype(np.uint8), np.ones((13, 13), np.uint8)).astype(bool)  # 離外面 6 px 內：新外形的外側
-    assert cut.sum() > quality.UNCOVERED_MAX * opaque.sum()
-    lay[cut] = 0
+    e, lay, _ = _ringed_part(wd)
+    path = wd / "masks" / f"{e['name']}.repair.png"
+    repair = _arr(path) > 0
+    bg = _arr(wd / "source_rgba.png")[..., 3] <= 8
+    grown = repair | (cv2.dilate(repair.astype(np.uint8), np.ones((31, 31), np.uint8)).astype(bool) & bg)
+    box = np.s_[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]]
+    assert (grown & ~repair)[box].sum() > quality.UNCOVERED_MAX * (lay[..., 3] > 0).sum()
+    Image.fromarray(grown.astype(np.uint8) * 255).save(path)
+    r = quality.check(wd, parts=[e["name"]])
+    assert not [d for d in r["defects"] if d["kind"] == "uncovered" and d["part"] == e["name"]], r["defects"]
+
+
+def test_replaced_layer_with_all_hidden_fill_erased_is_blocked(workcopy, tmp_path):
+    """審查重現：替換圖把被遮住的補圖全部擦掉。缺的補圖接到圖層外緣，也不能因此算成允許透明。"""
+    wd = workcopy("synth_b")
+    e, lay, _ = _ringed_part(wd, "arm_r")  # 審查實測：舊規則下 arm_r 擦掉 440 px（18%）仍回報 0
+    vis = (_arr(wd / "masks" / f"{e['name']}.visible.png") > 0)[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]]
+    lay[~vis] = 0
     r = _replace(wd, tmp_path, e["name"], lay)
-    assert r.get("status") != "BLOCKED" and "uncovered" not in _kinds(r, e["name"]), r
-    now = next(p for p in load_json(wd / "metadata.json")["parts"] if p["name"] == e["name"])
-    assert now["exposed"]["uncovered_ratio"] <= quality.UNCOVERED_MAX  # validate 的 exposure_scope 看的是這個值
+    assert r["status"] == "BLOCKED" and "uncovered" in _kinds(r, e["name"]), r
+
+
+def test_hole_joined_to_the_outside_by_a_thin_channel_fails(workcopy, tmp_path):
+    wd = workcopy("synth_b")
+    e, lay, ring = _ringed_part(wd, "arm_r")
+    opaque = lay[..., 3] > 0
+    hole = ring & _erode(opaque, 5)
+    assert hole.sum() > quality.UNCOVERED_MAX * opaque.sum()
+    ys, xs = np.nonzero(hole)
+    lay[hole] = 0
+    lay[ys[0], :xs[0] + 1] = 0  # 1 px 寬的通道接到圖層左緣
+    r = _replace(wd, tmp_path, e["name"], lay)
+    assert r["status"] == "BLOCKED" and "uncovered" in _kinds(r, e["name"]), r
 
 
 def test_enclosed_hole_in_exposed_fill_still_fails(workcopy, tmp_path):
@@ -66,7 +88,7 @@ def test_enclosed_hole_in_exposed_fill_still_fails(workcopy, tmp_path):
 
 def test_changed_visible_pixels_fail(workcopy, tmp_path):
     wd = workcopy("synth_b")
-    e, lay, _ = _ringed_part(wd)
+    e, lay, _ = _ringed_part(wd, "arm_r")  # 審查實測：舊規則下 arm_r 擦掉 440 px（18%）仍回報 0
     vis = (_arr(wd / "masks" / f"{e['name']}.visible.png") > 0)[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]]
     ys, xs = np.nonzero(vis)
     paint = vis & (np.arange(lay.shape[0])[:, None] < np.percentile(ys, 30))  # 看得見的上面三成改成綠色

@@ -48,11 +48,9 @@ def _grow(mask, radius):
 def allowed_transparency(wd, meta, entry, alpha):
     """Allowed Transparency Mask（圖層座標）：補圖範圍內、動畫露出時透明也是正確外形的像素，不算破洞（uncovered）。
     三種遮罩：Protected＝這個部件在初始姿勢看得見的原圖像素（quality._setup_defects 比對）；Required Fill＝補圖範圍內
-    動畫實際露出的像素（rings 的 raw），透明就是破洞；Allowed Transparency＝以下任一證據成立的透明像素：
-    (a) 圖層是人工替換或已採用的補圖候選（replaced／*_repaired），而且這個透明像素以 4 連通接到圖層外面（新外形的外側），
-        不是被部件自己的像素圍住的洞；(b) 這個部件有 See-through 候選，而且每一個候選在這裡都是透明（髮絲間隙、鏤空）；
-    (c) 原圖這裡就是背景（alpha ≤ ALPHA_MIN）。沒有證據時一律不允許；被圍住的洞即使背後有別的部件也不算允許（保守）。
-    alpha：圖層的 alpha 通道。"""
+    動畫實際露出的像素（rings 的 raw），透明就是破洞；Allowed Transparency＝只有以下兩種證據成立的透明像素：
+    (1) 原圖這裡就是背景（alpha ≤ ALPHA_MIN）；(2) 這個部件有 See-through 候選，而且每一個候選在這裡都是透明（髮絲間隙、鏤空）。
+    圖層是人工替換的、透明處接到外面都不算證據：缺的補圖通常也接到圖層外緣。沒有證據時一律不允許。alpha：圖層的 alpha 通道。"""
     from .analyzer import ALPHA_MIN
     wd = Path(wd)
     h, w = alpha.shape
@@ -64,15 +62,12 @@ def allowed_transparency(wd, meta, entry, alpha):
         out[max(0, -y):max(0, -y) + part.shape[0], max(0, -x):max(0, -x) + part.shape[1]] = part
         return out
     clear = alpha == 0
-    allowed = crop(np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))[..., 3] <= ALPHA_MIN, True)  # (c)
+    allowed = crop(np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))[..., 3] <= ALPHA_MIN, True)  # (1)
     log = ((meta.get("seethrough") or {}).get("parts") or {}).get(entry["name"]) or {}
     cands = [p for p in dict.fromkeys(wd / "seethrough_candidates" / f"{entry['name']}_{a['strategy']}_seed{a['seed']}.png"
                                       for a in log.get("attempts", [])) if p.exists()]
-    if cands:  # (b)
+    if cands:  # (2)
         allowed |= np.logical_and.reduce([crop(np.array(Image.open(p).convert("RGBA"))[..., 3] <= ALPHA_MIN, False) for p in cands])
-    if entry.get("status") == "replaced" or entry.get("status") in gen_repair.STATUS.values():  # (a)
-        _, lab = cv2.connectedComponents(np.pad(clear, 1, constant_values=True).astype(np.uint8), connectivity=4)
-        allowed |= (lab == lab[0, 0])[1:-1, 1:-1]
     return allowed & clear
 
 
