@@ -119,7 +119,8 @@ def claude_session(prompt, box, raw):
     cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
            "--permission-mode", "acceptEdits", "--setting-sources", "project,local", "--strict-mcp-config",
            "--allowedTools", "Read", "Write", "Edit", "Glob", "Grep", "Skill", "Bash", "PowerShell"]
-    path = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep) if "26_char_spine" not in d.replace("\\", "/"))
+    root = ROOT.resolve().as_posix().lower()
+    path = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep) if root not in d.replace("\\", "/").lower())
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"} | {"PATH": path}
     with Path(raw).open("w", encoding="utf-8") as f:
         return subprocess.run(cmd, cwd=box, env=env, stdout=f, stderr=subprocess.STDOUT, timeout=3600,
@@ -135,7 +136,7 @@ def _escapes(text, box):
     own = Path(box).parent.name if box is not None else None
     hits += [("答案", f"其他案例 {o}") for o in (c["id"] for c in manifest()["cases"])
              if o != own and (f"generalization/{o.lower()}/" in t or f"gen_{o.lower()}." in t)]
-    if "26_char_spine" in t:  # 多半是呼叫專案的 c2s.exe／python.exe，屬於使用工具；讀到答案時會同時命中上面的規則
+    if ROOT.resolve().as_posix().lower() in t:  # 多半是呼叫專案的 c2s.exe／python.exe，屬於使用工具；讀到答案時會同時命中上面的規則
         hits.append(("工具", "沙盒外的專案路徑"))
     if "../" in t:
         hits.append(("工具", "上層目錄 ../"))
