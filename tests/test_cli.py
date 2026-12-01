@@ -233,6 +233,9 @@ def test_interrupted_project_still_resumes_but_plain_run_points_to_resume(synth,
     assert "--resume" in json.loads(capsys.readouterr().out)["message"]
     assert cli.main(["run", str(img), "-w", str(wd), "--resume"]) == 0
     assert "report" not in json.loads(capsys.readouterr().out)["skipped"]
+    (wd / "validation_report.json").unlink()  # c2s prepare 換圖後的狀態：驗收報告被刪，等 --resume 接續
+    assert cli.main(["run", str(img), "-w", str(wd), "--resume"]) == 0
+    assert "validate" not in json.loads(capsys.readouterr().out)["skipped"]
 
 
 def test_regenerate_backs_up_the_finished_project_first(synth, tmp_path, monkeypatch, capsys):
@@ -246,3 +249,75 @@ def test_regenerate_backs_up_the_finished_project_first(synth, tmp_path, monkeyp
     assert "skipped" not in out
     assert (wd / out["backup"] / "spine" / "character.json").read_bytes() == published
     assert (wd / out["backup"] / "run_state.json").exists()
+    # 加動作：--resume --regenerate 先備份，沒變的階段照樣跳過
+    assert cli.main(["run", str(img), "-w", str(wd), "--resume", "--regenerate", "--motion", "happy,shake"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["skipped"] == ["analyze", "prepare", "rig"] and (wd / out["backup"] / "spine" / "character.json").exists()
+
+
+def _fake_mesh(monkeypatch):
+    """B 線的 character_to_spine.mesh 對外契約：configure(workdir, enabled, target, mode, per_part)、status(workdir)。"""
+    import types
+    import character_to_spine
+    calls = []
+    mod = types.ModuleType("character_to_spine.mesh")
+    mod.configure = lambda wd, enabled, target=2000, mode="adaptive", per_part=None: \
+        calls.append(("configure", Path(wd), enabled, target, mode, per_part)) or {"status": "ok", "enabled": enabled}
+    mod.status = lambda wd: calls.append(("status", Path(wd))) or {"status": "ok", "enabled": False}
+    monkeypatch.setitem(sys.modules, "character_to_spine.mesh", mod)
+    monkeypatch.setattr(character_to_spine, "mesh", mod, raising=False)
+    return calls
+
+
+def test_mesh_command_passes_settings_through_and_keeps_unchanged_ones(tmp_path, monkeypatch, capsys):
+    """spec mesh-attachment／skill-operation-routing：Mesh 調整用 c2s mesh 一條指令；沒給的設定沿用 parts.json 的 mesh。"""
+    monkeypatch.chdir(tmp_path)
+    wd = tmp_path / "w"
+    wd.mkdir()
+    (wd / "parts.json").write_text(json.dumps({"mesh": {"enabled": True, "target": 4000, "mode": "uniform",
+                                                         "per_part": {"hair_back": {"enabled": True, "density": 2.0}}}}),
+                                   encoding="utf-8")
+    calls = _fake_mesh(monkeypatch)
+    assert cli.main(["mesh", "-w", str(wd), "--on", "--target", "3000", "--mode", "adaptive", "--part", "arm_l=0.5"]) == 0
+    assert calls[-1] == ("configure", wd, True, 3000, "adaptive",
+                         {"hair_back": {"enabled": True, "density": 2.0}, "arm_l": {"enabled": True, "density": 0.5}})
+    assert cli.main(["mesh", "-w", str(wd), "--off"]) == 0
+    assert calls[-1] == ("configure", wd, False, 4000, "uniform", {"hair_back": {"enabled": True, "density": 2.0}})
+    assert c2s("mesh", "--mode", "dense", cwd=tmp_path)[0] == 2  # argparse 拒絕
+    assert cli.main(["mesh", "-w", str(wd), "--part", "arm_l"]) == 1
+    assert "NAME=密度" in capsys.readouterr().err
+
+
+def test_mesh_status_is_read_only_and_runs_while_another_writer_holds_the_project(tmp_path, monkeypatch, capsys):
+    from character_to_spine import project_lock
+    monkeypatch.chdir(tmp_path)
+    wd = tmp_path / "w"
+    wd.mkdir()
+    calls = _fake_mesh(monkeypatch)
+    capsys.readouterr()
+    with project_lock(wd, "另一個寫入者"):
+        assert cli.main(["mesh", "status", "-w", str(wd)]) == 0
+    assert calls == [("status", wd)] and json.loads(capsys.readouterr().out)["status"] == "ok"
+
+
+def test_mesh_command_without_the_mesh_module_says_so(tmp_path, monkeypatch, capsys):
+    import character_to_spine
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(sys.modules, "character_to_spine.mesh", None)  # 匯入時 ImportError：等同這個版本沒有 mesh 模組
+    monkeypatch.delattr(character_to_spine, "mesh", raising=False)
+    for args in (["mesh", "status"], ["mesh", "--on"]):
+        assert cli.main([*args, "-w", str(tmp_path / "w")]) == 1
+        assert "Mesh" in capsys.readouterr().err
+
+
+def test_run_status_reflects_layer_purity_defects(synth, tmp_path, monkeypatch, capsys):
+    """tasks 2.5：圖層有 foreign／overfill／review 時，c2s run 的整體狀態不是通過，並列出缺陷。"""
+    from character_to_spine import quality
+    monkeypatch.chdir(tmp_path)
+    bad = {"kind": "foreign", "part": "arm_r", "from": "body", "basis": ["ownership"], "px": 120, "bbox": [1, 2, 3, 4]}
+    monkeypatch.setattr(quality, "purity", lambda *a, **k: [bad])
+    # 沒有純度缺陷時合成角色是 BLOCKED（這台機器沒有 Spine Editor）：純度缺陷要讓它變成 FAIL，不能被 BLOCKED 蓋過
+    assert cli.main(["run", str(synth("synth_a")[0]), "-w", str(tmp_path / "w")]) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "FAIL" and out["purity"] == [bad]
+    assert "foreign" in (tmp_path / "w" / "c2s_error.log").read_text(encoding="utf-8")

@@ -101,3 +101,11 @@ def test_resume_reruns_everything_when_the_code_changed(synth, tmp_path, monkeyp
     calls = count_calls(monkeypatch, ["analyze", "prepare"])
     pipeline.run(img, "happy", workdir=wd, resume=True)
     assert calls == {"analyze": 1, "prepare": 1}
+
+
+def test_code_fingerprint_covers_compiled_modules(tmp_path):
+    """編譯版核心只有 .pyd：程式指紋也要涵蓋它，否則換了核心仍沿用舊成果（C2 線）。"""
+    (tmp_path / "pipeline.pyd").write_bytes(b"build 1")
+    first = pipeline._code_id(tmp_path)
+    (tmp_path / "pipeline.pyd").write_bytes(b"build 2")
+    assert pipeline._code_id(tmp_path) != first

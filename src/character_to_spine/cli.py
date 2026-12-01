@@ -6,7 +6,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from . import C2SError, NeedsInput, ProjectBusy, __version__, pipeline, project_lock, save_json, spine_bridge
+from . import C2SError, NeedsInput, ProjectBusy, __version__, load_json, pipeline, project_lock, save_json, spine_bridge
 from .analyzer import analyze
 from .doctor import doctor
 from .animation_builder import MOTIONS, build_animations, parse_motions
@@ -24,7 +24,7 @@ from .workdir_snapshot import restore_on_error
 
 QUALITIES = ("standard", "high")  # 設計 D8
 READ_ONLY = {"check"}  # 不取專案鎖：別的工作進行中也能檢查。validate 會寫 validation_report.json，要取鎖
-READ_ONLY_ACTIONS = {("viewer", "validate"), ("repair-log", "list"), ("repair-log", "allowed")}
+READ_ONLY_ACTIONS = {("viewer", "validate"), ("repair-log", "list"), ("repair-log", "allowed"), ("mesh", "status")}
 REPORT_HINT = ("照 SKILL.md 第 4～7 步檢查 layer_preview.png、report/visual_check.png 後回報；"
                "回報整份使用使用者提問的語言（中文提問就用中文），檔名與部件名稱是英文也一樣。")
 
@@ -124,6 +124,15 @@ def _parser():
     s.add_argument("action", choices=["open", "sync", "validate", "close"])
     s.add_argument("--restore", action="store_true", help="sync：回到上一個發佈版本")
 
+    s = cmd("mesh", "Mesh 網格：--on／--off、目標面數、配置、各部件密度（更新骨架並重新輸出）；status 只看目前設定與面數")
+    s.add_argument("action", nargs="?", choices=["status"], help="status：唯讀，列出目前設定、總面數與各部件")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--on", dest="enabled", action="store_const", const=True, help="開啟 Mesh")
+    g.add_argument("--off", dest="enabled", action="store_const", const=False, help="關閉 Mesh（全部回到 region）")
+    s.add_argument("--target", type=int, help="全角色目標三角面數（100～10000）")
+    s.add_argument("--mode", choices=["adaptive", "uniform"], help="adaptive：靠輪廓與關節加密；uniform：均勻格點")
+    s.add_argument("--part", action="append", default=[], metavar="NAME=密度", help="這個部件的相對密度（可重複），例如 hair_back=2")
+
     s = cmd("update", "只套用動畫參數：讀正式 parts.json 的 motion_overrides，沒受影響的階段沿用（只改速度約 1 秒）；不含品質修正與驗收")
     s.add_argument("--viewer", action="store_true", help="完成後同步到官方 Skeleton Viewer（沒開就開啟）")
     s.add_argument("--no-cache", action="store_true", help="動畫、露出圈、輸出全部重做")
@@ -142,11 +151,11 @@ def _parser():
     s.add_argument("--engine", default="auto", choices=list(ENGINES),
                    help="拆補圖引擎：auto（預設，See-through 結果較好的部件才採用）、legacy（v1.2.1 原有引擎）、seethrough（A/B 用）")
     s.add_argument("--spine-exe")
-    g = s.add_mutually_exclusive_group()
-    g.add_argument("--resume", action="store_true",
-                   help="中斷後接續：跳過輸入沒變、輸出還在的階段（run_state.json）；已完整的專案有階段要重做時拒絕")
-    g.add_argument("--regenerate", action="store_true",
-                   help="已有成果的工作目錄仍要整個重新生成：先把現有成果備份到 backups/<時間>/。調參數用 c2s update、補圖用 c2s prepare --replace")
+    s.add_argument("--resume", action="store_true",
+                   help="中斷後接續：跳過輸入沒變、輸出還在的階段（run_state.json）；已完整的專案有階段要重做時拒絕（要加 --regenerate）")
+    s.add_argument("--regenerate", action="store_true",
+                   help="允許改寫已有的成果：先把現有成果備份到 backups/<時間>/ 再重跑；加 --resume 時沒變的階段照樣跳過。"
+                        "調參數用 c2s update、補圖用 c2s prepare --replace")
     s.add_argument("--reference", action="append", default=[], metavar="WORKDIR",
                    help="同角色、已處理過的工作目錄（可重複）：被遮住的部件以它看得見的像素對位補上，只在本機處理")
     s.add_argument("--viewer", action="store_true", help="完成後在官方 Skeleton Viewer 顯示（已開啟則同步）")
@@ -208,6 +217,8 @@ def _dispatch(a, wd):
             raise C2SError("要清哪些參數：c2s update --reset 動畫.鍵 [動畫.鍵 ...]，或 c2s update --reset --all")
         out = incremental.update_from_source(wd, a.no_cache, a.prefer, a.reset or (), a.all)
         return {**out, "viewer": pipeline._open_viewer(wd)} if a.viewer else out
+    if a.command == "mesh":
+        return _mesh(a, wd)
     if a.command == "export":
         out = export(wd, spine_exe=a.spine_exe)
         return {**out, "deliver": deliver(wd, a.to)} if a.to else out
@@ -246,6 +257,28 @@ def _dispatch(a, wd):
     return {**out, "backup": kept} if kept else out
 
 
+def _mesh(a, wd):
+    """沒給的設定沿用 parts.json 的 mesh（B 線 mesh.configure 會整份寫回）。"""
+    try:
+        from . import mesh
+    except ImportError:
+        raise C2SError("這個版本沒有 Mesh 功能（找不到 character_to_spine.mesh）：請更新到含 Mesh 的版本") from None
+    if a.action == "status":
+        return mesh.status(wd)
+    bad = [r for r in a.part if "=" not in r]
+    if bad:
+        raise C2SError(f"--part 格式應為 NAME=密度，收到 {bad[0]!r}")
+    try:
+        cur = load_json(wd / "parts.json").get("mesh") or {}
+    except FileNotFoundError:
+        cur = {}
+    per_part = {**cur.get("per_part", {}),
+                **{n: {"enabled": True, "density": float(d)} for n, d in (r.split("=", 1) for r in a.part)}}
+    return mesh.configure(wd, cur.get("enabled", False) if a.enabled is None else a.enabled,
+                          cur.get("target", 2000) if a.target is None else a.target,
+                          a.mode or cur.get("mode", "adaptive"), per_part)
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
@@ -257,7 +290,8 @@ def main(argv=None):
         return 1 if any(c["status"] == "FAIL" for c in checks) else 0
     wd = None
     # 不寫入工作目錄的指令：失敗也不留 c2s_error.log，成功也不刪別的指令留下的
-    quiet = (a.command, getattr(a, "action", None)) in {("check", None), ("repair-log", "list"), ("repair-log", "allowed")}
+    quiet = (a.command, getattr(a, "action", None)) in {("check", None), ("repair-log", "list"), ("repair-log", "allowed"),
+                                                        ("mesh", "status")}
     try:
         wd = pipeline.resolve_workdir(getattr(a, "image", None), a.workdir)
         if a.command in READ_ONLY or (a.command, getattr(a, "action", None)) in READ_ONLY_ACTIONS:
@@ -291,7 +325,7 @@ def main(argv=None):
         checks = result.get("checks", result.get("steps", {}).get("validate", {}).get("checks", []))
         if isinstance(checks, dict):  # c2s viewer：{項目: {status, detail}}
             checks = [{"check": k, **v} for k, v in checks.items()]
-        failed = [c for c in checks if c["status"] == "FAIL"]
+        failed = [c for c in checks if c["status"] == "FAIL"] + result.get("purity", [])
         _write_log(wd, argv, "驗證失敗：\n" + json.dumps(failed, ensure_ascii=False, indent=2))
         return 1
     if not quiet:

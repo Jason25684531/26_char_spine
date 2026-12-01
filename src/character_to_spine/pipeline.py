@@ -14,7 +14,7 @@ from . import hq
 from .exposure import expose
 from .image_processor import prepare
 from .preview import write_previews
-from .quality import BLOCKING, check, refine
+from .quality import BLOCKING, PURITY_KINDS, check, refine
 from .report import report
 from .rig_builder import build_rig
 from .spine_exporter import DEFAULT_SPINE_VERSION
@@ -44,10 +44,10 @@ STAGES = (("analyze", "analysis.json"), ("prepare", "metadata.json"), ("rig", "r
           ("preview", "preview"), ("report", "report/visual_check.png"))
 
 
-def _code_id():
-    """程式本身的指紋：同版本號但程式改了（開發中、重新打包）時，舊成果不能沿用。"""
+def _code_id(root=Path(__file__).parent):
+    """程式本身的指紋：同版本號但程式改了（開發中、重新打包）時，舊成果不能沿用。編譯版核心是 .pyd，一併涵蓋。"""
     h = hashlib.sha256()
-    for f in sorted(Path(__file__).parent.rglob("*.py")):
+    for f in sorted(f for pattern in ("*.py", "*.pyd") for f in root.rglob(pattern)):
         h.update(f.read_bytes())
     return h.hexdigest()[:16]
 
@@ -90,8 +90,9 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
     state_path = wd / "run_state.json"
     saved = load_json(state_path) if state_path.exists() else {}
     state = saved if resume else {}
-    # 中斷：run_state 只記到一半。沒有 run_state 但有成果（逐步指令做的專案）視為已完整
-    interrupted = bool(saved) and not all(n in saved for n, _ in STAGES)
+    # 沒做完：run_state 只記到一半（中斷），或某個階段的輸出被刪了（c2s prepare 換圖後會刪驗收報告，等 --resume 接續）。
+    # 沒有 run_state 但有成果（逐步指令做的專案）視為已完整
+    interrupted = bool(saved) and not all(n in saved and (wd / out).exists() for n, out in STAGES)
     guarded = guard and (wd / "spine" / "character.json").is_file()
     if guarded and not resume:
         raise Blocked(_refusal(wd, image, "這個工作目錄已有成果，c2s run 不會覆寫" +
@@ -149,7 +150,12 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
         return {"status": "needs_input", "workdir": str(wd), "stopped_after": list(steps), "message": str(e), "steps": steps}
     if viewer:  # 不是階段：每次都要讓 Viewer 顯示最新結果，不跳過
         steps["viewer"] = _open_viewer(wd)
-    out = {"status": steps["validate"]["status"], "workdir": str(wd), "steps": steps, "deliver": deliver(wd)}
+    # 圖層純度（foreign／overfill／review）在 refine 最後的唯讀檢查裡，validate 不看它：有缺陷時整體狀態是 FAIL（tasks 2.5）
+    q = wd / "quality" / "quality_report.json"
+    purity = [d for d in (load_json(q).get("check") or {}).get("defects", []) if d["kind"] in PURITY_KINDS] if q.exists() else []
+    out = {"status": "FAIL" if purity else steps["validate"]["status"], "workdir": str(wd), "steps": steps, "deliver": deliver(wd)}
+    if purity:
+        out["purity"] = purity
     if steps["expose"].get("needs_generation"):  # 本機來源都沒補好、可以由 Agent 雲端生圖的部件與輸入圖；匯入後 --resume
         out["needs_generation"] = steps["expose"]["needs_generation"]
     if resume:
@@ -164,7 +170,8 @@ ROUTES = {  # 既有角色的每種操作各用一個指令（spec skill-operati
     "還原上一個發布版本": "c2s viewer sync --restore -w {wd}",
     "匯出交付資料夾": "c2s export -w {wd} --to 資料夾",
     "Mesh 開關與密度": "c2s mesh -w {wd} --on --target 面數",
-    "確定要整個重新生成（先備份現有成果）": "c2s run {image} -w {wd} --regenerate",
+    "加動作或改了 parts.json：只重做受影響的階段（先備份現有成果）": "c2s run {image} -w {wd} --resume --regenerate --motion 動作",
+    "整個重新生成（先備份現有成果）": "c2s run {image} -w {wd} --regenerate",
 }
 
 
