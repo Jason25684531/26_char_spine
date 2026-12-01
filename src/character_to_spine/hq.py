@@ -141,8 +141,10 @@ def regions(fg, vis, amodal, repair, unknown, zown, z):
             "front": front}
 
 
-def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals):
+def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals, own_pixels_only=False):
     """候選的對位後檢查：覆蓋、純度（照抄遮擋者、或像遮擋者的材質）、接縫。回傳 (配色後的 RGB, 缺陷清單, 量測值)。
+    own_pixels_only：候選的每個像素都是從這個部件自己看得見的像素搬來的（紋理合成），來源本身證明沒有別的部件，
+    不查顏色像不像遮擋物（實測自己少見的顏色碰巧和吉他同色，33～111 px 的誤判）。
     缺陷格式與 quality.check 相同：kind、part、from、basis、px、bbox。"""
     src = rgba[..., :3].astype(np.float32)
     op = cand[..., 3] > 128
@@ -154,7 +156,7 @@ def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals):
         defects.append({"kind": "uncovered", "part": part, "px": int((fill & ~op).sum()), "bbox": _bbox(fill & ~op)})
     at = fill & op
     copied = at & (np.abs(rgb.astype(np.float32) - src).mean(-1) / 255 < COPY_TOL) & material.foreign(rgb, at, pal_own)
-    for q in np.unique(owner_of[at]):
+    for q in () if own_pixels_only else np.unique(owner_of[at]):
         if q is None or q == part:
             continue
         here = at & (owner_of == q)
@@ -236,7 +238,7 @@ def _texture(rgba, vis, fill):
         raise Unavailable("看得見的像素太少，無法合成紋理")
     cand = np.zeros_like(rgba)
     cand[..., :3] = rgb
-    cand[..., 3] = (fill | vis) * 255
+    cand[..., 3] = (vis | (fill & np.any(rgb != rgba[..., :3], -1))) * 255  # 沒合成到的地方還是原圖（遮擋物）：不算有內容
     return cand
 
 
@@ -286,7 +288,7 @@ def ladder(rgba, part, fill, vis, contour, front, owner_of, pal_own, pals, st, i
                 if cand_dir is not None:
                     cand_dir.mkdir(parents=True, exist_ok=True)
                     Image.fromarray(cand).save(cand_dir / f"{part}_{source}_{i}.png")
-                rgb, defects, m = check(rgba, cand, part, fill, vis, owner_of, pal_own, pals)
+                rgb, defects, m = check(rgba, cand, part, fill, vis, owner_of, pal_own, pals, own_pixels_only=source == "texture")
                 trail.append({"source": source, "candidate": label, "id": f"{source}_{i}", "metrics": m,
                               "result": "reject" if defects else "pass", "defects": defects})
                 if not defects:

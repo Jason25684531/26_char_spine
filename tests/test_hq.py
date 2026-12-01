@@ -218,3 +218,18 @@ def test_flat_colour_fill_is_rejected_when_the_part_is_textured(tmp_path, no_mig
     first = r["parts"]["back"]["attempts"][0]
     assert first["result"] == "reject" and [d["kind"] for d in first["defects"]] == ["flat"]
     assert r["parts"]["back"]["adopted"]["candidate"] == "seethrough seed 2"
+
+
+def test_own_texture_fills_the_hidden_area_without_occluder_colours(tmp_path, monkeypatch):
+    """沒有 See-through 候選、MI-GAN 不可用：由部件自己看得見的紋理補滿被遮區，裡面沒有遮擋物的藍色。"""
+    def unavailable(*a):
+        raise hq.Unavailable("測試：沒有 MI-GAN")
+    monkeypatch.setattr(hq, "_migan", unavailable)
+    wd, rgba, full_back, front = make_wd(tmp_path)
+    r = hq.reconstruct(wd)
+    assert r["parts"]["back"]["adopted"]["source"] == "texture"
+    meta = json.loads((wd / "metadata.json").read_text(encoding="utf-8"))
+    e = next(e for e in meta["parts"] if e["name"] == "back")
+    layer = np.array(Image.open(wd / e["file"]))
+    hidden = (full_back & front)[e["y"]:e["y"] + e["h"], e["x"]:e["x"] + e["w"]]
+    assert (layer[hidden, 3] == 255).all() and not (np.abs(layer[hidden, :3].astype(int) - BLUE).sum(-1) < 60).any()
