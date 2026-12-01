@@ -409,7 +409,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.params = {}  # 已套用的值 {motion: {name: value}}（Viewer 目前顯示的那一版）
         self.pending = {}  # (motion, name) -> value：滑桿改了但還沒送出的值，只在記憶體
         self.inflight = {}  # (motion, name) -> value：正在套用的這一批（處理中，不算尚未套用、不能放棄）
-        self.param_state = {}  # (motion, name) -> pending／processing／applied／failed
+        self.param_state = {}  # (motion, name) -> pending／processing／applied／failed／cancelled
         self.followup = False  # 自動同步：工作進行中又到時間，結束後只再跑一次（用最新的值）
         self._retry = None  # 上一個失敗工作的 (kind, fn, after)，給「重試」
         self._t0 = time.time()
