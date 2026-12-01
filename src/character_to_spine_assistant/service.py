@@ -471,9 +471,9 @@ def _result(steps, ok_msg):
     st = v.get("status", "ok")
     if st in ("PASS", "unchanged", "ok"):
         return {"status": "ok", "message": ok_msg, "steps": steps}
-    if st == "BLOCKED":  # export 已把新結果寫進 spine/：匯出拿到的與目前參數一致，只是 Viewer 沒更新
-        return {"status": "BLOCKED", "message": f"已重算並輸出，但 Viewer 沒有更新：{v.get('detail', '')}",
-                "next": "到「環境」頁安裝或指定 Skeleton Viewer 與 Java 後再試", "steps": steps}
+    if st == "BLOCKED":  # export 已把新結果寫進 spine/（同步只是沒有發佈、沒存 history）：匯出拿到的與目前參數一致，只是 Viewer 沒更新
+        return {"status": "BLOCKED", "message": f"{ok_msg}，輸出的 Spine 檔已更新；但{NO_TOOLS}，Viewer 沒有更新",
+                "next": TOOLS_NEXT, "steps": steps}
     return {"status": "FAIL", "message": f"Viewer 同步失敗：{v.get('detail', st)}", "next": "按「品質檢查」查看原因；Viewer 仍顯示上一版",
             "steps": steps}
 
@@ -560,8 +560,8 @@ def apply_params(workdir, progress=None, cancelled=None, no_cache=False, changes
     r = _apply_params(workdir, progress, cancelled, no_cache, changes)
     if r["status"] == "FAIL" and "steps" not in r:  # 重算本身失敗（實測：Happy 速度 200% 時 3.8 曲線無法表示某段位移）
         r["next"] = "這組參數目前做不出來：把剛調整的滑桿調小一點，或按滑桿旁的「還原」。Viewer 仍顯示上一版"
-    if r["status"] in ("FAIL", "cancelled") and Path(workdir).is_dir():
-        r["params"] = get_params(workdir)  # UI 依此把滑桿同步回還原後的值
+    if Path(workdir).is_dir():
+        r["params"] = get_params(workdir)  # 操作後（失敗或取消時是還原後）的參數：UI 依此判斷這批值是否已寫入、把滑桿移回
     return r
 
 

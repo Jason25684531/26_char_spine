@@ -549,10 +549,12 @@ def _service_results(monkeypatch, tmp_path):
 
 
 def test_missing_tools_point_at_the_install_button(win, monkeypatch, tmp_path):
-    win._show_result(_service_results(monkeypatch, tmp_path)[0])
-    text = win.labelError.text()
-    assert "Java" in text and "「環境設定」" in text and "「下載並安裝 Viewer／Java」" in text, text
-    assert not FORBIDDEN.search(text), text
+    opened, applied = _service_results(monkeypatch, tmp_path)[:2]
+    for r in (opened, applied):
+        win._show_result(r)
+        text = win.labelError.text()
+        assert "Java" in text and "「環境設定」" in text and "「下載並安裝 Viewer／Java」" in text, text
+    assert "輸出的 Spine 檔已更新" in text and "沒有發佈任何檔案" not in text  # 套用參數：spine/ 確實改了，只是 Viewer 沒更新
 
 
 def test_busy_project_says_who_in_plain_words(win, monkeypatch, tmp_path):

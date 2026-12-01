@@ -511,8 +511,9 @@ def test_apply_params_viewer_blocked_is_not_success_but_spine_matches_params(wor
     service.set_param(wd, "happy", "speed", 2.0)
     monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "BLOCKED", "detail": "找不到 Java"})
     r = service.apply_params(wd)
-    assert r["status"] == "BLOCKED" and "Viewer 沒有更新" in r["message"] and "找不到 Java" in r["message"], r
-    assert "環境" in r["next"] and service.get_params(wd)["happy"]["speed"] == 2.0
+    assert r["status"] == "BLOCKED" and "Viewer 沒有更新" in r["message"] and "輸出的 Spine 檔已更新" in r["message"], r
+    assert "「環境設定」" in r["next"] and service.get_params(wd)["happy"]["speed"] == 2.0 and r["params"]["happy"]["speed"] == 2.0
+    assert r["steps"]["viewer"]["detail"] == "找不到 Java"  # 原因原樣留在 steps（進階紀錄）
     # 匯出拿到的 spine/ 是這組參數的結果（速度 2 倍：Happy 時長減半）
     happy = load_json(wd / "spine" / "character.json")["animations"]["happy"]
     assert abs(duration(load_json(wd / "animations.json")["happy"]) - 1.2) < 1e-6
