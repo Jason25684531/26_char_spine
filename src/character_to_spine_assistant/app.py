@@ -39,6 +39,7 @@ KIND_PLAIN = {"viewer": "正在開啟預覽", "check": "正在檢查畫面", "re
               "reanalyze": "正在分析角色", "prompt": "正在理解需求"}
 PARAM_STATE = {"pending": ("尚未套用", "#ffb74d"), "processing": ("處理中", "#c9d1de"), "applied": ("已套用", "#8fd18f"),
                "failed": ("失敗", "#ff8a80"), "cancelled": ("已取消", "#9a9a9a")}
+REPAIR_SOURCES = {"local": "本機", "ai": "進階 AI", "manual": "人工替換"}
 STATUS_TEXT = {"ok": "成功", "PASS": "成功", "unchanged": "成功（沒有變更）", "FAIL": "失敗", "BLOCKED": "無法執行",
                "needs_input": "需要補資料", "cancelled": "已取消", "warning": "完成，但有提醒"}
 
@@ -120,25 +121,54 @@ class ElidedLabel(QtWidgets.QLabel):
         self.setText(self.fontMetrics().elidedText(self._full, Qt.ElideMiddle, max(self.width(), 40)))
 
 
-class PreviewLabel(QtWidgets.QLabel):
-    """等比例縮放的圖片預覽（QImage 或檔案路徑）。"""
+def _checker():
+    tile = QtGui.QPixmap(16, 16)
+    tile.fill(QtGui.QColor("#cfcfcf"))
+    p = QtGui.QPainter(tile)
+    p.fillRect(0, 0, 8, 8, QtGui.QColor("#9a9a9a"))
+    p.fillRect(8, 8, 8, 8, QtGui.QColor("#9a9a9a"))
+    p.end()
+    return QtGui.QBrush(tile)
 
-    def __init__(self):
-        super().__init__(objectName="labelPreview")
+
+BACKGROUNDS = {"dark": "深灰底", "white": "白底", "checker": "棋盤格"}
+ZOOMS = {0: "符合視窗", 1: "100%", 2: "200%", 4: "400%", 8: "800%"}
+
+
+def _qimage(img):
+    """PIL RGBA → QImage（None 照傳）。"""
+    if img is None:
+        return None
+    return QtGui.QImage(img.tobytes("raw", "RGBA"), img.width, img.height, img.width * 4, QtGui.QImage.Format_RGBA8888).copy()
+
+
+class PreviewLabel(QtWidgets.QLabel):
+    """圖片預覽（QImage 或檔案路徑）：背景（深灰／白／棋盤格）、縮放（符合視窗或倍率）、以原圖像素標出的問題位置框。"""
+
+    def __init__(self, name="labelPreview"):
+        super().__init__(objectName=name)
         self._pix = QtGui.QPixmap()
+        self.bg, self.zoom, self.boxes = "dark", 0, []
         self.setAlignment(Qt.AlignCenter)
         self.setMinimumSize(140, 140)
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored)
         self.setStyleSheet("background:#151515; border-radius:8px; color:#8a8a8a;")
 
-    def set_image(self, image, empty_text):
+    def set_image(self, image, empty_text, boxes=()):
         if isinstance(image, QtGui.QImage):
             self._pix = QtGui.QPixmap.fromImage(image)
         else:
             self._pix = QtGui.QPixmap(str(image)) if image else QtGui.QPixmap()
+        self.boxes = [b for b in boxes if b and len(b) == 4]
         if self._pix.isNull():
             self.clear()
+            self.setMinimumSize(140, 140)
             self.setText(empty_text)
+        self._fit()
+
+    def set_view(self, bg=None, zoom=None):
+        self.bg = self.bg if bg is None else bg
+        self.zoom = self.zoom if zoom is None else zoom
         self._fit()
 
     def resizeEvent(self, event):
@@ -146,8 +176,27 @@ class PreviewLabel(QtWidgets.QLabel):
         self._fit()
 
     def _fit(self):
-        if not self._pix.isNull():
-            self.setPixmap(self._pix.scaled(self.size() - QtCore.QSize(16, 16), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        if self._pix.isNull():
+            return
+        if self.zoom:
+            size = self._pix.size() * self.zoom
+            self.setMinimumSize(size)  # 放大時由外層捲動區捲動
+        else:
+            self.setMinimumSize(140, 140)
+            size = self._pix.size().scaled(self.size() - QtCore.QSize(16, 16), Qt.KeepAspectRatio)
+        if size.isEmpty():
+            return
+        canvas = QtGui.QPixmap(size)
+        p = QtGui.QPainter(canvas)
+        p.fillRect(canvas.rect(), {"white": QtGui.QBrush(Qt.white), "checker": _checker()}.get(self.bg, QtGui.QColor("#3a3a3a")))
+        p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, not self.zoom)  # 放大檢視看得到單一像素
+        p.drawPixmap(canvas.rect(), self._pix)
+        k = size.width() / self._pix.width()
+        p.setPen(QtGui.QPen(QtGui.QColor("#ff3d71"), 2))
+        for x, y, w, h in self.boxes:
+            p.drawRect(QtCore.QRectF(x * k, y * k, max(w * k, 3), max(h * k, 3)))
+        p.end()
+        self.setPixmap(canvas)
 
 
 class Job(QtCore.QThread):
@@ -419,6 +468,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tick = QtCore.QTimer(self, interval=1000)  # 進度區的已等秒數
         self.tick.timeout.connect(self._tick)
         self.hidden_parts = set()
+        self.defects = []  # 品質檢查的缺陷（quality.check 的 defects）
+        self._checked = False  # 這個專案在這次開啟後跑過品質檢查
+        self.candidates = {}  # 部件 -> 使用者加入的人工替換候選（只在記憶體）
+        self._applied = None  # (部件, 套用前的圖層)：前後比較用
+        self._ai_repair = (False, "請先開啟專案")
         self.debounce = QtCore.QTimer(self, singleShot=True, interval=AUTO_SYNC_MS)  # 自動同步的停手計時
         self.debounce.timeout.connect(self._auto_fire)
         self._build()
@@ -482,17 +536,35 @@ class MainWindow(QtWidgets.QMainWindow):
         head.addWidget(_label("角色預覽", "section"))
         head.addStretch(1)
         self.btnShowSource = QtWidgets.QToolButton(text="原圖", objectName="btnShowSource", checkable=True, checked=True)
-        self.btnShowLayers = QtWidgets.QToolButton(text="分層結果", objectName="btnShowLayers", checkable=True)
+        self.btnShowLayers = QtWidgets.QToolButton(text="合成", objectName="btnShowLayers", checkable=True)
+        self.btnShowPart = QtWidgets.QToolButton(text="單一部件", objectName="btnShowPart", checkable=True)
+        self.btnShowPart.setToolTip("只顯示部件清單選取的那一個部件")
         group = QtWidgets.QButtonGroup(panel)
-        for b in (self.btnShowSource, self.btnShowLayers):
+        for b in (self.btnShowSource, self.btnShowLayers, self.btnShowPart):
             group.addButton(b)
             head.addWidget(b)
-        self.btnShowLayers.toggled.connect(lambda _on: self._refresh_preview())
+            b.toggled.connect(lambda on: on and self._refresh_preview())
         lay.addLayout(head)
+        view = QtWidgets.QHBoxLayout()
+        self.comboZoom = QtWidgets.QComboBox(objectName="comboZoom")
+        self.comboBg = QtWidgets.QComboBox(objectName="comboBg")
+        for combo, items in ((self.comboZoom, ZOOMS), (self.comboBg, BACKGROUNDS)):
+            for key, text in items.items():
+                combo.addItem(text, key)
+        self.comboZoom.currentIndexChanged.connect(lambda *_: self.preview.set_view(zoom=self.comboZoom.currentData()))
+        self.comboBg.currentIndexChanged.connect(lambda *_: self.preview.set_view(bg=self.comboBg.currentData()))
+        view.addWidget(_label("縮放", "muted"))
+        view.addWidget(self.comboZoom)
+        view.addWidget(_label("背景", "muted"))
+        view.addWidget(self.comboBg)
+        view.addStretch(1)
+        lay.addLayout(view)
         self.preview = PreviewLabel()
-        lay.addWidget(self.preview, 4)
-        lay.addWidget(_label("素材預覽；實際動畫在 Skeleton Viewer 播放", "hint", wrap=True))
-        lay.addWidget(_label("部件（取消勾選＝在預覽中隱藏；選取＝標示該部件）", "section", wrap=True))
+        self.scrollPreview = QtWidgets.QScrollArea(objectName="scrollPreview", widgetResizable=True)
+        self.scrollPreview.setWidget(self.preview)
+        lay.addWidget(self.scrollPreview, 4)
+        lay.addWidget(_label("素材預覽；實際動畫在 Skeleton Viewer 播放。紅框＝品質檢查找到問題的位置", "hint", wrap=True))
+        lay.addWidget(_label("部件（取消勾選＝在預覽中隱藏；選取＝標示該部件；⚠＝有問題）", "section", wrap=True))
         self.listParts = QtWidgets.QListWidget(objectName="listParts")
         self.listParts.setMinimumHeight(60)
         self.listParts.currentItemChanged.connect(lambda *_: self._on_part_selected())
@@ -509,6 +581,7 @@ class MainWindow(QtWidgets.QMainWindow):
         col.setContentsMargins(0, 0, 4, 0)
         col.setSpacing(8)
         col.addWidget(self._build_stages())
+        col.addWidget(self._build_repair())
         col.addWidget(self._build_params())
         col.addStretch(1)
         scroll.setWidget(inner)
@@ -560,6 +633,83 @@ class MainWindow(QtWidgets.QMainWindow):
         right.addWidget(_label("可複選；Idle 一律包含。按「一鍵生成角色」套用。", "hint", wrap=True))
         right.addStretch(1)
         lay.addLayout(right, 2)
+        return panel
+
+    def _build_repair(self):
+        """部件檢查與修復：選取部件的問題說明（工程資訊在收合的進階區）、重新拆圖／重新補圖、候選與前後比較。"""
+        panel, lay = _panel()
+        head = QtWidgets.QHBoxLayout()
+        head.addWidget(_label("部件檢查與修復", "section"))
+        self.labelPartName = _label("", "labelPartName")
+        head.addWidget(self.labelPartName, 1)
+        lay.addLayout(head)
+        self.labelPartIssue = _label("先在左側部件清單選一個部件", "labelPartIssue", wrap=True)
+        lay.addWidget(self.labelPartIssue)
+        self.btnAdvanced = QtWidgets.QToolButton(text="進階資訊 ▸", objectName="btnAdvanced", checkable=True)
+        self.btnAdvanced.toggled.connect(self._toggle_advanced)
+        lay.addWidget(self.btnAdvanced)
+        self.textAdvanced = QtWidgets.QPlainTextEdit(objectName="textAdvanced", readOnly=True)
+        self.textAdvanced.setFixedHeight(90)
+        self.textAdvanced.hide()
+        lay.addWidget(self.textAdvanced)
+        form = QtWidgets.QHBoxLayout()
+        self.comboQuality = QtWidgets.QComboBox(objectName="comboQuality")
+        for key, text in service.QUALITY_MODES.items():
+            self.comboQuality.addItem(text, key)
+        self.comboQuality.setToolTip("Standard：沿用現有流程；High Quality：以完整部件輪廓做純度檢查，較慢")
+        self.comboSource = QtWidgets.QComboBox(objectName="comboSource")
+        for key, text in REPAIR_SOURCES.items():
+            self.comboSource.addItem(text, key)
+        self.comboSource.currentIndexChanged.connect(lambda *_: self._update_repair_note())
+        form.addWidget(_label("品質模式", "muted"))
+        form.addWidget(self.comboQuality)
+        form.addWidget(_label("補圖來源", "muted"))
+        form.addWidget(self.comboSource)
+        form.addStretch(1)
+        lay.addLayout(form)
+        self.labelRepairNote = _label("", "labelRepairNote", wrap=True)
+        self.labelRepairNote.setStyleSheet("color:#9a9a9a;")
+        lay.addWidget(self.labelRepairNote)
+        row = QtWidgets.QHBoxLayout()
+        self.btnResplit = QtWidgets.QPushButton("重新拆圖", objectName="btnResplit")
+        self.btnResplit.setToolTip("從原圖重新切出這個部件；其他部件不變")
+        self.btnRepair = QtWidgets.QPushButton("重新補圖", objectName="btnRepair")
+        self.btnRepair.setToolTip("依「補圖來源」重新補這個部件被遮住的地方；其他部件不變")
+        self.btnResplit.clicked.connect(self.resplit_part)
+        self.btnRepair.clicked.connect(self.repair_part)
+        row.addWidget(self.btnResplit)
+        row.addWidget(self.btnRepair)
+        row.addStretch(1)
+        lay.addLayout(row)
+        lay.addWidget(_label("候選（選一個看前後比較；未通過的不能套用）", "section", wrap=True))
+        self.listCandidates = QtWidgets.QListWidget(objectName="listCandidates")
+        self.listCandidates.setViewMode(QtWidgets.QListView.IconMode)
+        self.listCandidates.setFlow(QtWidgets.QListView.LeftToRight)
+        self.listCandidates.setWrapping(False)
+        self.listCandidates.setIconSize(QtCore.QSize(72, 72))
+        self.listCandidates.setGridSize(QtCore.QSize(170, 124))  # 圖示下留三行：來源、檔名、能不能套用
+        self.listCandidates.setFixedHeight(130)
+        self.listCandidates.setWordWrap(True)
+        self.listCandidates.currentItemChanged.connect(lambda *_: self._show_candidate())
+        lay.addWidget(self.listCandidates)
+        cmp_row = QtWidgets.QHBoxLayout()
+        self.previewBefore, self.previewAfter = PreviewLabel("labelBefore"), PreviewLabel("labelAfter")
+        for title, w in (("之前", self.previewBefore), ("之後", self.previewAfter)):
+            # 捲動區裡的版面依 sizeHint 算高度，Ignored 會被算成 0 而與下方元件重疊：高度固定
+            w.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+            w.setFixedHeight(170)
+            box = QtWidgets.QVBoxLayout()
+            box.addWidget(_label(title, "muted"))
+            box.addWidget(w)
+            cmp_row.addLayout(box)
+        lay.addLayout(cmp_row)
+        self.labelCandidate = _label("", "labelCandidate", wrap=True)
+        lay.addWidget(self.labelCandidate)
+        self.btnApplyCandidate = QtWidgets.QPushButton("套用這個候選", objectName="btnApplyCandidate")
+        self.btnApplyCandidate.setToolTip("用選取的候選取代這個部件並同步 Viewer；未通過檢查的候選不能套用")
+        self.btnApplyCandidate.clicked.connect(self.apply_candidate)
+        lay.addWidget(self.btnApplyCandidate)
+        lay.addWidget(_label("套用後要回到前一版，按下方「版本還原」。", "hint", wrap=True))
         return panel
 
     def _build_params(self):
@@ -794,7 +944,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self.param_state.clear()
             self._retry = None
             self.btnRetry.hide()
+            self.candidates.clear()
+            self._applied = None
+            self._checked = False
         self.workdir = info.get("workdir")
+        self.defects = info.get("defects") or []
+        self._ai_repair = service.advanced_ai(self.workdir) if self.workdir else (False, "請先開啟專案")
         self.image = info.get("image")
         has = self.workdir is not None
         self.labelProject.set_full(info.get("name") or Path(self.workdir).name if has else "（未開啟）",
@@ -811,6 +966,9 @@ class MainWindow(QtWidgets.QMainWindow):
             if name == current:
                 self.listParts.setCurrentItem(item)
         self.listParts.blockSignals(False)
+        self._mark_defects()
+        self._update_repair_note()
+        self._show_part_info()
         motions = info.get("motions") or ["idle", "happy"]  # 新專案還沒有動畫：預設 Idle＋Happy（實測新專案只勾 Idle）
         for key, b in self.anim_buttons.items():
             b.setChecked(key == "idle" or key in motions)
@@ -849,16 +1007,17 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self.workdir:
             self.preview.set_image(None, "尚未開啟角色\n拖入 PNG／JPG 或專案資料夾")
             return
-        if self.btnShowLayers.isChecked():
-            item = self.listParts.currentItem()
-            img = service.layer_preview(self.workdir, hidden=tuple(self.hidden_parts), highlight=item.text() if item else None)
-            qimg = None
-            if img is not None:
-                data = img.tobytes("raw", "RGBA")
-                qimg = QtGui.QImage(data, img.width, img.height, img.width * 4, QtGui.QImage.Format_RGBA8888).copy()
-            self.preview.set_image(qimg, "還沒有分層結果\n按「一鍵生成角色」產生")
+        part = self._selected_part()
+        boxes = [d["bbox"] for d in self._part_defects(part) if isinstance(d.get("bbox"), list)] if part else []
+        if self.btnShowPart.isChecked():
+            img, (x, y) = service.part_image(self.workdir, part) if part else (None, (0, 0))
+            self.preview.set_image(_qimage(img), "這個部件沒有圖層" if part else "先在部件清單選一個部件",
+                                   [(bx - x, by - y, w, h) for bx, by, w, h in boxes])  # 缺陷框是原圖座標：換成部件圖層座標
+        elif self.btnShowLayers.isChecked():
+            img = service.layer_preview(self.workdir, hidden=tuple(self.hidden_parts), highlight=part)
+            self.preview.set_image(_qimage(img), "還沒有分層結果\n按「一鍵生成角色」產生", boxes)
         else:
-            self.preview.set_image(self.image, "找不到原圖")
+            self.preview.set_image(self.image, "找不到原圖", boxes)
 
     def _show_viewer(self, info):
         running = info.get("running")
@@ -966,6 +1125,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self.pending or self.workdir is None or self.job is not None:
             return
         self.debounce.stop()
+        if not self._resolve_external():
+            return
         batch, self.inflight = dict(self.pending), dict(self.pending)
         self.pending.clear()
         changes = {}
@@ -978,6 +1139,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self._start("animate", lambda p, c: service.apply_params(wd, progress=p, cancelled=c, changes=changes),
                     after=lambda r: self._after_apply(r, batch))
         self._show_param_states()
+
+    def _resolve_external(self):
+        """套用前比對：別的程式（命令列、AI）在載入後改過的參數若與尚未套用的修改重疊，先問，不自行覆蓋。
+        選保留外部的值：那幾項修改放棄，其餘照常套用。回傳是否還有要套用的修改。"""
+        fresh = service.get_params(self.workdir)
+        value = lambda table, m, k: table.get(m, {}).get(k, service.PARAMS[k]["default"])
+        moved = sorted(key for key in self.pending if abs(value(fresh, *key) - value(self.params, *key)) > 1e-6)
+        self.params = fresh
+        if moved:
+            names = "、".join(f"{ANIM_LABELS.get(m, m)} 的{service.PARAMS[k]['label']}" for m, k in moved)
+            if not self._ask("參數已在別處更新", f"{names}在你調整後被其他程式（例如 AI 或命令列）改過。\n\n要用你調整的值覆蓋嗎？",
+                             "用我的值覆蓋", "保留外部的值"):
+                for key in moved:
+                    self.pending.pop(key)
+                    self._settle(key)
+        self._load_params()
+        return bool(self.pending)
 
     def _after_apply(self, result, batch):
         """service 回的 params 是操作後的參數：這批值已寫進去＝已套用（缺 Viewer 時也是）。取消：滑桿回到還原後的值。
@@ -1031,6 +1209,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnReanalyze.setEnabled(available and has and not busy)
         self.btnReanalyze.setToolTip("重新請 AI 分析這張圖的部件並重新生成（不使用上次的分析結果）" if available else
                                      "目前沒有可用的 AI：到「AI 設定」檢查")
+        part = has and self._selected_part() is not None
+        for b in (self.btnResplit, self.btnRepair):
+            b.setEnabled(part and not busy)
+        c = self._candidate()
+        self.btnApplyCandidate.setEnabled(bool(part and not busy and c and c["ok"] and c.get("png")))
         self._update_param_buttons()
 
     def _start(self, kind, fn, after=None):
@@ -1278,28 +1461,50 @@ class MainWindow(QtWidgets.QMainWindow):
         part = item.text()
         png, _ = QtWidgets.QFileDialog.getOpenFileName(self, f"選擇取代「{service.part_label(part)}」的 PNG", "", "PNG (*.png)")
         if png:
-            wd = self.workdir
-            self._start("part", lambda p, c: service.replace_part(wd, part, png, progress=p, cancelled=c),
-                        after=lambda r: self._after_part(r, part, png))
+            self._part_work(service.replace_part, part, png=png)
 
-    def _after_part(self, result, part, png):
-        """只更新了這個部件；相鄰部件若也會受影響（service 回 affected），問要不要一併更新。"""
+    def _part_changed(self):
+        """部件改過：預覽、問題標記（核心改圖層時會清掉舊的品質報告）與前後比較跟著更新。"""
+        if self.workdir:
+            self.defects = service.defects(self.workdir)
+        self._mark_defects()
+        self._show_part_info()
         self._refresh_preview()
+
+    def _after_part(self, result, part, run, png=None):
+        """只更新了這個部件；相鄰部件若也會受影響（service 回 affected），問要不要一併更新。
+        被品質檢查擋下（BLOCKED，已還原）：這個結果成為不能套用的候選，標出原因。"""
+        status, found = result.get("status"), result.get("defects") or []
+        if status not in OK | {"warning"}:
+            self._applied = None  # 沒有套用成功（失敗、取消或被擋下都已回到操作前）：不顯示成已套用
+        if status == "BLOCKED" and found:
+            reason = "；".join(map(service.explain_defect, found))
+            mine = [c for c in self.candidates.get(part, []) if png and c.get("png") == png]
+            for c in mine:
+                c.update(ok=False, reason=reason)
+            if not mine and result.get("candidate"):
+                self.candidates.setdefault(part, []).append({"label": "這次的結果（被擋下）", "ok": False, "reason": reason,
+                                                             "png": result["candidate"]})
+        self._part_changed()
         affected = [a.get("name", "") if isinstance(a, dict) else str(a) for a in result.get("affected") or []]
-        if result.get("status") not in OK | {"warning"} or not affected:  # warning＝不擴大會露出空白，正是要問的時候
+        bare = status == "BLOCKED" and found and all(d.get("kind") == "uncovered" for d in found)
+        if (status not in OK | {"warning"} and not bare) or not affected:  # 不擴大會露出空白，正是要問的時候
             return
         names = "、".join(service.part_label(a) for a in affected)
         if self._ask("相鄰部件", f"已更新「{service.part_label(part)}」。\n\n旁邊的 {names} 被它遮住的地方可能也需要重新補圖，"
                      "這次沒有更動它們。要一併更新嗎？", "一併更新相鄰部件", "先不用"):
-            wd = self.workdir
-            self._start("part", lambda p, c: service.replace_part(wd, part, png, progress=p, cancelled=c, expand=True),
-                        after=lambda r: self._refresh_preview())
+            self._start("part", run(True), after=lambda r: self._part_changed())
 
     def _after_check(self, result):
         """品質檢查：每一項以「哪個部位、什麼問題、建議怎麼做」呈現；原始項目只進進階紀錄。"""
         checks = result.get("checks", [])
         for c in checks:
             self._log(f"  {c['name']}：{c['status']} {c.get('detail', '')}".rstrip())
+        if "defects" in result:  # 問題部件標記與位置跟著這次的檢查更新
+            self.defects, self._checked = list(result["defects"]), True
+            self._mark_defects()
+            self._show_part_info()
+            self._refresh_preview()
         parts = [self.listParts.item(i).text() for i in range(self.listParts.count())]
         items = service.explain_checks(checks, parts)
         untested = sum(c.get("status") == "NOT_TESTED" for c in checks)
@@ -1314,11 +1519,135 @@ class MainWindow(QtWidgets.QMainWindow):
             state.setStyleSheet("color:#ffb74d;")
 
     # ---------- 部件 ----------
-    def _on_part_selected(self):
-        if self.btnShowLayers.isChecked():
-            self._refresh_preview()
+    def _selected_part(self):
+        item = self.listParts.currentItem()
+        return item.text() if item else None
+
+    def _part_defects(self, part):
+        return [d for d in self.defects if d.get("part") == part]
+
+    def _mark_defects(self):
+        """有缺陷的部件在清單裡加警告圖示與顏色，提示文字是白話說明。"""
+        icon = self.style().standardIcon(QtWidgets.QStyle.SP_MessageBoxWarning)
+        self.listParts.blockSignals(True)
+        for i in range(self.listParts.count()):
+            item = self.listParts.item(i)
+            found = self._part_defects(item.text())
+            item.setIcon(icon if found else QtGui.QIcon())
+            item.setForeground(QtGui.QColor("#ffb74d" if found else "#e6e6e6"))
+            item.setToolTip("\n".join([service.part_label(item.text()), *map(service.explain_defect, found)]))
+        self.listParts.blockSignals(False)
+
+    def _toggle_advanced(self, on):
+        self.textAdvanced.setVisible(on)
+        self.btnAdvanced.setText("進階資訊 ▾" if on else "進階資訊 ▸")
+
+    def _update_repair_note(self):
+        """品質模式與補圖來源各自獨立；不能用的來源停用並說明原因。"""
+        ai_ok, ai_why = self._ai_repair
+        self.comboSource.model().item(list(REPAIR_SOURCES).index("ai")).setEnabled(ai_ok)
+        if not ai_ok and self.comboSource.currentData() == "ai":
+            self.comboSource.setCurrentIndex(0)
+        notes = [] if ai_ok else [f"進階 AI 無法使用：{ai_why}。本機與人工替換照常可用。"]
+        if self.comboSource.currentData() == "manual":
+            notes.append("人工替換：按「重新補圖」選修好的 PNG，它會先成為候選，確認後再套用。")
+        self.labelRepairNote.setText("\n".join(notes))
+
+    def _show_part_info(self):
+        """選取的部件：白話問題說明、收合的工程資訊、候選清單。"""
+        part = self._selected_part()
+        self.labelPartName.setText(service.part_label(part) if part else "")
+        found = self._part_defects(part) if part else []
+        if not part:
+            issue = "先在左側部件清單選一個部件"
+        elif found:
+            issue = "\n".join(f"・{service.explain_defect(d)}" for d in found) + "\n預覽中的紅框是問題位置。"
         else:
-            self.btnShowLayers.setChecked(True)  # 標示部件只在分層結果裡有意義
+            issue = "上次品質檢查沒有發現這個部件的問題。" if self.defects or self._checked else "還沒有這個部件的品質檢查結果，按「品質檢查」。"
+        self.labelPartIssue.setText(issue)
+        self.textAdvanced.setPlainText("\n".join(json.dumps(d, ensure_ascii=False) for d in found))
+        self.listCandidates.blockSignals(True)
+        self.listCandidates.clear()
+        if part and self.workdir:
+            for c in self.candidates.get(part, []) + service.part_candidates(self.workdir, part):
+                state = "可以套用" if c["ok"] and c.get("png") else "已通過" if c["ok"] else f"未通過：{c['reason']}"
+                item = QtWidgets.QListWidgetItem(f"{c['label']}\n{state}")
+                if c.get("png"):
+                    item.setIcon(QtGui.QIcon(str(c["png"])))
+                item.setToolTip(state)
+                item.setData(Qt.UserRole, c)
+                self.listCandidates.addItem(item)
+        self.listCandidates.blockSignals(False)
+        self._show_candidate()
+
+    def _show_candidate(self):
+        """前後比較：之前＝目前的部件圖層，之後＝選取的候選（或剛套用的新版）。"""
+        part = self._selected_part()
+        img, _ = service.part_image(self.workdir, part) if part and self.workdir else (None, (0, 0))
+        item = self.listCandidates.currentItem()
+        c = item.data(Qt.UserRole) if item else None
+        if c is None and self._applied and self._applied[0] == part:  # 剛套用：之前＝套用前，之後＝現在
+            self.previewBefore.set_image(self._applied[1], "沒有圖層")
+            self.previewAfter.set_image(_qimage(img), "沒有圖層")
+            self.labelCandidate.setText("已套用；Viewer 已更新。")
+        else:
+            self.previewBefore.set_image(_qimage(img), "沒有圖層")
+            self.previewAfter.set_image(c.get("png") if c else None, "這個候選沒有圖檔" if c else "選一個候選")
+            empty = "這個部件還沒有候選：補圖來源選「人工替換」後按「重新補圖」加入。" if part and not self.listCandidates.count() else ""
+            self.labelCandidate.setText(empty if c is None else
+                                        f"未通過：{c['reason']}（不能套用）" if not c["ok"] else
+                                        "可以套用" if c.get("png") else "自動補圖的紀錄，沒有可以套用的圖檔")
+        self._update_enabled()
+
+    def _candidate(self):
+        item = self.listCandidates.currentItem()
+        return item.data(Qt.UserRole) if item else None
+
+    def resplit_part(self):
+        part = self._selected_part()
+        if part:
+            self._part_work(service.resplit_part, part)
+
+    def repair_part(self):
+        part, source = self._selected_part(), self.comboSource.currentData()
+        if not part:
+            return
+        if source == "local":
+            self._part_work(service.repair_part, part)
+        elif source == "manual":
+            pngs, _ = QtWidgets.QFileDialog.getOpenFileNames(self, f"選擇取代「{service.part_label(part)}」的 PNG", "", "PNG (*.png)")
+            for png in pngs:
+                ok, why = service.check_candidate(self.workdir, part, png)
+                self.candidates.setdefault(part, []).append(
+                    {"label": f"人工替換：{Path(png).name}", "ok": ok, "reason": why, "png": png})
+            if pngs:
+                self._show_part_info()
+                self.listCandidates.setCurrentRow(len(self.candidates[part]) - 1)
+        else:
+            self.statusBar().showMessage(f"進階 AI 無法使用：{self._ai_repair[1]}", 10000)
+
+    def apply_candidate(self):
+        part, c = self._selected_part(), self._candidate()
+        if not part or not c or not c["ok"] or not c.get("png"):  # 未通過的候選不能套用
+            return
+        img, _ = service.part_image(self.workdir, part)
+        self._applied = (part, _qimage(img))
+        self._part_work(service.replace_part, part, png=c["png"])
+
+    def _part_work(self, call, part, **kw):
+        """局部操作（重新拆圖、重新補圖、套用候選）：只改這個部件；品質模式傳給核心。"""
+        wd, quality = self.workdir, self.comboQuality.currentData()
+
+        def run(expand):
+            return lambda p, c: call(wd, part, progress=p, cancelled=c, expand=expand, quality=quality, **kw)
+        self._start("part", run(False), after=lambda r: self._after_part(r, part, run, kw.get("png")))
+
+    def _on_part_selected(self):
+        self._show_part_info()
+        if self.btnShowSource.isChecked():
+            self.btnShowLayers.setChecked(True)  # 標示部件只在合成或單一部件裡有意義
+        else:
+            self._refresh_preview()
 
     def _on_part_toggled(self, item):
         if item.checkState() == Qt.Checked:

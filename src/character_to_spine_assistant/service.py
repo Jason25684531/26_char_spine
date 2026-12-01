@@ -17,12 +17,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from character_to_spine import (C2SError, NeedsInput, ProjectBusy, __version__, incremental, load_json, pipeline, project_lock,
-                                save_json, seethrough, spine38_runtime, viewer_bridge)
+from character_to_spine import (C2SError, NeedsInput, ProjectBusy, __version__, gen_repair, incremental, load_json, pipeline,
+                                project_lock, save_json, seethrough, spine38_runtime, viewer_bridge)
 from character_to_spine.animation_builder import MOTIONS, duration
 from character_to_spine.deliver import deliver
 from character_to_spine.doctor import doctor, shared_runtime
-from character_to_spine.image_processor import composite, prepare
+from character_to_spine.exposure import SOURCE_LABELS
+from character_to_spine.image_processor import _apply_override, _only_these, composite, prepare
 from character_to_spine.quality import check as quality_check
 from character_to_spine.spine_exporter import export
 from character_to_spine.validator import HAPPY_MIN_SECONDS, validate
@@ -303,7 +304,8 @@ def open_project(workdir):
     return {"status": "ok", "message": f"已開啟 {wd.name}", "workdir": str(wd), "image": str(image) if image else None,
             "name": wd.name, "stages": stages(wd), "motions": _motions(wd),
             "parts": [p["name"] for p in sorted(meta.get("parts", []), key=lambda p: p["z"])],
-            "params": get_params(wd), "viewer": viewer_status(wd), "has_parts_json": (wd / "parts.json").exists()}
+            "params": get_params(wd), "viewer": viewer_status(wd), "has_parts_json": (wd / "parts.json").exists(),
+            "defects": defects(wd)}
 
 
 # ---------- 參數（單一事實來源：parts.json 的 motion_overrides） ----------
@@ -528,22 +530,107 @@ def speed_note(workdir, motion, speed):
             if length < HAPPY_MIN_SECONDS - 1e-6 else "")
 
 
-@_safe
-def replace_part(workdir, part, png, progress=None, cancelled=None, expand=False):
-    """只改寫這個部件（設計 D4）；全部重算會改變的相鄰部件列在 affected，expand＝「一併更新相鄰部件」才改寫它們。"""
-    wd = Path(workdir)
+QUALITY_MODES = {"standard": "Standard", "high": "High Quality"}  # 核心 quality 參數（設計 D8）
+
+
+def _part_job(wd, part, first, ok_msg, progress, cancelled, expand=False, quality="standard"):
+    """局部操作共用的交易：first＝[(階段, 訊息, 函式)] → 露出圈 → 匯出 → 同步；只改寫這個部件（設計 D4），
+    全部重算會改變的相鄰部件列在 affected，expand＝「一併更新相鄰部件」才改寫它們。失敗、取消或被品質檢查擋下時回到操作前。"""
+    blocked = {}
+
+    def expose():
+        try:
+            return pipeline.expose_part(wd, [part], expand, quality=quality)
+        except pipeline.Blocked as e:  # 有必要缺陷：核心不發布，交易把這次改的檔案還原
+            blocked.update(e.result)
+            raise
     with _lock(wd):
-        r = _transaction(wd, [("prepare", f"替換部件 {part}", lambda: prepare(wd, replace={part: str(png)})),
-                              ("expose", "重算露出範圍", lambda: pipeline.expose_part(wd, [part], expand)),
+        r = _transaction(wd, [*first, ("expose", "重算露出範圍", expose),
                               ("export", "輸出 Spine 3.8", lambda: export(wd)),
-                              ("viewer", "同步到 Viewer", lambda: _sync(wd))], f"已替換部件 {part}", progress, cancelled)
+                              ("viewer", "同步到 Viewer", lambda: _sync(wd))], ok_msg, progress, cancelled)
     ex = r.get("steps", {}).get("expose", {})
     r["affected"] = ex.get("affected", [])
-    if r["status"] == "ok" and ex.get("status") == "BLOCKED":  # 不擴大會露出空白：不能回報成沒問題
-        r.update(status="warning", message=f"已替換部件 {part}，但{ex['message']}", next="勾選「一併更新相鄰部件」後再替換一次")
+    if blocked and ROLLED_BACK in r["message"]:  # 還原失敗時保留 FAIL 與沒還原的檔案清單
+        bad = blocked.get("defects", [])
+        layer = Path(wd) / blocked["candidates"] / "layers" / f"{part}.png" if blocked.get("candidates") else None
+        r.update(status="BLOCKED", defects=bad, affected=blocked.get("affected", []),
+                 candidate=str(layer) if layer and layer.is_file() else None,
+                 message="沒有套用，Viewer 與部件維持上一版：" + "；".join(
+                     f"{part_label(d['part'])}：{explain_defect(d)}" for d in bad),
+                 next="一併更新相鄰部件後再做一次" if all(d["kind"] == "uncovered" for d in bad)
+                 else "換一個補圖來源或修正後的圖再試；問題位置已在預覽中框出")
     elif r["status"] == "ok" and r["affected"]:
         r["message"] += f"（相鄰部件 {'、'.join(r['affected'])} 的補圖圈沒有更新，需要時勾選「一併更新相鄰部件」）"
     return r
+
+
+@_safe
+def replace_part(workdir, part, png, progress=None, cancelled=None, expand=False, quality="standard"):
+    """人工替換：以修好的 PNG 取代這個部件。"""
+    wd = Path(workdir)
+    return _part_job(wd, part, [("prepare", f"替換部件 {part}", lambda: prepare(wd, replace={part: str(png)}))],
+                     f"已替換部件 {part}", progress, cancelled, expand, quality)
+
+
+@_safe
+def resplit_part(workdir, part, progress=None, cancelled=None, expand=False, quality="standard"):
+    """重新拆圖：核心 prepare 強制重切這個部件；其他部件的圖層與紀錄用與局部替換相同的機制（_only_these）放回原樣。"""
+    wd = Path(workdir)
+
+    def cut():
+        if not (wd / "expose" / "state.json").exists():  # 還沒裁過露出圈：沒有可放回的狀態，照核心的整體拆圖
+            return prepare(wd, only=part)
+        with _only_these(wd, {part}):
+            return prepare(wd, only=part)
+    return _part_job(wd, part, [("prepare", f"重新拆圖 {part}", cut)], f"已重新拆圖 {part}", progress, cancelled, expand, quality)
+
+
+@_safe
+def repair_part(workdir, part, progress=None, cancelled=None, expand=False, quality="standard"):
+    """重新補圖（本機來源）：只重算這個部件的露出圈補圖，再匯出、同步。"""
+    wd = Path(workdir)
+    return _part_job(wd, part, [], f"已重新補圖 {part}", progress, cancelled, expand, quality)
+
+
+def advanced_ai(workdir):
+    """(能不能用, 原因)。進階 AI＝把這個角色的圖送到雲端生成補圖：要有這個角色的雲端處理同意紀錄，
+    而且 Assistant 要有可呼叫的雲端影像生成服務。"""
+    wd = Path(workdir)
+    try:
+        prov = gen_repair.load_provenance(gen_repair.overrides_dir(wd, load_json(wd / "parts.json")))
+    except (OSError, ValueError, KeyError, TypeError):
+        prov = {}
+    if not (prov.get("cloud_consent") or {}).get("granted"):
+        return False, "這個角色沒有同意把圖片送到雲端處理的紀錄"
+    # shortcut: Assistant 還沒有呼叫雲端影像生成的程式；之後在 agent.py 接上 Codex 圖像生成時改成實際偵測
+    return False, "這台電腦的 Assistant 目前沒有可用的雲端影像生成服務"
+
+
+def check_candidate(workdir, part, png):
+    """(能不能套用, 原因)：用核心放人工修補圖的同一個檢查（讀得到、不是全透明、尺寸能定位）。"""
+    wd = Path(workdir)
+    try:
+        meta = load_json(wd / "metadata.json")
+        entry = dict(next(e for e in meta["parts"] if e["name"] == part))
+        _apply_override(Path(png), entry, tuple(meta["canvas"]))
+    except StopIteration:
+        return False, f"找不到部件 {part}"
+    except (C2SError, OSError, ValueError) as e:
+        return False, plain(str(e)) or "這張圖無法放到這個部件的位置"
+    return True, ""
+
+
+def part_candidates(workdir, part):
+    """自動補圖替這個部件試過的來源（metadata 露出圈紀錄）：[{label, ok, reason}]；第一個通過的是目前採用的。"""
+    meta = load_json(Path(workdir) / "metadata.json") if (Path(workdir) / "metadata.json").exists() else {}
+    entry = next((e for e in meta.get("parts", []) if e["name"] == part), {})
+    out = []
+    for s in (entry.get("exposed") or {}).get("sources", []):
+        if s.get("result") in ("pass", "fail"):
+            why = s.get("reason") or "；".join(s.get("reasons") or [])
+            out.append({"label": SOURCE_LABELS.get(s.get("source"), s.get("source", "")), "ok": s["result"] == "pass",
+                        "reason": plain(why) if why else ("" if s["result"] == "pass" else "沒有通過品質門檻"), "raw": s})
+    return out
 
 
 def _where(item):
@@ -568,7 +655,7 @@ def check(workdir, parts=None, motions=None):
     sts = [c["status"] for c in checks]
     status = "FAIL" if "FAIL" in sts else "BLOCKED" if "BLOCKED" in sts else "PASS"
     out = {"status": status, "message": {"PASS": "全部通過", "BLOCKED": "部分項目無法檢查", "FAIL": "有未通過的項目"}[status],
-           "checks": checks, "mode": q["mode"]}
+           "checks": checks, "mode": q["mode"], "defects": q["defects"]}
     if status != "PASS":
         out["next"] = "；".join(f"{c['name']}：{c['detail']}" for c in checks if c["status"] != "PASS")
     return out
@@ -679,6 +766,46 @@ def layer_preview(workdir, hidden=(), highlight=None):
         layers.append((arr, e["x"], e["y"]))
     rgb, alpha = composite(layers, (w, h))
     return Image.fromarray(np.dstack([rgb, alpha * 255]).clip(0, 255).astype(np.uint8), "RGBA")
+
+
+def part_image(workdir, part):
+    """(單一部件的圖層, 它在原圖上的左上角)；沒有這個部件的圖層時是 (None, (0, 0))。"""
+    wd = Path(workdir)
+    meta = load_json(wd / "metadata.json") if (wd / "metadata.json").exists() else {}
+    e = next((e for e in meta.get("parts", []) if e["name"] == part), None)
+    f = wd / "layers" / f"{part}.png"
+    if e is None or not f.is_file():
+        return None, (0, 0)
+    with Image.open(f) as im:
+        return im.convert("RGBA"), (e["x"], e["y"])
+
+
+# 品質檢查缺陷（quality.check 的 defects）→ 給美術看的說明；工程欄位（kind、px、bbox、from、basis）只放進階區
+DEFECT_TEXT = {"foreign": "這個部件裡混進了別的部件的畫面", "overfill": "補上的畫面超出了這個部件應有的範圍",
+               "review": "疑似混進了別的部件的畫面，需要人工確認", "uncovered": "動畫時會露出沒有畫面的空白",
+               "fragment": "有零碎的浮空小點", "residue": "邊緣有半透明的殘影",
+               "protected": "原圖看得見的地方被改動了", "intrudes": "補上的畫面蓋到了別的部件"}
+
+
+def defects(workdir):
+    """上次完整品質檢查（quality_report.json 的 check）留下的缺陷；沒有或讀不到時是空清單。"""
+    try:
+        found = load_json(Path(workdir) / "quality" / "quality_report.json").get("check", {}).get("defects", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [d for d in found if isinstance(d, dict) and isinstance(d.get("part"), str)] if isinstance(found, list) else []
+
+
+def explain_defect(d):
+    """一個缺陷 → 一句白話（不含類型代號與數值）。"""
+    text = DEFECT_TEXT.get(d.get("kind"), "這個部件有需要處理的地方")
+    src = d.get("from")
+    src = [src] if isinstance(src, str) else src if isinstance(src, list) else []
+    if src:
+        text += f"（看起來是{'、'.join(part_label(s) for s in src if isinstance(s, str))}）"
+    if d.get("animation"):
+        text += f"，出現在 {str(d['animation']).capitalize()} 動畫"
+    return text
 
 
 # ---------- 環境 ----------

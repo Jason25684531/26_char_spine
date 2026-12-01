@@ -77,9 +77,12 @@ def calls(monkeypatch, qapp):
 
 
 @pytest.fixture
-def win(calls):
+def win(calls, monkeypatch):
     w = app.MainWindow()
     w.debounce.setInterval(30)
+    w._ask = lambda *a: pytest.fail(f"沒有預期的對話框：{a[:2]}")  # 測試要回答對話框時自己換掉；不會卡在看不見的視窗
+    # 工作目錄上的參數：預設＝視窗載入的值（沒有外部更新）；calls["disk"] 模擬別的程式改過
+    monkeypatch.setattr(service, "get_params", lambda wd: calls.get("disk") or w.params)
     assert wait(lambda: w.agent_info is not None)
     w.open_project(WD)
     yield w
@@ -749,7 +752,7 @@ def test_reanalyze_bypasses_cache(win, calls, monkeypatch):
 
 def test_replace_part_offers_to_update_neighbours(win, calls, monkeypatch):
     seen = []
-    monkeypatch.setattr(service, "replace_part", lambda wd, part, png, progress=None, cancelled=None, expand=False:
+    monkeypatch.setattr(service, "replace_part", lambda wd, part, png, progress=None, cancelled=None, expand=False, **k:
                         seen.append((part, png, expand)) or {"status": "ok", "message": "已替換", "affected": [] if expand else ["hair"]})
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("C:/fix/head.png", "")))
     asked = []
@@ -809,3 +812,463 @@ def test_every_non_ai_feature_works_without_any_agent(win, calls, monkeypatch, t
     win.btnApply.click()
     assert wait(lambda: win.job is None and calls["apply_params"] == 1)
     assert ran == ["viewer_open", "check", "restore", "export", "generate"]
+
+
+# ---------- 部件檢視與修復（Final Consolidation 8.1～8.6） ----------
+
+def _solid(w, h, rgba):
+    from PIL import Image
+    return Image.new("RGBA", (w, h), rgba)
+
+
+def _pixel(label, x, y):
+    return label.pixmap().toImage().pixelColor(x, y).name()
+
+
+def _centre(label):
+    return _pixel(label, label.pixmap().width() // 2, label.pixmap().height() // 2)
+
+
+@pytest.fixture
+def views(monkeypatch, tmp_path):
+    """原圖藍、合成紅、單一部件綠（左上角一個透明像素看背景）。"""
+    src = tmp_path / "src.png"
+    _solid(40, 30, (0, 0, 255, 255)).save(src)
+    part = _solid(10, 8, (0, 255, 0, 255))
+    part.putpixel((0, 0), (0, 0, 0, 0))
+    monkeypatch.setattr(service, "layer_preview", lambda wd, hidden=(), highlight=None: _solid(40, 30, (255, 0, 0, 255)))
+    monkeypatch.setattr(service, "part_image", lambda wd, p: (part, (5, 6)) if p == "head" else (None, (0, 0)))
+    return src
+
+
+def test_source_composite_and_single_part_views_zoom_and_three_backgrounds(win, views):
+    win.image = str(views)
+    win.btnShowLayers.click()
+    win.btnShowSource.click()
+    p = win.preview
+    assert _centre(p) == "#0000ff"
+    win.listParts.setCurrentRow(1)  # head
+    assert win.btnShowLayers.isChecked() and _centre(p) == "#ff0000"
+    win.btnShowPart.click()
+    assert _centre(p) == "#00ff00"
+    win.comboZoom.setCurrentIndex(win.comboZoom.findData(4))
+    assert (p.pixmap().width(), p.pixmap().height()) == (40, 32)  # 10×8 放大 4 倍
+    for bg, want in (("white", "#ffffff"), ("dark", "#3a3a3a"), ("checker", "#9a9a9a")):
+        win.comboBg.setCurrentIndex(win.comboBg.findData(bg))
+        assert _pixel(p, 1, 1) == want, bg  # 透明像素透出背景
+    assert _pixel(p, 1, 1) != _pixel(p, 9, 1)  # 棋盤格：相鄰格子顏色不同
+    win.listParts.setCurrentRow(0)  # body 沒有圖層
+    assert p.text() == "這個部件沒有圖層"
+
+
+FOREIGN = {"kind": "foreign", "part": "head", "from": "weapon", "basis": ["ownership", "seethrough"], "px": 812,
+           "bbox": [7, 8, 4, 2]}
+
+
+def _open_with(win, monkeypatch, **extra):
+    base = service.open_project(WD)
+    monkeypatch.setattr(service, "open_project", lambda wd: {**base, **extra})
+    win.open_project(WD)
+
+
+def test_part_with_foreign_pixels_is_marked_framed_and_explained_plainly(win, monkeypatch, views):
+    _open_with(win, monkeypatch, defects=[FOREIGN])
+    head, body = win.listParts.item(1), win.listParts.item(0)
+    assert not head.icon().isNull() and body.icon().isNull()
+    assert "武器" in head.toolTip()
+    win.listParts.setCurrentRow(1)
+    assert win.preview.boxes == [[7, 8, 4, 2]]  # 合成圖上框出位置（原圖座標）
+    win.btnShowPart.click()
+    assert win.preview.boxes == [(2, 2, 4, 2)]  # 單一部件：換成部件圖層的座標
+    issue = win.labelPartIssue.text()
+    assert "武器" in issue and "混進" in issue
+    shown = " ".join(_screen_texts(win))
+    for raw in ("foreign", "812", "ownership", "seethrough", "bbox", "px"):
+        assert raw not in shown, raw
+    assert win.textAdvanced.isHidden() and "foreign" in win.textAdvanced.toPlainText()  # 工程資訊預設收合
+    win.btnAdvanced.click()
+    assert not win.textAdvanced.isHidden()
+
+
+def test_quality_check_result_updates_problem_markers(win, monkeypatch):
+    monkeypatch.setattr(service, "check", lambda wd: {"status": "FAIL", "message": "有未通過的項目", "checks": [],
+                                                      "defects": [{**FOREIGN, "part": "body"}]})
+    assert win.listParts.item(0).icon().isNull()
+    win.btnCheck.click()
+    assert wait(lambda: win.job is None)
+    assert not win.listParts.item(0).icon().isNull() and win.listParts.item(1).icon().isNull()
+
+
+def _part_calls(monkeypatch, gate=None):
+    seen = []
+
+    def fake(name):
+        def call(wd, part, progress=None, cancelled=None, expand=False, quality="standard", **kw):
+            seen.append((name, part, quality, expand, kw.get("png")))
+            progress("prepare", 0.1, "處理中")
+            if gate is not None:
+                gate.wait(5)
+            if cancelled():
+                return {"status": "cancelled", "message": "已取消；已還原到操作前"}
+            return {"status": "ok", "message": "完成"}
+        return call
+    for name in ("resplit_part", "repair_part", "replace_part"):
+        monkeypatch.setattr(service, name, fake(name))
+    return seen
+
+
+def test_resplit_and_repair_only_the_selected_part(win, monkeypatch):
+    seen = _part_calls(monkeypatch)
+    assert not win.btnResplit.isEnabled() and not win.btnRepair.isEnabled()  # 還沒選部件
+    win.listParts.setCurrentRow(1)
+    win.btnResplit.click()
+    assert wait(lambda: win.job is None and seen)
+    win.comboSource.setCurrentIndex(win.comboSource.findData("local"))
+    win.btnRepair.click()
+    assert wait(lambda: win.job is None and len(seen) == 2)
+    assert [(n, p) for n, p, *_ in seen] == [("resplit_part", "head"), ("repair_part", "head")]
+
+
+def test_quality_mode_reaches_the_core_and_is_independent_of_source(win, monkeypatch):
+    seen = _part_calls(monkeypatch)
+    win.listParts.setCurrentRow(1)
+    assert win.comboQuality.currentData() == "standard"
+    win.comboQuality.setCurrentIndex(win.comboQuality.findData("high"))
+    win.comboSource.setCurrentIndex(win.comboSource.findData("manual"))
+    win.comboSource.setCurrentIndex(win.comboSource.findData("local"))
+    assert win.comboQuality.currentData() == "high"  # 換來源不影響品質模式
+    win.btnRepair.click()
+    assert wait(lambda: win.job is None and seen)
+    win.comboQuality.setCurrentIndex(win.comboQuality.findData("standard"))
+    assert win.comboSource.currentData() == "local"  # 換品質模式不影響來源
+    win.btnResplit.click()
+    assert wait(lambda: win.job is None and len(seen) == 2)
+    assert [s[:3] for s in seen] == [("repair_part", "head", "high"), ("resplit_part", "head", "standard")]
+
+
+def test_advanced_ai_disabled_with_reason_when_no_consent(win, monkeypatch):
+    monkeypatch.setattr(service, "advanced_ai", lambda wd: (False, "這個角色沒有同意把圖片送到雲端處理的紀錄"))
+    win.open_project(WD)
+    model = win.comboSource.model()
+    flags = {win.comboSource.itemData(i): model.item(i).isEnabled() for i in range(win.comboSource.count())}
+    assert flags == {"local": True, "ai": False, "manual": True}
+    assert "同意" in win.labelRepairNote.text()
+
+
+def test_part_job_shows_progress_elapsed_cancel_and_retry(win, monkeypatch):
+    gate = threading.Event()
+    seen = _part_calls(monkeypatch, gate)
+    win.listParts.setCurrentRow(1)
+    win.btnResplit.click()
+    assert wait(lambda: "正在處理部件" in win.labelStatus.text())
+    assert win.labelElapsed.text().startswith("已等") and win.btnCancel.isEnabled()
+    win.btnCancel.click()
+    gate.set()
+    assert wait(lambda: win.job is None)
+    assert win.labelResult.text() == "已取消" and not win.btnRetry.isHidden()
+    win.btnRetry.click()
+    assert wait(lambda: win.job is None and len(seen) == 2)
+    assert seen[1][:2] == ("resplit_part", "head")
+
+
+def test_candidates_side_by_side_blocked_shows_reason_and_cannot_apply(win, monkeypatch, views, tmp_path):
+    seen = _part_calls(monkeypatch)
+    good, bad = tmp_path / "good.png", tmp_path / "bad.png"
+    _solid(10, 8, (255, 255, 0, 255)).save(good)
+    _solid(10, 8, (255, 0, 255, 255)).save(bad)
+    monkeypatch.setattr(service, "part_candidates", lambda wd, p: [
+        {"label": "本機補圖模型（MI-GAN）", "ok": False, "reason": "補出的輪廓露出太多", "raw": {}}])
+    monkeypatch.setattr(service, "check_candidate", lambda wd, p, png: (True, "") if Path(png) == good else
+                        (False, "這張圖的尺寸無法定位"))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileNames", staticmethod(lambda *a, **k: ([str(good), str(bad)], "")))
+    win.listParts.setCurrentRow(1)
+    win.comboSource.setCurrentIndex(win.comboSource.findData("manual"))
+    win.btnRepair.click()
+    assert not seen  # 人工替換先成為候選，不直接改寫
+    assert win.listCandidates.count() == 3
+    for row, reason in ((1, "尺寸無法定位"), (2, "輪廓露出太多")):
+        win.listCandidates.setCurrentRow(row)
+        assert reason in win.labelCandidate.text() and not win.btnApplyCandidate.isEnabled()
+        assert reason in win.listCandidates.item(row).text()
+        win.apply_candidate()  # 就算繞過停用的按鈕也不會套用
+        assert not seen
+    win.listCandidates.setCurrentRow(0)
+    assert win.btnApplyCandidate.isEnabled()
+    assert _centre(win.previewAfter) == "#ffff00" and _centre(win.previewBefore) == "#00ff00"  # 之前＝目前圖層，之後＝候選
+    win.btnApplyCandidate.click()
+    assert wait(lambda: win.job is None and seen)
+    assert seen[0][0] == "replace_part" and seen[0][1] == "head" and seen[0][4] == str(good)
+    assert "已套用" in win.labelCandidate.text() and _centre(win.previewBefore) == "#00ff00"
+    restored = []
+    monkeypatch.setattr(service, "restore", lambda wd: restored.append(wd) or {"status": "ok", "message": "已還原"})
+    win.btnRestore.click()
+    assert wait(lambda: win.job is None and restored)
+
+
+# ---------- 8.5 待套用參數與外部更新 ----------
+
+def test_pending_survives_external_update_and_overlap_is_asked_not_overwritten(win, calls, monkeypatch):
+    win.comboAnim.setCurrentIndex(win.comboAnim.findData("happy"))
+    drag(win.sliders["energy"], 150)
+    drag(win.sliders["hair"], 120)
+    calls["disk"] = {"idle": dict(DEFAULTS), "happy": {**DEFAULTS, "energy": 1.3}}  # 別的程式（AI／命令列）改了幅度
+    win._reload()
+    assert win.pending == {("happy", "energy"): 1.5, ("happy", "hair"): 1.2}  # 重新載入後仍保留
+    asked = []
+    monkeypatch.setattr(win, "_ask", lambda title, text, yes, no: asked.append(text) or False)
+    win.btnApply.click()
+    assert wait(lambda: win.job is None and calls["apply_params"] == 1)
+    assert len(asked) == 1 and "動作幅度" in asked[0] and "頭髮" not in asked[0]
+    assert calls["writes"] == [{"happy": {"hair": 1.2}}]  # 重疊的鍵沒有被覆蓋
+    assert win.sliders["energy"].value() == 130
+
+
+def test_overlap_overwritten_only_when_artist_agrees(win, calls, monkeypatch):
+    win.comboAnim.setCurrentIndex(win.comboAnim.findData("happy"))
+    drag(win.sliders["energy"], 150)
+    calls["disk"] = {"idle": dict(DEFAULTS), "happy": {**DEFAULTS, "energy": 1.3}}
+    monkeypatch.setattr(win, "_ask", lambda *a: True)
+    win.btnApply.click()
+    assert wait(lambda: win.job is None and calls["apply_params"] == 1)
+    assert calls["writes"] == [{"happy": {"energy": 1.5}}]
+
+
+def test_four_params_apply_in_one_transaction(win, calls):
+    win.comboAnim.setCurrentIndex(win.comboAnim.findData("happy"))
+    for key, v in (("energy", 150), ("speed", 120), ("hair", 80), ("body", 130)):
+        drag(win.sliders[key], v)
+    win.btnApply.click()
+    assert wait(lambda: win.job is None and calls["apply_params"] == 1)
+    assert calls["writes"] == [{"happy": {"energy": 1.5, "speed": 1.2, "hair": 0.8, "body": 1.3}}]
+
+
+# ---------- 8.6 逐一觸發每個控制項：每個都呼叫到後端或改變了檢視 ----------
+
+def _controls(root):
+    """畫面上可以操作的控制項：有名稱的按鈕、下拉、滑桿、數字框、輸入框、清單，加上對話框按鈕列的按鈕（以文字命名）。"""
+    kinds = (QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QSlider, QtWidgets.QAbstractSpinBox,
+             QtWidgets.QLineEdit, QtWidgets.QListWidget)
+    out = {}
+    for w in root.findChildren(QtWidgets.QWidget):
+        if not isinstance(w, kinds) or w.objectName().startswith("qt_"):
+            continue
+        if w.objectName():
+            out[w.objectName()] = w
+        elif isinstance(w.parent(), QtWidgets.QDialogButtonBox):
+            out[f"box:{w.text()}"] = w
+    return out
+
+
+def _view(root):
+    """檢視狀態：每個子元件的可見、啟用、文字、勾選、選取、數值與圖片（狀態列訊息也算）。"""
+    out = [root.isVisible(), root.statusBar().currentMessage() if isinstance(root, QtWidgets.QMainWindow) else ""]
+    for w in root.findChildren(QtWidgets.QWidget):
+        row = [w.objectName(), w.isVisibleTo(root), w.isEnabled()]
+        for attr in ("text", "isChecked", "currentIndex", "value", "toPlainText", "currentRow", "count"):
+            f = getattr(w, attr, None)
+            if callable(f):
+                try:
+                    v = f()
+                except TypeError:
+                    continue
+                row.append((v.row(), v.column()) if isinstance(v, app.QtCore.QModelIndex) else v)  # repr 帶記憶體位址
+        if isinstance(w, QtWidgets.QLabel):
+            row.append(w.pixmap().cacheKey())
+        if isinstance(w, QtWidgets.QListWidget):
+            row += [w.item(i).checkState() for i in range(w.count())]
+        out.append(repr(row))
+    return out
+
+
+def _fire(w):
+    if isinstance(w, QtWidgets.QAbstractButton):
+        w.click()
+    elif isinstance(w, QtWidgets.QComboBox):
+        model = w.model()
+        i = next(i for i in range(w.count()) if i != w.currentIndex() and model.item(i).isEnabled())
+        w.setCurrentIndex(i)
+        w.activated.emit(i)
+    elif isinstance(w, QtWidgets.QSlider):
+        drag(w, w.value() + 10 if w.value() + 10 <= w.maximum() else w.value() - 10)
+    elif isinstance(w, QtWidgets.QAbstractSpinBox):
+        w.stepUp()
+    elif isinstance(w, QtWidgets.QLineEdit):
+        w.setText("讓角色更活潑")
+        w.returnPressed.emit()
+    elif isinstance(w, QtWidgets.QListWidget):
+        w.setCurrentRow((w.currentRow() + 1) % w.count())
+        item = w.currentItem()
+        if item.flags() & app.Qt.ItemIsUserCheckable:
+            item.setCheckState(app.Qt.Unchecked if item.checkState() == app.Qt.Checked else app.Qt.Checked)
+
+
+@pytest.fixture
+def backend(calls, monkeypatch, tmp_path):
+    """所有會做事的後端換成記錄呼叫的假物件；檔案對話框回固定的路徑，對話框一律回答「是」。"""
+    log = []
+    png = tmp_path / "fix.png"
+    from PIL import Image
+    Image.new("RGBA", (4, 4), (255, 0, 0, 255)).save(png)
+    (tmp_path / "java.exe").write_bytes(b"")
+    done = {"status": "ok", "message": "完成", "checks": [], "defects": [], "path": str(tmp_path)}
+    gate = threading.Event()
+    gate.set()
+
+    def rec(name, result=done):
+        def call(*a, **k):
+            log.append(name)
+            if not gate.is_set():
+                gate.wait(5)
+            return dict(result)
+        return call
+    for name in ("viewer_open", "check", "restore", "export_assets", "generate", "replace_part", "resplit_part",
+                 "repair_part", "install_viewer", "set_tool_paths", "save_provider_settings", "out_root", "new_project"):
+        monkeypatch.setattr(service, name, rec(name))
+    monkeypatch.setattr(service, "new_project", rec("new_project", {**done, "workdir": WD, "image": str(png)}))
+    monkeypatch.setattr(service, "out_root", lambda path=None: (log.append("out_root") if path else None) or str(tmp_path))
+    orig_apply, orig_open = service.apply_params, service.open_project
+    monkeypatch.setattr(service, "apply_params", lambda *a, **k: log.append("apply_params") or orig_apply(*a, **k))
+    monkeypatch.setattr(service, "open_project", lambda wd: log.append("open_project") or orig_open(wd))
+    monkeypatch.setattr(service, "check_candidate", lambda wd, p, f: log.append("check_candidate") or (True, ""))
+    monkeypatch.setattr(service, "part_candidates", lambda wd, p: [{"label": "邊緣延伸", "ok": False, "reason": "輪廓不合", "raw": {}}])
+    monkeypatch.setattr(service, "recent", lambda: [{"workdir": str(tmp_path)}])
+    monkeypatch.setattr(service, "environment", lambda out_root=None: [{"name": "Java", "status": "PASS", "detail": "ok"}])
+    monkeypatch.setattr(agent, "detect", lambda: log.append("detect") or {"claude": {"available": True, "detail": "可用"},
+                                                                          "codex": {"available": False, "detail": "找不到 codex"}})
+    monkeypatch.setattr(agent, "make_parts", rec("make_parts", {"status": "FAIL", "message": "AI 沒有回應"}))
+    monkeypatch.setattr(agent, "adjust_motion", rec("adjust_motion", {"status": "FAIL", "message": "AI 沒有回應"}))
+    for dlg in (app.EnvDialog, app.ProviderDialog):
+        monkeypatch.setattr(dlg, "exec", lambda self, n=dlg.__name__: log.append(n) or 0)
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(png), "")))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileNames", staticmethod(lambda *a, **k: ([str(png)], "")))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(tmp_path)))
+    monkeypatch.setattr(app.QtGui.QDesktopServices, "openUrl", lambda url: log.append("openUrl") or True)
+    return {"log": log, "gate": gate, "png": png, "fail": rec("failing", {"status": "FAIL", "message": "壞了"})}
+
+
+def _main(backend, monkeypatch):
+    w = app.MainWindow()
+    w.debounce.setInterval(30)
+    monkeypatch.setattr(service, "get_params", lambda wd: w.params)
+    w._ask = lambda *a: backend["log"].append("ask") or True
+    assert wait(lambda: w.agent_info is not None)
+    w.open_project(WD)
+    w.listParts.setCurrentRow(1)
+    w.candidates["head"] = [{"label": "人工替換：fix.png", "ok": True, "reason": "", "png": str(backend["png"])}]
+    w._show_part_info()
+    return w
+
+
+def _prep_main(w, name, backend):
+    """有些控制項要在特定狀態才有作用（例如有尚未套用的修改、有工作在跑、上一個工作失敗）：先把畫面帶到那個狀態。"""
+    if name in ("btnApply", "btnDiscard", "btnDefaults") or name.startswith("btnReset"):
+        key = name[len("btnReset"):].lower() if name.startswith("btnReset") else "energy"
+        drag(w.sliders[key], w.sliders[key].value() + 7)
+    elif name == "btnApplyCandidate":
+        w.listCandidates.setCurrentRow(0)
+    elif name == "btnCancel":
+        backend["gate"].clear()
+        w.resplit_part()
+        assert wait(lambda: w.job is not None and w.btnCancel.isEnabled())
+    elif name == "btnRetry":
+        w._start("part", backend["fail"])
+        assert wait(lambda: w.job is None and not w.btnRetry.isHidden())
+    elif name == "btnPrompt":
+        w.editPrompt.setText("讓角色更活潑")
+    elif name == "comboSource":
+        w.comboSource.setCurrentIndex(w.comboSource.findData("manual"))
+
+
+def _exercise(make, prep, backend, skip=()):
+    """每個控制項都在新開的畫面上觸發一次：呼叫了後端或檢視狀態改變才算有作用。回傳 (沒作用的, 停用的)。"""
+    first = make()
+    names = sorted(_controls(first))
+    first.close()
+    idle, disabled = [], {}
+    for name in names:
+        root = make()
+        prep(root, name)
+        w = _controls(root)[name]
+        if not w.isVisibleTo(root) or name in skip:
+            continue
+        if not w.isEnabled():
+            disabled[name] = w.toolTip()
+            continue
+        if isinstance(w, QtWidgets.QAbstractButton) and w.isChecked() and w.group() and w.group().exclusive():
+            next(b for b in w.group().buttons() if b is not w and b.isEnabled()).click()  # 已選的那一個：先選別的
+        before, calls_before = _view(root), len(backend["log"])
+        _fire(w)
+        backend["gate"].set()
+        assert wait(lambda: getattr(root, "job", None) is None and getattr(root, "_job", None) is None)
+        QtWidgets.QApplication.processEvents()
+        if len(backend["log"]) == calls_before and _view(root) == before:
+            idle.append(name)
+        root.close()
+    return names, idle, disabled
+
+
+def test_every_main_window_control_reaches_the_backend_or_changes_the_view(backend, monkeypatch):
+    names, idle, disabled = _exercise(lambda: _main(backend, monkeypatch),
+                                      lambda w, n: _prep_main(w, n, backend), backend)
+    assert {"btnResplit", "btnRepair", "btnApplyCandidate", "comboZoom", "comboBg", "comboQuality", "comboSource",
+            "btnShowPart", "btnAdvanced", "listCandidates", "btnCancel", "btnRetry"} <= set(names)
+    assert idle == []
+    assert all(disabled.values()), disabled  # 停用的控制項都說明原因
+    assert set(disabled) <= {"btnAnim_idle", "btnStage_animate", "btnStage_validate"}, disabled  # 停用原因都在提示裡
+
+
+def test_every_dialog_control_reaches_the_backend_or_changes_the_view(backend, monkeypatch):
+    def env():
+        d = app.EnvDialog(None, found={})
+        d.show()
+        return d
+
+    def env_prep(d, name):
+        if name == "btnCancelInstall":
+            backend["gate"].clear()
+            d.btnInstall.click()
+            assert wait(lambda: d._job is not None and not d.btnCancelInstall.isHidden())
+
+    def provider():
+        d = app.ProviderDialog(None, found={})
+        d.show()
+        return d
+    for make, prep in ((env, env_prep), (provider, lambda d, n: None)):
+        names, idle, disabled = _exercise(make, prep, backend)
+        assert names and idle == [] and disabled == {}, (make.__name__, idle, disabled)
+
+
+def test_blocked_repair_result_becomes_a_candidate_that_cannot_be_applied(win, monkeypatch, views, tmp_path):
+    layer = tmp_path / "blocked.png"
+    _solid(10, 8, (0, 255, 255, 255)).save(layer)
+    seen = []
+    monkeypatch.setattr(service, "repair_part", lambda wd, part, **k: seen.append(part) or {
+        "status": "BLOCKED", "message": "沒有套用", "candidate": str(layer), "affected": [],
+        "defects": [{"kind": "overfill", "part": "head", "from": None, "basis": ["outside_target:standard"], "px": 30,
+                     "bbox": [5, 6, 3, 3]}]})
+    win.listParts.setCurrentRow(1)
+    win.btnRepair.click()
+    assert wait(lambda: win.job is None and seen)
+    assert win.listCandidates.count() == 1
+    win.listCandidates.setCurrentRow(0)
+    assert "超出" in win.labelCandidate.text() and not win.btnApplyCandidate.isEnabled()
+    assert _centre(win.previewAfter) == "#00ffff"  # 被擋下的結果與目前版本並排
+    assert "overfill" not in win.labelCandidate.text() and "outside_target" not in win.labelError.text()
+
+
+def test_manual_candidate_blocked_on_apply_is_marked_with_reason(win, monkeypatch, views, tmp_path):
+    good = tmp_path / "good.png"
+    _solid(10, 8, (255, 255, 0, 255)).save(good)
+    monkeypatch.setattr(service, "check_candidate", lambda wd, p, png: (True, ""))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileNames", staticmethod(lambda *a, **k: ([str(good)], "")))
+    monkeypatch.setattr(service, "replace_part", lambda wd, part, png, **k: {
+        "status": "BLOCKED", "message": "沒有套用", "affected": [],
+        "defects": [{"kind": "foreign", "part": "head", "from": "weapon", "basis": ["ownership"], "px": 9, "bbox": [5, 6, 2, 2]}]})
+    win.listParts.setCurrentRow(1)
+    win.comboSource.setCurrentIndex(win.comboSource.findData("manual"))
+    win.btnRepair.click()
+    win.listCandidates.setCurrentRow(0)
+    win.btnApplyCandidate.click()
+    assert wait(lambda: win.job is None)
+    win.listCandidates.setCurrentRow(0)
+    assert "武器" in win.labelCandidate.text() and not win.btnApplyCandidate.isEnabled()
