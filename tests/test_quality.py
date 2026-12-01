@@ -265,7 +265,14 @@ def test_refine_is_deterministic(workcopy):
 def test_stale_quality_report_is_not_trusted(workcopy):
     wd = workcopy("synth_b")
     assert checks(wd)["animation_quality"]["status"] != "NOT_TESTED"
-    export(wd)  # 重新匯出後，舊報告不再代表目前的動畫
+    export(wd)  # 輸出內容相同的重新匯出：報告仍代表目前的動畫
+    assert checks(wd)["animation_quality"]["status"] != "NOT_TESTED"
+    from PIL import Image
+    layer = next((wd / "layers").glob("*.png"))  # 輸出變了（沒有經過 animate／prepare）：舊報告不再代表目前的結果
+    img = Image.open(layer).convert("RGBA")
+    img.putpixel((img.width // 2, img.height // 2), (1, 2, 3, 255))
+    img.save(layer)
+    export(wd)
     assert checks(wd)["animation_quality"]["status"] == "NOT_TESTED"
 
 
