@@ -284,3 +284,42 @@ def test_cli_update_never_silently_drops_a_parameter_set_in_the_assistant(workco
     capsys.readouterr()
     assert cli.main(["update", "-w", str(w), "--from-source"]) == 0
     assert load_json(w / "parts.json")["motion_overrides"] == both and load_json(src)["motion_overrides"] == both
+
+
+def test_cli_update_asks_when_the_assistant_changed_a_value_the_source_also_sets(workcopy, tmp_path, capsys):
+    """審查情境：Agent 在正式檔寫 happy.energy＝1.2 並 update；美術在 Assistant 改成 1.8；Agent 再加 walk.speed＝0.8 並 update。
+    舊版只比對「正式檔沒寫的鍵」，結束碼 0、happy.energy 默默回到 1.2。"""
+    import json as _json
+    from character_to_spine import cli
+    from character_to_spine_assistant import service
+    w = workcopy("synth_b")
+    doc = load_json(w / "parts.json")
+    src = tmp_path / "official.parts.json"
+    save_json(src, {**doc, "motion_overrides": {"happy": {"energy": 1.2}}})
+    save_json(w / "parts.json", {**doc, "source": str(src)})
+    assert cli.main(["update", "-w", str(w)]) == 0
+    assert service.set_param(w, "happy", "energy", 1.8)["status"] == "ok"
+    save_json(src, {**doc, "motion_overrides": {"happy": {"energy": 1.2}, "walk": {"speed": 0.8}}})
+    official, wd_doc = src.read_bytes(), (w / "parts.json").read_bytes()
+    capsys.readouterr()
+    assert cli.main(["update", "-w", str(w)]) == 2
+    out = _json.loads(capsys.readouterr().out)
+    for words in ("happy.energy＝1.8", "happy.energy＝1.2", "--keep-workdir", "--from-source"):
+        assert words in out["message"], out["message"]
+    assert src.read_bytes() == official and (w / "parts.json").read_bytes() == wd_doc
+
+    assert cli.main(["update", "-w", str(w), "--keep-workdir"]) == 0
+    both = {"happy": {"energy": 1.8}, "walk": {"speed": 0.8}}
+    assert load_json(w / "parts.json")["motion_overrides"] == both and load_json(src)["motion_overrides"] == both
+
+    # 正式檔再改一個 update 帶進來過的值：那是 Agent 的修改，不必問
+    save_json(src, {**doc, "motion_overrides": {"happy": {"energy": 1.5}, "walk": {"speed": 0.8}}})
+    assert cli.main(["update", "-w", str(w)]) == 0
+    assert load_json(w / "parts.json")["motion_overrides"]["happy"] == {"energy": 1.5}
+
+    # 升級前的工作目錄沒有記下上次帶進來的值：分不出是誰改的，不同就問，不默默丟掉
+    rec = load_json(w / incremental.RECORD)
+    save_json(w / incremental.RECORD, {"stages": rec["stages"]})
+    save_json(src, {**doc, "motion_overrides": {"happy": {"energy": 1.2}, "walk": {"speed": 0.8}}})
+    assert cli.main(["update", "-w", str(w)]) == 2
+    assert load_json(w / "parts.json")["motion_overrides"]["happy"] == {"energy": 1.5}
