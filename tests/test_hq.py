@@ -207,3 +207,14 @@ def test_every_repaired_part_has_range_source_candidate_and_a_coverage_map(tmp_p
     assert rec["px"] == int((full_back & front).sum()) and rec["bbox"] and rec["source"] == "seethrough" and rec["candidate"]
     assert (wd / "hq" / "coverage.png").exists() and (wd / "masks" / "back.outline.png").exists()
     assert json.loads((wd / "hq" / "report.json").read_text(encoding="utf-8"))["quality"] == "high"
+
+
+def test_flat_colour_fill_is_rejected_when_the_part_is_textured(tmp_path, no_migan):
+    """平塗色塊：條紋部件的被遮區補成單色（Telea 邊緣延伸的樣子）不採用，換下一個候選。"""
+    flat = _clean_back()
+    flat[FULL_BACK & FRONT, :3] = RED
+    wd, rgba, full_back, front = make_wd(tmp_path, [("seethrough_seed1", flat), ("seethrough_seed2", _clean_back())])
+    r = hq.reconstruct(wd)
+    first = r["parts"]["back"]["attempts"][0]
+    assert first["result"] == "reject" and [d["kind"] for d in first["defects"]] == ["flat"]
+    assert r["parts"]["back"]["adopted"]["candidate"] == "seethrough seed 2"

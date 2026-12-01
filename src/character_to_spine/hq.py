@@ -27,6 +27,9 @@ FOREIGN_PX = 25        # 候選在補圖區裡像別的部件的像素：超過�
 FOREIGN_FRAC = 0.02
 COVERAGE_MIN = 0.9     # 候選至少要蓋住補圖區的這個比例；剩下的小縫由候選與可見像素往內延伸
 FRAGMENT_FRAC = 0.02   # 部件可見範圍裡與主體不相連、面積小於主體這個比例的碎塊
+FLAT_RATIO = 0.35     # 補圖區的紋理強度（平均梯度）低於旁邊看得見像素的這個比例：平塗色塊，不採用
+FLAT_MIN = 4.0        # 看得見的像素本身梯度低於這個值（純色部件）就不判平塗
+NEAR = 48             # 「旁邊」：離補圖區這個距離內（px）
 REVIEW_PX = 50         # 只有一個來源判定是別的部件的像素超過這個數：部件待複核
 CLOUD_PURPOSE = "image_generation"
 
@@ -161,6 +164,13 @@ def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals):
         if bad.sum() > max(FOREIGN_PX, FOREIGN_FRAC * fill.sum()):
             basis = (["occluder_copy"] if (copied & here).any() else []) + (["material"] if like.any() else [])
             defects.append({"kind": "foreign", "part": part, "from": str(q), "basis": basis, "px": int(bad.sum()), "bbox": _bbox(bad)})
+    near = _near(vis & (rgba[..., 3] > 200), fill)
+    core = cv2.erode(at.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)  # 補圖區內部：不算和可見像素的接縫
+    if near.sum() >= 200 and core.sum() >= 200:
+        m.update(texture_visible=round(float(_grad(rgba[..., :3])[near].mean()), 2), texture_fill=round(float(_grad(rgb)[core].mean()), 2))
+        if m["texture_visible"] >= FLAT_MIN and m["texture_fill"] < FLAT_RATIO * m["texture_visible"]:
+            defects.append({"kind": "flat", "part": part, "px": int(core.sum()), "bbox": _bbox(core),
+                            "value": m["texture_fill"], "against": m["texture_visible"]})
     kb = 2 * SEAM_BAND + 1
     band = vis & op & cv2.dilate(fill.astype(np.uint8), np.ones((kb, kb), np.uint8)).astype(bool)
     m["seam_delta"] = round(float(np.abs(rgb[band].astype(np.float32) - src[band]).mean() / 255), 4) if band.any() else 0.0
@@ -170,6 +180,17 @@ def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals):
 
 
 MIGAN_BAND = 24  # 每次只補離已知像素這個距離內的一圈，由外往內：整個被遮區一次開洞時，模型在洞中央畫出不相干的臉、琴弦（實測後髮）
+
+
+def _near(mask, fill):
+    """mask 中離 fill 不超過 NEAR 的像素（內縮 2px，不含輪廓線）。"""
+    inner = cv2.erode(mask.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    return inner & (cv2.distanceTransform((~fill).astype(np.uint8), cv2.DIST_L2, 3) <= NEAR)
+
+
+def _grad(rgb):
+    g = cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    return np.hypot(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1))
 
 
 def _migan(rgba, vis, fill):
@@ -199,8 +220,11 @@ def _texture(rgba, vis, fill):
     補出橘色色塊與方格雜點，被純度檢查擋下後由這一層接手。"""
     solid = vis & (rgba[..., 3] > 200)
     inner = cv2.erode(solid.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
-    # 只取內部的像素當紋理：邊緣是和相鄰部件的混色（實測裙子貼著吉他的那圈被抄進被遮區，判成像吉他）
-    rgb = material.resynthesize(rgba[..., :3], fill, inner if inner.sum() >= 200 else solid)
+    near = _near(solid, fill)
+    # 只取內部的像素當紋理：邊緣是和相鄰部件的混色（實測裙子貼著吉他的那圈被抄進被遮區，判成像吉他）。
+    # 優先取補圖區旁邊的：頭頂被花冠擋住的地方該接髮線的頭髮，不是整張臉的彩繪
+    src = near if near.sum() >= 200 else inner if inner.sum() >= 200 else solid
+    rgb = material.resynthesize(rgba[..., :3], fill, src)
     if rgb is None:
         raise Unavailable("看得見的像素太少，無法合成紋理")
     cand = np.zeros_like(rgba)
