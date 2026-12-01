@@ -1,7 +1,7 @@
 # asset-persistence Specification
 
 ## Purpose
-TBD - created by archiving change quality-hardening. Update Purpose after archive.
+規定 `parts.json`、遮罩與人工修補圖等永久素材存放在原圖旁（`<圖名>.parts.json`、`<圖名>.overrides/`），工作目錄只放記錄來源路徑的可重建複本，因此刪除 output 後以同一指令重跑即可得到相同的圖層、骨架、動畫與修補狀態。
 ## Requirements
 ### Requirement: 永久素材不放在 output
 正式的 `parts.json`、遮罩與人工修補圖 SHALL 存放在圖片旁（`<圖名>.parts.json`、`<圖名>.overrides/`），工作目錄內的 `parts.json` MUST 只是正規化複本並記錄來源路徑。

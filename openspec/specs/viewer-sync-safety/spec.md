@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change skill-v1-5-1-desktop-assistant. Update Purpose after archive.
+補強 Viewer 同步與還原的安全性：被移除的貼圖頁先存入歷史、還原時連同 JSON 與 Atlas 一起放回，只管理自己產生的貼圖頁檔名，歷史保留最近 20 份並可逐版往回，匯出與同步都先寫貼圖與 Atlas、最後寫 JSON，且曲線轉換的邊界情況有測試保護。
 
 ## Requirements
 

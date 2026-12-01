@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change animation-liveliness. Update Purpose after archive.
+對需人工修補的部件量測補圖在動畫中實際被看到的最大露出量並據此排序，在 `report/repair_priority.md` 輸出修補清單，每個部件附原圖區域、目前圖層與露出最多影格的三格對照圖及修補建議，讓人先補最顯眼的地方。
 
 ## Requirements
 

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change skill-v1-5-0-spine38-viewer. Update Purpose after archive.
+定義 Technical、Animation、Visual、Integration 四層驗收並對全部角色與動畫執行；狀態只能是 PASS、FAIL、BLOCKED、NOT_TESTED 且 PASS 必須指向證據檔，Visual 層由獨立審查者看官方 Viewer 與官方 runtime 的真實畫面，最後據此判定正式版或候選版。
 
 ## Requirements
 

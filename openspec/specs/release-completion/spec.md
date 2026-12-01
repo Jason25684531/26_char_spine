@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change skill-v1-5-1-desktop-assistant. Update Purpose after archive.
+規定正式版的完成條件：在固定於單一 commit 的獨立工作樹跑完整回歸、Gate 檔與證據可追溯到建置 commit 與安裝包雜湊、Clean Install 使用最終安裝包、死碼清理有引用搜尋依據；必要 Gate 全部 PASS 才標正式版，否則維持 Release Candidate。
 
 ## Requirements
 

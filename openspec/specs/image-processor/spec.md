@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change character-to-spine-mvp. Update Purpose after archive.
+依 `parts.json` 把角色圖切成每個部件一張的透明 PNG 並寫出 `metadata.json`，以部件自身像素填補被遮住的區域並依遮擋程度標為 `auto_repaired` 或 `needs_manual`，輸出可接續的修補任務清單，並支援外部遮罩、單一部件重做與人工修補圖替換。
 
 ## Requirements
 

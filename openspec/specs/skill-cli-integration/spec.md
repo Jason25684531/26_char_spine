@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change character-to-spine-mvp. Update Purpose after archive.
+提供可獨立執行的 `c2s` 命令列（analyze、prepare、rig、animate、export、validate、preview、run、viewer、doctor 等），以 JSON 輸出與固定結束碼串接流程、失敗時留下 `c2s_error.log`，並提供 Claude Code 與 Codex 共用、只透過 `c2s` 操作的 `character-to-spine` Skill。
 
 ## Requirements
 
@@ -10,7 +10,7 @@ TBD - created by archiving change character-to-spine-mvp. Update Purpose after a
 系統 SHALL 提供可獨立執行的 CLI `c2s`，包含子指令 `analyze`、`prepare`、`rig`、`animate`、`export`、`validate`、`preview` 與 `run`，每個子指令 MUST 以 JSON 輸出結果。
 
 #### Scenario: 分步執行
-- **WHEN** 依序執行 `c2s analyze character.png`、`c2s prepare`、`c2s rig --preset humanoid-chibi`、`c2s animate --motion happy`、`c2s export --format spine`、`c2s validate`
+- **WHEN** 依序執行 `c2s analyze character.png`、`c2s prepare`、`c2s rig --preset humanoid-chibi`、`c2s animate --motion happy`、`c2s export`、`c2s validate`
 - **THEN** 每一步都以結束碼 0 完成，後面的指令不需要再指定圖片或工作目錄
 
 #### Scenario: 一次跑完

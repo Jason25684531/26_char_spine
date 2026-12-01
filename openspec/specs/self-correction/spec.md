@@ -1,7 +1,7 @@
 # self-correction Specification
 
 ## Purpose
-TBD - created by archiving change quality-hardening. Update Purpose after archive.
+`c2s refine` 逐格檢查動畫品質，對可歸因的異常自動縮小相關骨頭的動作幅度並重新產生動畫（最多 3 輪、沒有改善就還原到最佳輪），再逐一試著把幅度放回；`c2s validate` 以 `animation_quality` 項目回報 PASS、BLOCKED 或 NOT_TESTED。
 ## Requirements
 ### Requirement: 自動修正迴圈
 `c2s refine` SHALL 執行品質檢查。有可歸因的異常時，把相關骨頭的動作幅度乘以 0.5，重新產生動畫並重新檢查，最多 3 輪修正；某一輪沒有降低總異常量時 MUST 還原到最佳那一輪並停止。之後 MUST 把被縮小的骨頭逐一放大 √2 倍（不超過原幅度），總異常量沒有增加就保留，直到再放大會變差為止（回升）。每一輪的量測值、歸因與調整內容，以及回升的每一步，MUST 寫入 `quality_report.json`；最終動畫的量測寫在頂層 `worst`。

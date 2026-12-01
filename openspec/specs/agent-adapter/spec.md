@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change skill-v1-5-1-desktop-assistant. Update Purpose after archive.
+讓桌面 Assistant 偵測本機已安裝的 Claude Code 或 Codex CLI，以官方非互動模式請它們為新角色圖產生 `parts.json`，並把使用者的自然語言需求轉成 `motion_overrides`；Assistant 不讀取也不保存任何金鑰，交出圖片前先告知會交給哪一個 Agent。
 
 ## Requirements
 

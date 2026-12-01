@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change animation-liveliness. Update Purpose after archive.
+在動畫品質檢查全部通過的前提下，讓被道具帶著的 `attach` 部件（例如抱吉他的撥弦手）相對身體動得比固定容許值更明顯；每次調整都量測前後並記錄，品質變差就回退，其他角色的品質閘門結果不得變差。
 
 ## Requirements
 

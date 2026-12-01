@@ -1,7 +1,7 @@
 # generalization-evaluation Specification
 
 ## Purpose
-TBD - created by archiving change character-generalization. Update Purpose after archive.
+以同一套 `c2s run` 處理泛化測試集的每個陌生角色與既有角色，量測驗證狀態、重組差異、肢體動作量與補圖露出等指標，依證據給出六級判定、區分素材限制與演算法限制，並產出只以 PASS 計分的誠實成功率報告與視覺驗收圖。
 ## Requirements
 ### Requirement: 同一套流程處理所有案例
 執行器 SHALL 對每個案例以及既有的 `人`、`转场2` 執行相同的 `c2s run`，不得為個別案例使用不同的程式路徑或參數。
