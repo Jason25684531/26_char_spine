@@ -360,3 +360,14 @@ def test_validator_checks_mesh(workcopy):
     checks = {c["check"]: c for c in validator.validate(wd, save=False)["checks"]}
     assert checks["mesh"]["status"] == "FAIL"
     assert "權重和" in checks["mesh"]["detail"] and "重複三角形" in checks["mesh"]["detail"]
+
+
+def test_preview_of_a_meshed_character_matches_the_region_preview(workcopy):
+    """有 mesh 的角色，初始姿勢的 Python 預覽要和沒有 mesh 時一樣（原本把 mesh 當成放在骨骼原點的 region，畫面會錯位）。"""
+    from character_to_spine import mesh, preview
+    wd = workcopy("synth_a")
+    before = preview.render_setup_pose(wd)
+    mesh.configure(wd, True, target=500)
+    after = preview.render_setup_pose(wd)
+    diff = max(float(np.abs(np.asarray(a, float) - np.asarray(b, float)).max()) for a, b in zip(before, after))
+    assert diff <= 1.0, diff  # 骨骼本地座標四捨五入到 4 位，容許 1 個色階

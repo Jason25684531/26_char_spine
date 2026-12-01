@@ -177,10 +177,20 @@ def framing(meta, max_side=None):
     return canvas, ((meta["origin"][0] - bx + pad) * scale, (meta["origin"][1] - by + pad) * scale), scale
 
 
+def _rigid_skeleton(wd):
+    """已匯出的骨架；有 mesh 的部件換回同位置的 region 再算預覽。
+    shortcut: 預覽把 mesh 當剛性部件畫，看不到網格變形；要看變形請用官方 Viewer。之後改成逐三角形變形（mesh.canvas_points）。"""
+    skel = load_json(wd / "spine" / "character.json")
+    if any(a.get("type") == "mesh" for slot in skel["skins"][0]["attachments"].values() for a in slot.values()):
+        from . import mesh
+        skel = mesh.region_skeleton(skel, load_json(wd / "rig.json"))
+    return skel
+
+
 def render_setup_pose(workdir):
     wd = Path(workdir)
     meta = load_json(wd / "metadata.json")
-    skel = load_json(wd / "spine" / "character.json")
+    skel = _rigid_skeleton(wd)
     return render(skel, wd / "spine" / "images", meta["canvas"], meta["origin"])
 
 
@@ -193,7 +203,7 @@ def write_previews(workdir, fps=20):
     畫面以角色外框為中心、四周留邊，跳躍與舉手才不會被裁掉。"""
     wd = Path(workdir)
     meta = load_json(wd / "metadata.json")
-    skel = load_json(wd / "spine" / "character.json")
+    skel = _rigid_skeleton(wd)
     canvas, origin, scale = framing(meta)
     out = wd / "preview"
     out.mkdir(exist_ok=True)

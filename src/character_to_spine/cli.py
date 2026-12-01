@@ -131,7 +131,7 @@ def _parser():
     g.add_argument("--off", dest="enabled", action="store_const", const=False, help="關閉 Mesh（全部回到 region）")
     s.add_argument("--target", type=int, help="全角色目標三角面數（100～10000）")
     s.add_argument("--mode", choices=["adaptive", "uniform"], help="adaptive：靠輪廓與關節加密；uniform：均勻格點")
-    s.add_argument("--part", action="append", default=[], metavar="NAME=密度", help="這個部件的相對密度（可重複），例如 hair_back=2")
+    s.add_argument("--part", action="append", default=[], metavar="NAME=密度", help="這個部件的相對密度（可重複），例如 部件名=2")
 
     s = cmd("update", "只套用動畫參數：讀正式 parts.json 的 motion_overrides，沒受影響的階段沿用（只改速度約 1 秒）；不含品質修正與驗收")
     s.add_argument("--viewer", action="store_true", help="完成後同步到官方 Skeleton Viewer（沒開就開啟）")
