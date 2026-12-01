@@ -66,11 +66,10 @@ def check_package(zip_path):
     problems = []
     with zipfile.ZipFile(zip_path) as z:
         names = set(z.namelist())
-        need = ["character-to-spine/SKILL.md", "character-to-spine/scripts/c2s.py", "character-to-spine/install.ps1",
-                "character-to-spine/core/constraints.txt"]
+        need = ["character-to-spine/SKILL.md", "character-to-spine/scripts/c2s.py", "character-to-spine/install.ps1"]
         problems += [f"缺少 {n}" for n in need if n not in names]
-        if not any(n.startswith("character-to-spine/core/") and n.endswith(".whl") for n in names):
-            problems.append("缺少 core/*.whl")
+        # v1.5.2 起 Skill 是輕量版：呼叫已安裝的 CLI，不得內含核心原始碼
+        problems += [f"Skill 不得內含核心 wheel：{n}" for n in names if n.endswith(".whl")]
         if "character-to-spine/references/seethrough-licenses.md" not in names:
             problems.append("缺少 See-through 授權說明 references/seethrough-licenses.md")
         problems += [f"安裝包不得包含模型權重：{n}" for n in names if n.endswith((".safetensors", ".ckpt", ".bin", ".gguf"))]

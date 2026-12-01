@@ -167,6 +167,7 @@ def instrument(timer, capture_dir):
     inp = importlib.import_module("character_to_spine.inpaint")
     orig, calls = inp.repair, ev["migan"]
 
+    @functools.wraps(orig)  # 補圖快取鍵含函式的模組名：不包起來的話，直接執行與被匯入時鍵不同，量到的是「沒命中」
     def capture(rgb, unknown):  # MI-GAN 的輸入存一份給模型載入／推論拆開計時用
         calls.append([int(rgb.shape[1]), int(rgb.shape[0]), int(unknown.sum())])
         if capture_dir and not (capture_dir / "image.png").exists():
