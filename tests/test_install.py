@@ -63,11 +63,33 @@ def test_update_backs_up_the_old_skill_keeps_its_venv_and_can_restore(tmp_path):
     before = tree(old)
     out = install(SKILL / "install.ps1", *flat(r)).stdout.decode("utf-8", "replace")
     backups = [d for d in r["-BackupRoot"].rglob("character-to-spine") if d.is_dir()]
-    assert len(backups) == 1 and tree(backups[0]) == before and str(backups[0]) in out
+    assert len(backups) == 1 and str(backups[0]) in out
+    assert tree(backups[0]) == {k: v for k, v in before.items() if not k.startswith(".venv/")}, "備份不含 .venv"
     assert (old / ".venv" / "Scripts" / "python.exe").read_bytes() == b"old runtime"
     assert (old / "SKILL.md").read_text(encoding="utf-8") == (SKILL / "SKILL.md").read_text(encoding="utf-8")
     install(SKILL / "install.ps1", *flat(r), "-Restore")
-    assert tree(old) == before
+    assert {k: v for k, v in tree(old).items() if not k.startswith(".venv/")} == {k: v for k, v in before.items() if not k.startswith(".venv/")}
+    assert (old / ".venv" / "Scripts" / "python.exe").read_bytes() == b"old runtime", "還原也不動既有的 .venv"
+
+
+def test_only_the_latest_backups_are_kept_and_foreign_folders_are_never_deleted(tmp_path):
+    """S5：備份只留最近 5 份（含這次），被刪的只能是本腳本時間戳命名的資料夾。"""
+    r = roots(tmp_path)
+    root = r["-BackupRoot"]
+    for i in range(8):
+        (root / f"20200101-00000{i}-000" / "agents" / "character-to-spine").mkdir(parents=True)
+    foreign = root / "my-notes"
+    foreign.mkdir()
+    (foreign / "keep.txt").write_text("not ours", encoding="utf-8")
+    old = r["-SkillRoot"] / "character-to-spine"
+    old.mkdir(parents=True)
+    (old / "SKILL.md").write_text("舊版 Skill", encoding="utf-8")
+    install(SKILL / "install.ps1", *flat(r))
+    ours = sorted(d.name for d in root.iterdir() if d.name != "my-notes")
+    assert len(ours) == 5 and ours[:4] == [f"20200101-00000{i}-000" for i in range(4, 8)], ours
+    assert (foreign / "keep.txt").read_text(encoding="utf-8") == "not ours"
+    install(SKILL / "install.ps1", *flat(r), "-Restore")
+    assert len([d for d in root.iterdir() if d.name != "my-notes"]) == 5 and (foreign / "keep.txt").exists()
 
 
 def test_update_replaces_old_files(tmp_path):
@@ -208,3 +230,68 @@ def test_viewer_from_local_jar_reinstall_and_uninstall(tmp_path):
     assert code == 0 and "已是最新" in out and "下載官方" not in out, "雜湊正確就不重新下載"
     install(SKILL / "install.ps1", *flat(r), "-Uninstall")
     assert not (tmp_path / "viewer").exists() and not (tmp_path / "java").exists()
+
+
+def _launcher(skill):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("c2s_launcher_under_test", skill / "scripts" / "c2s.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_launcher_never_runs_a_stray_exe_near_the_skill(tmp_path, monkeypatch):
+    """S1：Skill 裝在家目錄下時，上層資料夾（如 Downloads）裡來源不明的 c2s.exe 不得被執行；只認 PoC 交付資料夾的固定位置。"""
+    monkeypatch.delenv("C2S_CLI", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
+    skill = tmp_path / "home" / ".agents" / "skills" / "character-to-spine"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text('version: "1"', encoding="utf-8")
+    for stray in (tmp_path / "home" / "c2s.exe", tmp_path / "home" / "Downloads" / "c2s.exe", tmp_path / "c2s.exe",
+                  skill.parent / "c2s.exe", skill.parent / "x" / "c2s.exe"):
+        stray.parent.mkdir(parents=True, exist_ok=True)
+        stray.write_bytes(b"MZ")
+    assert _launcher(SKILL).find_cli(skill) is None
+
+
+def test_launcher_finds_the_portable_exe_at_the_fixed_poc_location(tmp_path, monkeypatch):
+    monkeypatch.delenv("C2S_CLI", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
+    root = tmp_path / "Character-to-Spine-v1.5.2-PoC"
+    skill = root / "Skills" / "character-to-spine"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text('version: "1"', encoding="utf-8")
+    exe = root / "APP" / "Portable" / "c2s.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    cmd, version, where = _launcher(SKILL).find_cli(skill)
+    assert cmd == [str(exe)] and version is None and "可攜版" in where
+
+
+def test_launcher_not_found_message_tells_how_to_point_to_the_cli(tmp_path):
+    code, out, err = launch(tmp_path, "--version", skill=_skill_copy(tmp_path))
+    assert code == 1 and "C2S_CLI" in err and "cli.json" in err and "APP" in err, err
+
+
+def test_launcher_uses_the_registered_cli_and_forwards_the_exit_code(tmp_path):
+    """輕量 Skill 的找法：安裝程式登記的 cli.json（版本相同）→ 轉呼叫並傳回 c2s 的結束碼。"""
+    reg = tmp_path / "appdata" / "character-to-spine" / "cli.json"
+    reg.parent.mkdir(parents=True)
+    reg.write_text(json.dumps({"cli": sys.executable, "version": __version__}), encoding="utf-8")
+    assert launch(tmp_path, "-c", "import sys; sys.exit(7)")[0] == 7
+
+
+def test_launcher_checks_the_version_of_a_cli_without_a_registered_version(tmp_path):
+    """C2S_CLI 沒有登記版本：問 c2s --version，不符就不執行並說出兩個版本。"""
+    fake = tmp_path / "fake_c2s.py"
+    fake.write_text("import sys\nprint('0.0.1') if sys.argv[1:] == ['--version'] else open(sys.argv[1], 'w')", encoding="utf-8")
+    marker = tmp_path / "ran.txt"
+    code, out, err = launch(tmp_path, str(marker), C2S_CLI=f'"{sys.executable}" "{fake}"')
+    assert code == 1 and "0.0.1" in err and __version__ in err and not marker.exists(), err
+
+
+def test_launcher_reports_an_unrunnable_cli(tmp_path):
+    reg = tmp_path / "appdata" / "character-to-spine" / "cli.json"
+    reg.parent.mkdir(parents=True)
+    code, out, err = launch(tmp_path, "--version", C2S_CLI=str(tmp_path / "no_such_c2s.exe"))
+    assert code == 1 and "無法執行" in err and "C2S_CLI" in err, err

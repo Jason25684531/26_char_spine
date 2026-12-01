@@ -1,6 +1,7 @@
 """spec: skill-cli-integration（以子行程實際執行 c2s）"""
 import inspect
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -321,3 +322,64 @@ def test_run_status_reflects_layer_purity_defects(synth, tmp_path, monkeypatch, 
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "FAIL" and out["purity"] == [bad]
     assert "foreign" in (tmp_path / "w" / "c2s_error.log").read_text(encoding="utf-8")
+
+
+def _finished(synth, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    img, wd = synth("synth_a")[0], tmp_path / "w"
+    cli.pipeline.run(img, "happy", workdir=wd)
+    return img, wd
+
+
+def test_finished_project_with_outputs_cleared_by_later_edits_is_not_called_interrupted(synth, tmp_path, monkeypatch, capsys):
+    """換圖或 High Quality 會清掉 expose/state.json 與品質報告，但 run_state 的九個階段都記過：不是「中斷」。真的缺階段才說中斷。"""
+    img, wd = _finished(synth, tmp_path, monkeypatch)
+    (wd / "expose" / "state.json").unlink()
+    (wd / "quality" / "quality_report.json").unlink()
+    capsys.readouterr()
+    assert cli.main(["run", str(img), "-w", str(wd)]) == 1
+    msg = json.loads(capsys.readouterr().out)["message"]
+    assert "中斷" not in msg and "--regenerate" in msg, msg
+    state = json.loads((wd / "run_state.json").read_text(encoding="utf-8"))
+    state.pop("report")
+    (wd / "run_state.json").write_text(json.dumps(state), encoding="utf-8")
+    assert cli.main(["run", str(img), "-w", str(wd)]) == 1
+    assert "中斷" in json.loads(capsys.readouterr().out)["message"]
+
+
+def test_project_with_layers_but_no_skeleton_is_protected_and_backed_up(synth, tmp_path, monkeypatch, capsys):
+    """S2：還沒輸出骨架但已有圖層成果的專案，不能直接重生；--regenerate 先備份。--resume 不能繞過。"""
+    img, wd = _finished(synth, tmp_path, monkeypatch)
+    shutil.rmtree(wd / "spine")
+    (wd / "run_state.json").unlink()
+    layer = next((wd / "layers").glob("*.png"))
+    art = layer.read_bytes()
+    before = _tree(wd)
+    capsys.readouterr()
+    for extra in ([], ["--resume"]):
+        assert cli.main(["run", str(img), "-w", str(wd), *extra]) == 1, extra
+        assert json.loads(capsys.readouterr().out)["status"] == "refused"
+        assert _tree(wd) == before, extra
+    assert cli.main(["run", str(img), "-w", str(wd), "--regenerate"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert (wd / out["backup"] / "layers" / layer.name).read_bytes() == art
+
+
+def test_project_with_only_run_state_progress_is_protected(synth, tmp_path, monkeypatch, capsys):
+    img, wd = _finished(synth, tmp_path, monkeypatch)
+    for name in ("spine", "layers", "metadata.json", "rig.json"):
+        shutil.rmtree(wd / name) if (wd / name).is_dir() else (wd / name).unlink()
+    capsys.readouterr()
+    assert cli.main(["run", str(img), "-w", str(wd)]) == 1
+    assert "--resume" in json.loads(capsys.readouterr().out)["message"]
+
+
+def test_fresh_folder_and_folder_with_only_parts_json_still_run(synth, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    img = synth("synth_a")[0]
+    assert cli.main(["run", str(img), "-w", str(tmp_path / "fresh")]) in (0, 1)
+    only = tmp_path / "only_parts"
+    only.mkdir()
+    shutil.copy(img.with_suffix(".parts.json"), only / "parts.json")
+    assert cli.main(["run", str(img), "-w", str(only)]) in (0, 1)
+    assert (only / "layers").is_dir()

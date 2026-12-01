@@ -45,12 +45,12 @@ def _machine_markers():
 
 def default_pyz_entries(exe):
     """展開 PyInstaller onedir 的 exe：PYZ 裡壓著的純 Python 模組與 bootstrap 模組。yield (label, 模組名或 None, data)。
-    PyInstaller 內部 API；載入失敗（沒裝 PyInstaller）時回傳空清單，呼叫端會把這一項記成方法上的限制。"""
+    PyInstaller 內部 API；沒裝或 API 不同時丟 ImportError，audit 會把該 exe 記為「未檢查」且整體不算通過。"""
+    from PyInstaller.archive.readers import PKG_ITEM_PYZ, CArchiveReader
     try:
-        from PyInstaller.archive.readers import PKG_ITEM_PYZ, CArchiveReader
         pkg = CArchiveReader(str(exe))
     except Exception:
-        return  # 沒裝 PyInstaller，或這個 exe 不是 PyInstaller 封存（沒有 PYZ 可藏核心）
+        return  # 這個 exe 不是 PyInstaller 封存（沒有 PYZ 可藏核心）
 
     for name, entry in pkg.toc.items():
         if entry[-1] == PKG_ITEM_PYZ:
@@ -104,9 +104,14 @@ def audit(folder, src_dir=None, pyz_entries=default_pyz_entries):
     methods = [f"遞迴掃描 {scanned} 個檔案的結構與副檔名",
                "專有核心模組名由 src/character_to_spine 自動列舉後比對 .py／.pyc",
                "文字檔掃開發機路徑、使用者名稱與金鑰樣式；二進位檔掃這台機器的標記與 PEM 私鑰"]
-    pyz_seen = 0
+    pyz_seen, unchecked = 0, []
     for exe in sorted(p for p in folder.rglob("*.exe") if p.is_file()):
-        for label, mod, data in pyz_entries(exe):
+        try:
+            entries = list(pyz_entries(exe))
+        except Exception as e:  # 展開不了：不能當成沒問題
+            unchecked.append({"path": exe.relative_to(folder).as_posix(), "reason": f"{type(e).__name__}: {e}"})
+            continue
+        for label, mod, data in entries:
             pyz_seen += 1
             if mod and mod.split(".")[0] == PKG and mod.split(".")[-1] in core:
                 findings.append({"category": "core_source", "path": label,
@@ -115,13 +120,14 @@ def audit(folder, src_dir=None, pyz_entries=default_pyz_entries):
             ours = mod is None or mod.split(".")[0].startswith(PKG)
             _scan_strings(label, data, byte_pats, strict=ours, findings=findings)
     methods.append(f"展開 exe 內嵌封存：檢查 {pyz_seen} 個 PYZ／bootstrap 模組的模組名與字串"
-                   if pyz_seen else "未發現 exe 內嵌封存（或 PyInstaller 不可用，只能掃副檔名）")
-    return {"folder": str(folder), "files_scanned": scanned, "methods": methods,
-            "core_modules": core, "findings": findings, "passed": not findings}
+                   if pyz_seen else "未發現 exe 內嵌封存")
+    return {"folder": str(folder), "files_scanned": scanned, "methods": methods, "core_modules": core,
+            "findings": findings, "unchecked": unchecked, "passed": not findings and not unchecked}
 
 
 def to_markdown(result):
-    verdict = "PASS（命中 0）" if result["passed"] else f"FAIL（命中 {len(result['findings'])}）"
+    unchecked = result.get("unchecked", [])
+    verdict = ("PASS（命中 0）" if result["passed"] else f"FAIL（命中 {len(result['findings'])}，未檢查 {len(unchecked)}）")
     lines = [f"# 發布包稽核：{result['folder']}", "", f"結論：**{verdict}**",
              f"檢查檔案數：{result['files_scanned']}", f"專有核心模組數：{len(result['core_modules'])}", "",
              "## 檢查方法", *(f"- {m}" for m in result["methods"]), "", "## 命中"]

@@ -19,7 +19,7 @@ metadata:
 python '<SKILL_DIR>/scripts/c2s.py' <子命令> [參數]
 ```
 
-- 它只找已安裝的 c2s（Character-to-Spine APP 或可攜版附的 `c2s.exe`），核對版本與本 Skill 相同後轉呼叫，不安裝任何東西、不需要網路。先單獨執行一次 `python '<SKILL_DIR>/scripts/c2s.py' --version`。
+- 它只找已安裝的 c2s，且只認三處：環境變數 `C2S_CLI`、APP 安裝檔登記的 `%LOCALAPPDATA%\character-to-spine\cli.json`、PoC 交付資料夾的固定位置（Skill 在 `<根>/Skills/character-to-spine` 時的 `<根>/APP/Portable/c2s.exe`），不會去掃其他資料夾；找不到時依訊息設定 `C2S_CLI`；核對版本與本 Skill 相同後轉呼叫，不安裝任何東西、不需要網路。先單獨執行一次 `python '<SKILL_DIR>/scripts/c2s.py' --version`。
 - 「找不到已安裝的 c2s」：請使用者安裝 Character-to-Spine（安裝檔或可攜版）。「版本不符」：把訊息裡的兩個版本告訴使用者，請他安裝同一版。不要自己 `pip install`、複製或建置 c2s。環境有問題時執行 `c2s doctor`，照它的中文提示處理。
 - Windows 找不到 `python` 時改用 `py -3`；沒有 Python 就請使用者安裝。
 

@@ -96,3 +96,14 @@ def test_pem_header_without_key_is_not_a_secret_but_a_real_key_is(tmp_path):
     (d / "leak.bin").write_bytes(b"-----BEGIN PRIVATE KEY-----" + bytes([10]) + b"QUJD" * 40)
     hits = ap.audit(d)["findings"]
     assert [h["category"] for h in hits] == ["secret"] and hits[0]["path"].endswith("leak.bin")
+
+
+def test_unreadable_exe_is_unchecked_and_not_a_pass(clean_pkg, tmp_path):
+    """展開不了 exe（沒裝 PyInstaller 或 API 不同）不得回報 PASS：標示未檢查、整體不通過、退出碼 1。"""
+    def broken(exe):
+        raise ImportError("No module named 'PyInstaller'")
+    result = ap.audit(clean_pkg, pyz_entries=broken)
+    assert not result["passed"] and result["findings"] == []
+    assert [u["path"] for u in result["unchecked"]] == ["app.exe"]
+    assert "未檢查" in ap.to_markdown(result) and "PASS" not in ap.to_markdown(result)
+    assert "FAIL" in ap.to_markdown(result)
