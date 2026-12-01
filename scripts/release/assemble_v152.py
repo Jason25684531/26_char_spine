@@ -222,8 +222,9 @@ def assemble(commit, characters, audit=None):
 
     # PoC
     poc.mkdir(parents=True)
-    for n in POC_DOCS:
-        v151.put(DOCS / f"{n}.pdf", poc / "Documentation" / f"{n}.pdf")
+    for n in POC_DOCS:  # 有公開版（<名稱>-Public.pdf）就放公開版：開發者版含模組與路徑，只在 Developer Master
+        public = DOCS / f"{n}-Public.pdf"
+        v151.put(public if public.is_file() else DOCS / f"{n}.pdf", poc / "Documentation" / f"{n}.pdf")
     v151.put(dm / "Source" / "LICENSES.md", poc / "Licenses" / "LICENSES.md")
     v151.put(dm / "Source" / "packaging" / "licenses", poc / "Licenses" / "packaging")
     v151.put(dm / "Source" / "CHANGELOG.md", poc / "CHANGELOG.md")

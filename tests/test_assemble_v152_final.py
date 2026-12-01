@@ -46,6 +46,19 @@ def test_missing_presentation_is_listed_not_replaced(v152):
     assert "Interview-Presentation.pptx" in (dm / "README.md").read_text(encoding="utf-8")
 
 
+def test_poc_gets_the_public_architecture_document(v152):
+    """PoC 操作版放給使用者看的公開版架構文件；開發者版（含模組與路徑）只在 Developer Master。"""
+    commit, out = v152
+    docs = assemble_v152.DOCS
+    (docs / "Architecture.pdf").write_bytes(b"developer")
+    (docs / "Architecture-Public.pdf").write_bytes(b"public")
+    assemble_v152.assemble(commit, out / "characters", audit=_clean_audit)
+    dm, poc = _dirs(out)
+    assert (poc / "Documentation" / "Architecture.pdf").read_bytes() == b"public"
+    assert (dm / "Documentation" / "Architecture.pdf").read_bytes() == b"developer"
+    assert not (poc / "Documentation" / "Architecture-Public.pdf").exists()
+
+
 def test_gate_table_lists_each_gate(v152):
     commit, out = v152
     _write(assemble_v152.ACC / "gates.json", {"release_status": "PoC RC", "release_commit": commit[:7],
