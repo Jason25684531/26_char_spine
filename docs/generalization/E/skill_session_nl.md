@@ -41,19 +41,19 @@ $c = if (Test-Path .venv\Scripts\c2s.exe) { '.venv\Scripts\c2s.exe' } else { 'c2
 
 1. Skill：`{"skill": "character-to-spine", "args": "gen_e.png"}`
 2. PowerShell：`{"command": "ls; $c = if (Test-Path .venv\\Scripts\\c2s.exe) { '.venv\\Scripts\\c2s.exe' } else { 'c2s' }; & $c analyze gen_e.png; \"EXIT=$LASTEXITCODE\"", "description": "List files and run c2s analyze"}`
-3. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\E\\sandbox_nl\\output\\gen_e\\grid_overlay.png"}`
-4. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\E\\sandbox_nl\\gen_e.png"}`
-5. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\E\\sandbox_nl\\gen_e.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[15,640],[200,635],[480,628],[495,650],[420,670],[385,720],[300,720],[2`
+3. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\E\\sandbox_nl\\output\\gen_e\\grid_overlay.png"}`
+4. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\E\\sandbox_nl\\gen_e.png"}`
+5. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\E\\sandbox_nl\\gen_e.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[15,640],[200,635],[480,628],[495,650],[420,670],[385,720],[300,720],[2`
 6. PowerShell：`{"command": "$c = if (Test-Path .venv\\Scripts\\c2s.exe) { '.venv\\Scripts\\c2s.exe' } else { 'c2s' }; & $c run gen_e.png --motion happy; \"EXIT=$LASTEXITCODE\"", "description": "Run full c2s pipeline with happy motion", "timeout": 600000}`
-7. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\E\\sandbox_nl\\output\\gen_e\\layer_preview.png"}`
+7. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\E\\sandbox_nl\\output\\gen_e\\layer_preview.png"}`
 8. PowerShell：`{"command": "Get-Content output\\gen_e\\missing_parts.json -Raw", "description": "Show unassigned regions report"}`
 9. PowerShell：`{"command": "$p='gen_e.parts.json'; $t=Get-Content $p -Raw -Encoding utf8\n$t=$t.Replace('[[0,250],[15,200],[55,155],[58,118],[90,125],[110,140],[160,140],[215,148],[258,168],[283,210],[285,265],[270,300],[240,325],[205,340],[160,360],[110,385],[60,382],[25,345],[5,300]]','[[0,240],[10,200],[50,155]`
 10. PowerShell：`{"command": "$c = if (Test-Path .venv\\Scripts\\c2s.exe) { '.venv\\Scripts\\c2s.exe' } else { 'c2s' }; & $c run gen_e.png --motion happy | Select-Object -Last 60; \"EXIT=$LASTEXITCODE\"", "description": "Rerun pipeline showing raw output", "timeout": 600000}`
 11. PowerShell：`{"command": "$p=(Resolve-Path gen_e.parts.json).Path; $t=[IO.File]::ReadAllText($p).TrimStart([char]0xFEFF); [IO.File]::WriteAllText($p,$t,(New-Object Text.UTF8Encoding $false))\n$c = if (Test-Path .venv\\Scripts\\c2s.exe) { '.venv\\Scripts\\c2s.exe' } else { 'c2s' }; $o = (& $c run gen_e.png --moti`
 12. PowerShell：`{"command": "python scripts/visual_report.py output\\gen_e; if (-not $?) { python .claude\\skills\\character-to-spine\\scripts\\visual_report.py output\\gen_e }; \"EXIT=$LASTEXITCODE\"; Get-Content output\\gen_e\\report\\repair_priority.md -Encoding utf8 -TotalCount 60", "description": "Generate vis`
-13. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\E\\sandbox_nl\\output\\gen_e\\layer_preview.png"}`
-14. Glob：`{"pattern": "**/visual_report.py", "path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\E"}`
-15. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\E\\sandbox_nl\\output\\gen_e\\preview\\happy_python_simulation_preview.gif"}`
+13. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\E\\sandbox_nl\\output\\gen_e\\layer_preview.png"}`
+14. Glob：`{"pattern": "**/visual_report.py", "path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\E"}`
+15. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\E\\sandbox_nl\\output\\gen_e\\preview\\happy_python_simulation_preview.gif"}`
 16. PowerShell：`{"command": "Get-Content output\\gen_e\\repair_tasks.md -Encoding utf8; ls output\\gen_e | select Name", "description": "Show repair task list and output files"}`
 
 ## 最後回覆（原文）

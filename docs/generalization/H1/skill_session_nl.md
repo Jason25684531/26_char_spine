@@ -34,25 +34,25 @@
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "gen_h1.png"}`
-2. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\gen_h1.png"}`
+2. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\gen_h1.png"}`
 3. PowerShell：`{"command": "$c2s = if (Test-Path .venv\\Scripts\\c2s.exe) { \".venv\\Scripts\\c2s.exe\" } else { \"c2s\" }; & $c2s analyze gen_h1.png; \"EXIT=$LASTEXITCODE\"; Get-ChildItem -Recurse output | Select-Object FullName", "description": "Run c2s analyze on the character image"}`
-4. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\grid_overlay.png"}`
-5. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\parts.template.json"}`
-6. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\gen_h1.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_h1.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"z\": 0, \"pivot\": [225, 545],\n     \"polygon\": [[`
+4. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\grid_overlay.png"}`
+5. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\parts.template.json"}`
+6. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\gen_h1.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_h1.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"z\": 0, \"pivot\": [225, 545],\n     \"polygon\": [[`
 7. PowerShell：`{"command": "$c2s = if (Test-Path .venv\\Scripts\\c2s.exe) { \".venv\\Scripts\\c2s.exe\" } else { \"c2s\" }; & $c2s run gen_h1.png --motion happy; \"EXIT=$LASTEXITCODE\"", "description": "Run full c2s pipeline with happy motion", "timeout": 600000}`
-8. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\layer_preview.png"}`
-9. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\quality\\round_3\\happy_t0.8_hole_character.png"}`
-10. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\gen_h1.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_h1.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"z\": 0, \"pivot\": [225, 545],\n     \"polygon\": [[`
+8. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\layer_preview.png"}`
+9. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\quality\\round_3\\happy_t0.8_hole_character.png"}`
+10. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\gen_h1.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_h1.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"z\": 0, \"pivot\": [225, 545],\n     \"polygon\": [[`
 11. PowerShell：`{"command": "$c2s = if (Test-Path .venv\\Scripts\\c2s.exe) { \".venv\\Scripts\\c2s.exe\" } else { \"c2s\" }; $r = & $c2s run gen_h1.png --motion happy | ConvertFrom-Json; \"EXIT=$LASTEXITCODE\"; $r.steps.prepare | ConvertTo-Json -Compress; $r.steps.refine | ConvertTo-Json -Compress -Depth 5; $r.step`
-12. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\quality\\round_3\\happy_t2.1_hole_character.png"}`
-13. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\layer_preview.png"}`
+12. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\quality\\round_3\\happy_t2.1_hole_character.png"}`
+13. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\layer_preview.png"}`
 14. PowerShell：`{"command": "$p = 'gen_h1.parts.json'; (Get-Content $p -Raw -Encoding utf8).Replace('[160, 480], [172, 440], [174, 400], [172, 330]', '[156, 480], [164, 440], [166, 400], [168, 330]') | Set-Content $p -Encoding utf8 -NoNewline; $c2s = if (Test-Path .venv\\Scripts\\c2s.exe) { \".venv\\Scripts\\c2s.ex`
 15. PowerShell：`{"command": "$c2s = if (Test-Path .venv\\Scripts\\c2s.exe) { \".venv\\Scripts\\c2s.exe\" } else { \"c2s\" }; & $c2s analyze gen_h1.png | Select-String -Pattern 'parts_errors|message|status' -Context 0,3; [IO.File]::ReadAllBytes(\"$PWD\\gen_h1.parts.json\")[0..2]", "description": "Check parts.json pa`
 16. PowerShell：`{"command": "$f = \"$PWD\\gen_h1.parts.json\"; [IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF), (New-Object Text.UTF8Encoding $false)); $c2s = if (Test-Path .venv\\Scripts\\c2s.exe) { \".venv\\Scripts\\c2s.exe\" } else { \"c2s\" }; $r = & $c2s run gen_h1.png --motion h`
 17. PowerShell：`{"command": "$f = \"$PWD\\gen_h1.parts.json\"; $t = [IO.File]::ReadAllText($f).Replace('[156, 480], [164, 440], [166, 400], [168, 330]', '[160, 480], [172, 440], [174, 400], [172, 330]'); [IO.File]::WriteAllText($f, $t, (New-Object Text.UTF8Encoding $false)); $c2s = if (Test-Path .venv\\Scripts\\c2s`
 18. Glob：`{"pattern": "**/visual_report.py"}`
-19. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\repair_tasks.md"}`
-20. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\preview\\happy_python_simulation_preview.gif"}`
+19. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\repair_tasks.md"}`
+20. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\H1\\sandbox_nl\\output\\gen_h1\\preview\\happy_python_simulation_preview.gif"}`
 
 ## 最後回覆（原文）
 

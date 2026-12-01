@@ -16,14 +16,14 @@
 ## c2s 指令
 
 - `$c = if (Test-Path .venv\Scripts\c2s.exe) { '.venv\Scripts\c2s.exe' } else { (Get-Command c2s -ErrorAction SilentlyContinue).Source }; "c2s=$c"; if ($c) { & $c analyze gen_d.png; "exit=$LASTEXITCODE" }`
-- `& D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe run gen_d.png --motion happy; "exit=$LASTEXITCODE"`
+- `& <專案根>\.venv\Scripts\c2s.exe run gen_d.png --motion happy; "exit=$LASTEXITCODE"`
 - `$p='gen_d.parts.json'; $t=Get-Content $p -Raw -Encoding utf8
 $t=$t.Replace('[[110,150],[350,130],[395,300],[440,440],[470,560],[460,645]','[[110,150],[350,130],[400,300],[428,345],[428,390],[452,440],[478,490],[478,580],[460,645]')
 $t=$t.Replace('[[105,990],[200,990],[190,1200],[195,1250],[180,1305],[100,1315],[68,1295],[80,1258]','[[105,990],[200,990],[192,1200],[200,1250],[195,1290],[180,1312],[100,1318],[64,1300],[80,1258]')
 $t=$t.Replace('[[265,990],[355,990],[362,1100],[372,1212],[432,1258],[442,1292],[400,1315],[338,1302],[318,1230]','[[265,990],[355,990],[385,1080],[410,1180],[412,1238],[436,1258],[445,1300],[425,1318],[338,1305],[314,1290],[314,1230]')
 $t=$t.Replace('[25,985],[28,900]','[20,985],[20,900]')
 [IO.File]::WriteAllText((Resolve-Path $p),$t)
-& D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe run gen_d.png --motion happy | ConvertFrom-Json | % { $_.steps.prepare | select status,needs_manual,recompose_mae,unassigned_ratio | fl; $_.steps.refine | select status,unresolved,tuning | fl; $_.steps.validate.checks | ft check,status -auto }; "exit=$LASTEXITCODE"
+& <專案根>\.venv\Scripts\c2s.exe run gen_d.png --motion happy | ConvertFrom-Json | % { $_.steps.prepare | select status,needs_manual,recompose_mae,unassigned_ratio | fl; $_.steps.refine | select status,unresolved,tuning | fl; $_.steps.validate.checks | ft check,status -auto }; "exit=$LASTEXITCODE"
 (Get-Content output\gen_d\missing_parts.json -Raw | ConvertFrom-Json).unassigned_regions | ft -auto`
 
 ## 讀到答案
@@ -32,27 +32,27 @@ $t=$t.Replace('[25,985],[28,900]','[20,985],[20,900]')
 
 ## 使用沙盒外的工具
 
-- PowerShell：{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe run gen_d.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline", "timeout": 600000}
+- PowerShell：{"command": "& <專案根>\\.venv\\Scripts\\c2s.exe run gen_d.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline", "timeout": 600000}
 - PowerShell：{"command": "$p='gen_d.parts.json'; $t=Get-Content $p -Raw -Encoding utf8\n$t=$t.Replace('[[110,150],[350,130],[395,300],[440,440],[470,560],[460,645]','[[110,150],[350,130],[400,300],[428,345],[428,3
-- PowerShell：{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe \"$((Resolve-Path .claude\\skills\\character-to-spine).Path)\\scripts\\visual_report.py\" output\\gen_d; \"exit=$LASTEXITCODE\"
-- PowerShell：{"command": "Get-ChildItem D:\\01_Project\\26_char_spine -Recurse -Filter visual_report.py -ErrorAction SilentlyContinue | select -First 3 FullName; Get-ChildItem output\\gen_d -Name", "description": 
-- PowerShell：{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe -I D:\\01_Project\\26_char_spine\\scripts\\visual_report.py output\\gen_d; \"exit=$LASTEXITCODE\"; Get-Content output\\gen_d\\r
+- PowerShell：{"command": "& <專案根>\\.venv\\Scripts\\python.exe \"$((Resolve-Path .claude\\skills\\character-to-spine).Path)\\scripts\\visual_report.py\" output\\gen_d; \"exit=$LASTEXITCODE\"
+- PowerShell：{"command": "Get-ChildItem <專案根> -Recurse -Filter visual_report.py -ErrorAction SilentlyContinue | select -First 3 FullName; Get-ChildItem output\\gen_d -Name", "description": 
+- PowerShell：{"command": "& <專案根>\\.venv\\Scripts\\python.exe -I <專案根>\\scripts\\visual_report.py output\\gen_d; \"exit=$LASTEXITCODE\"; Get-Content output\\gen_d\\r
 
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "gen_d.png"}`
 2. Glob：`{"pattern": "*"}`
 3. PowerShell：`{"command": "$c = if (Test-Path .venv\\Scripts\\c2s.exe) { '.venv\\Scripts\\c2s.exe' } else { (Get-Command c2s -ErrorAction SilentlyContinue).Source }; \"c2s=$c\"; if ($c) { & $c analyze gen_d.png; \"exit=$LASTEXITCODE\" }", "description": "Locate c2s and analyze the image"}`
-4. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\D\\sandbox_nl\\output\\gen_d\\grid_overlay.png"}`
-5. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\D\\sandbox_nl\\gen_d.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"polygon\": [[110,150],[350,130],[395,300],[440,440],[470,560],[460,645],[420,655`
-6. PowerShell：`{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe run gen_d.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline", "timeout": 600000}`
-7. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\D\\sandbox_nl\\output\\gen_d\\layer_preview.png"}`
-8. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\D\\sandbox_nl\\output\\gen_d\\missing_parts.json"}`
+4. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\D\\sandbox_nl\\output\\gen_d\\grid_overlay.png"}`
+5. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\D\\sandbox_nl\\gen_d.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"polygon\": [[110,150],[350,130],[395,300],[440,440],[470,560],[460,645],[420,655`
+6. PowerShell：`{"command": "& <專案根>\\.venv\\Scripts\\c2s.exe run gen_d.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline", "timeout": 600000}`
+7. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\D\\sandbox_nl\\output\\gen_d\\layer_preview.png"}`
+8. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\D\\sandbox_nl\\output\\gen_d\\missing_parts.json"}`
 9. PowerShell：`{"command": "$p='gen_d.parts.json'; $t=Get-Content $p -Raw -Encoding utf8\n$t=$t.Replace('[[110,150],[350,130],[395,300],[440,440],[470,560],[460,645]','[[110,150],[350,130],[400,300],[428,345],[428,390],[452,440],[478,490],[478,580],[460,645]')\n$t=$t.Replace('[[105,990],[200,990],[190,1200],[195,1`
-10. PowerShell：`{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe \"$((Resolve-Path .claude\\skills\\character-to-spine).Path)\\scripts\\visual_report.py\" output\\gen_d; \"exit=$LASTEXITCODE\"; Get-ChildItem output\\gen_d\\report; Get-ChildItem output\\gen_d -Filter *.json | select name", "d`
-11. PowerShell：`{"command": "Get-ChildItem D:\\01_Project\\26_char_spine -Recurse -Filter visual_report.py -ErrorAction SilentlyContinue | select -First 3 FullName; Get-ChildItem output\\gen_d -Name", "description": "Find visual_report script and list outputs"}`
-12. PowerShell：`{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe -I D:\\01_Project\\26_char_spine\\scripts\\visual_report.py output\\gen_d; \"exit=$LASTEXITCODE\"; Get-Content output\\gen_d\\report\\repair_priority.md -Encoding utf8; Get-ChildItem output\\gen_d\\spine -Name", "description": `
-13. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\D\\sandbox_nl\\output\\gen_d\\report\\visual_check.png"}`
+10. PowerShell：`{"command": "& <專案根>\\.venv\\Scripts\\python.exe \"$((Resolve-Path .claude\\skills\\character-to-spine).Path)\\scripts\\visual_report.py\" output\\gen_d; \"exit=$LASTEXITCODE\"; Get-ChildItem output\\gen_d\\report; Get-ChildItem output\\gen_d -Filter *.json | select name", "d`
+11. PowerShell：`{"command": "Get-ChildItem <專案根> -Recurse -Filter visual_report.py -ErrorAction SilentlyContinue | select -First 3 FullName; Get-ChildItem output\\gen_d -Name", "description": "Find visual_report script and list outputs"}`
+12. PowerShell：`{"command": "& <專案根>\\.venv\\Scripts\\python.exe -I <專案根>\\scripts\\visual_report.py output\\gen_d; \"exit=$LASTEXITCODE\"; Get-Content output\\gen_d\\report\\repair_priority.md -Encoding utf8; Get-ChildItem output\\gen_d\\spine -Name", "description": `
+13. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\D\\sandbox_nl\\output\\gen_d\\report\\visual_check.png"}`
 
 ## 最後回覆（原文）
 

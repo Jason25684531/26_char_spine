@@ -207,16 +207,16 @@ def _read_override(path, canvas_size):
     """讀人工修好的圖層。讀不到、整張畫布大小卻全透明、或比畫布大（自動圖層在畫布內，不會比畫布大）的圖，
     不論切圖結果如何都放不上去：prepare 在拆圖前就先用這裡判定，不用等完整拆圖跑完才失敗。"""
     try:
-        img = Image.open(path).convert("RGBA")
+        img = Image.open(path)  # 只讀檔頭：比畫布大的外部候選在解碼、配置記憶體前就拒絕
+        if img.size[0] > canvas_size[0] or img.size[1] > canvas_size[1]:
+            raise C2SError(f"{path} 尺寸 {img.size[0]}x{img.size[1]} 比畫布大，無法定位，需要 {canvas_size[0]}x{canvas_size[1]}"
+                           "（整張畫布）或與自動圖層相同的尺寸")
+        img = img.convert("RGBA")
     except OSError as e:  # 含 UnidentifiedImageError
         raise C2SError(f"{path} 不是可讀取的圖片：{e}") from e
     arr = np.array(img)
-    if img.size == tuple(canvas_size):
-        if not (arr[..., 3] > ALPHA_MIN).any():
-            raise C2SError(f"{path} 是全透明的")
-    elif img.size[0] > canvas_size[0] or img.size[1] > canvas_size[1]:
-        raise C2SError(f"{path} 尺寸 {img.size[0]}x{img.size[1]} 比畫布大，無法定位，需要 {canvas_size[0]}x{canvas_size[1]}（整張畫布）"
-                       "或與自動圖層相同的尺寸")
+    if img.size == tuple(canvas_size) and not (arr[..., 3] > ALPHA_MIN).any():
+        raise C2SError(f"{path} 是全透明的")
     return arr
 
 

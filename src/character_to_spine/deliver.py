@@ -9,7 +9,7 @@
 import shutil
 from pathlib import Path
 
-from . import C2SError, __version__, atlas, load_json
+from . import C2SError, __version__, atlas, inside, load_json
 from .animation_builder import duration
 from .validator import validate
 
@@ -57,8 +57,12 @@ def deliver(workdir, dest=None):
              *(wd / "preview" / f"{a}_python_simulation_preview.gif" for a in skel["animations"]),
              wd / "report" / "visual_check.png"]
     original = _original(wd)
-    plan = [(f, f.relative_to(wd).as_posix() if f.parent.name != "report" else f.name) for f in files if f.is_file()]
+    # Atlas 的頁名與動畫名稱來自專案檔：解析後必須仍在工作目錄內，複製目的地也必須在交付資料夾內
+    plan = [(inside(wd, f.relative_to(wd)), f.relative_to(wd).as_posix() if f.parent.name != "report" else f.name)
+            for f in files if f.is_file()]
     plan.append((original, original.name))
+    for _, rel in plan:
+        inside(out, rel)
     for src, rel in plan:
         (out / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, out / rel)

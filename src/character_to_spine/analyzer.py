@@ -11,11 +11,17 @@ from . import C2SError, load_json, save_json
 from .rig_builder import BUST, DEFAULT_PRESET, NEVER_ABSENT, PRESETS, RESERVED_BONES, ROLES, required_parts
 
 ALPHA_MIN = 8  # alpha 低於此值視為背景
+MAX_PIXELS = 8192 * 8192  # 角色圖遠小於此；每張圖層與快照都要整張畫布的記憶體，再大就會吃光記憶體
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS  # 其他 Image.open 的備援：PIL 在超過兩倍時於解碼前拒絕
 
 
 def load_rgba(image_path):
     """回傳 (HxWx4 uint8, alpha 來源)。沒有透明度的圖片用邊界 flood fill 去背。"""
-    rgba = np.array(Image.open(image_path).convert("RGBA"))
+    with Image.open(image_path) as im:  # 只讀檔頭：尺寸超過上限時在解碼、配置記憶體前就拒絕
+        if im.width * im.height > MAX_PIXELS:
+            raise C2SError(f"{Path(image_path).name} 尺寸 {im.width}x{im.height} 超過上限 {MAX_PIXELS:,} 像素"
+                           "（約 8192x8192），請縮小後再匯入")
+        rgba = np.array(im.convert("RGBA"))
     if rgba[..., 3].min() < 255:
         return rgba, "embedded"
     rgba[..., 3] = _flood_alpha(rgba[..., :3])

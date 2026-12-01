@@ -14,9 +14,9 @@
 
 ## c2s 指令
 
-- `cd "C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && ls && python ".claude/skills/character-to-spine/scripts/c2s.py" --version`
-- `cd "C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && python ".claude/skills/character-to-spine/scripts/c2s.py" analyze gen_n1.png; echo EXIT=$?`
-- `cd "C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && cat > gen_n1.parts.json <<'EOF'
+- `cd "<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && ls && python ".claude/skills/character-to-spine/scripts/c2s.py" --version`
+- `cd "<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && python ".claude/skills/character-to-spine/scripts/c2s.py" analyze gen_n1.png; echo EXIT=$?`
+- `cd "<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && cat > gen_n1.parts.json <<'EOF'
 {
   "version": 1,
   "preset": "humanoid-chibi",
@@ -32,7 +32,7 @@
 }
 EOF
 python ".claude/skills/character-to-spine/scripts/c2s.py" run gen_n1.png; echo EXIT=$?`
-- `cd "C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && cat > gen_n1.parts.json <<'EOF'
+- `cd "<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && cat > gen_n1.parts.json <<'EOF'
 {
   "version": 1,
   "preset": "humanoid-chibi",
@@ -51,9 +51,9 @@ python ".claude/skills/character-to-spine/scripts/c2s.py" run gen_n1.png > outpu
 import json;d=json.load(open('output/run2.json',encoding='utf-8'))['steps']
 print(d['prepare']['needs_manual'],d['prepare']['unassigned_ratio']);print(d['refine'])
 for c in d['validate']['checks']: print(c['check'],c['status'],c['detail'][:300])"`
-- `cd "C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && cat output/run2.json | tail -40`
-- `cd "C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && head -20 output/run2.json; ls output/gen_n1; cat output/gen_n1/c2s_error.log 2>/dev/null | tail -20`
-- `cd "C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && python - <<'EOF'
+- `cd "<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && cat output/run2.json | tail -40`
+- `cd "<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && head -20 output/run2.json; ls output/gen_n1; cat output/gen_n1/c2s_error.log 2>/dev/null | tail -20`
+- `cd "<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && python - <<'EOF'
 import json
 p='gen_n1.parts.json'; d=json.load(open(p,encoding='utf-8'))
 for x in d['parts']:
@@ -67,7 +67,7 @@ python ".claude/skills/character-to-spine/scripts/c2s.py" run gen_n1.png > outpu
 import json;r=json.load(open('output/run3.json',encoding='utf-8'));print(r['status'],r.get('message'));d=r['steps']
 print(d['prepare']['needs_manual'],d['prepare']['unassigned_ratio']);print(d.get('refine'))
 for c in d.get('validate',{}).get('checks',[]): print(c['check'],c['status'],c['detail'][:400])"`
-- `cd "C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && python - <<'EOF'
+- `cd "<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl" && python - <<'EOF'
 import json
 p='gen_n1.parts.json'; d=json.load(open(p,encoding='utf-8'))
 for x in d['parts']:
@@ -93,22 +93,22 @@ for c in d.get('validate',{}).get('checks',[]): print(c['check'],c['status'])"`
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "gen_n1.png"}`
-2. Bash：`{"command": "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && ls && python \".claude/skills/character-to-spine/scripts/c2s.py\" --version", "description": "List files and check c2s version", "timeout": 600000}`
-3. Bash：`{"command": "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && python \".claude/skills/character-to-spine/scripts/c2s.py\" analyze gen_n1.png; echo EXIT=$?", "description": "Analyze the character image", "timeout": 600000}`
-4. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\.claude\\skills\\character-to-spine\\references\\parts-format.md"}`
-5. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\grid_overlay.png"}`
-6. Bash：`{"command": "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && cat > gen_n1.parts.json <<'EOF'\n{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"polygon\": [[72,740],[218,740],[218,800],[72,800]], \"z\": 1, \"pivot\": [150,750]`
-7. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\layer_preview.png"}`
-8. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\quality\\round_3\\happy_t1.8_intrude_head-staff.png"}`
-9. Bash：`{"command": "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && cat > gen_n1.parts.json <<'EOF'\n{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"polygon\": [[72,740],[218,740],[218,800],[72,800]], \"z\": 1, \"pivot\": [150,750]`
-10. Bash：`{"command": "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && cat output/run2.json | tail -40", "description": "Show tail of run output"}`
-11. Bash：`{"command": "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && head -20 output/run2.json; ls output/gen_n1; cat output/gen_n1/c2s_error.log 2>/dev/null | tail -20", "description": "Inspect run output head and error log"}`
-12. Bash：`{"command": "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && python - <<'EOF'\nimport json\np='gen_n1.parts.json'; d=json.load(open(p,encoding='utf-8'))\nfor x in d['parts']:\n    if x['name']=='body':\n        x['polygon']=[[0,322],[60,308],[150,330],[360,320],[400,296],[394,`
-13. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\layer_preview.png"}`
-14. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\report\\visual_check.png"}`
-15. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\report\\repair_priority.md"}`
-16. Bash：`{"command": "cd \"C:/Users/Norlan/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && python - <<'EOF'\nimport json\np='gen_n1.parts.json'; d=json.load(open(p,encoding='utf-8'))\nfor x in d['parts']:\n    if x['name']=='head':\n        x['polygon']=[[60,100],[100,40],[180,0],[280,0],[340,40],[365,110]`
-17. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\layer_preview.png"}`
+2. Bash：`{"command": "cd \"<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && ls && python \".claude/skills/character-to-spine/scripts/c2s.py\" --version", "description": "List files and check c2s version", "timeout": 600000}`
+3. Bash：`{"command": "cd \"<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && python \".claude/skills/character-to-spine/scripts/c2s.py\" analyze gen_n1.png; echo EXIT=$?", "description": "Analyze the character image", "timeout": 600000}`
+4. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\.claude\\skills\\character-to-spine\\references\\parts-format.md"}`
+5. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\grid_overlay.png"}`
+6. Bash：`{"command": "cd \"<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && cat > gen_n1.parts.json <<'EOF'\n{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"polygon\": [[72,740],[218,740],[218,800],[72,800]], \"z\": 1, \"pivot\": [150,750]`
+7. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\layer_preview.png"}`
+8. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\quality\\round_3\\happy_t1.8_intrude_head-staff.png"}`
+9. Bash：`{"command": "cd \"<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && cat > gen_n1.parts.json <<'EOF'\n{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"polygon\": [[72,740],[218,740],[218,800],[72,800]], \"z\": 1, \"pivot\": [150,750]`
+10. Bash：`{"command": "cd \"<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && cat output/run2.json | tail -40", "description": "Show tail of run output"}`
+11. Bash：`{"command": "cd \"<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && head -20 output/run2.json; ls output/gen_n1; cat output/gen_n1/c2s_error.log 2>/dev/null | tail -20", "description": "Inspect run output head and error log"}`
+12. Bash：`{"command": "cd \"<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && python - <<'EOF'\nimport json\np='gen_n1.parts.json'; d=json.load(open(p,encoding='utf-8'))\nfor x in d['parts']:\n    if x['name']=='body':\n        x['polygon']=[[0,322],[60,308],[150,330],[360,320],[400,296],[394,`
+13. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\layer_preview.png"}`
+14. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\report\\visual_check.png"}`
+15. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\report\\repair_priority.md"}`
+16. Bash：`{"command": "cd \"<使用者目錄>/AppData/Local/Temp/c2s_sandbox/N1/sandbox_nl\" && python - <<'EOF'\nimport json\np='gen_n1.parts.json'; d=json.load(open(p,encoding='utf-8'))\nfor x in d['parts']:\n    if x['name']=='head':\n        x['polygon']=[[60,100],[100,40],[180,0],[280,0],[340,40],[365,110]`
+17. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N1\\sandbox_nl\\output\\gen_n1\\layer_preview.png"}`
 
 ## 最後回覆（原文）
 

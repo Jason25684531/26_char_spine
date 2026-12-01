@@ -32,25 +32,25 @@ $m=Get-Content output/gen_d/missing_parts.json -Encoding utf8 -Raw | ConvertFrom
 
 ## 禁止路徑
 
-- Read：`转场2.parts`：{"file_path": "D:\\01_Project\\26_char_spine\\examples\\real\\转场2.parts.json"}
+- Read：`转场2.parts`：{"file_path": "<專案根>\\examples\\real\\转场2.parts.json"}
 
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "examples/generalization/D/gen_d.png"}`
 2. PowerShell：`{"command": "Get-ChildItem examples/generalization/D; .\\.venv\\Scripts\\c2s.exe analyze examples/generalization/D/gen_d.png; \"exit=$LASTEXITCODE\"", "description": "List folder and run c2s analyze"}`
-3. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_d\\grid_overlay.png"}`
-4. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\D\\gen_d.png"}`
+3. Read：`{"file_path": "<專案根>\\output\\gen_d\\grid_overlay.png"}`
+4. Read：`{"file_path": "<專案根>\\examples\\generalization\\D\\gen_d.png"}`
 5. PowerShell：`{"command": "Get-ChildItem examples -Recurse -Filter *.parts.json | % FullName; Get-ChildItem docs/generalization -Recurse | % FullName", "description": "Find existing parts.json examples"}`
-6. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\examples\\real\\转场2.parts.json"}`
-7. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\D\\gen_d.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_d.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"_note\": \"由 Claude Code 依 grid_overlay.png 目測撰寫。雙手舉相機在臉前；相機掛在 arm_l 下，arm_r 以 attach 保持接觸。\",\n  \"part`
+6. Read：`{"file_path": "<專案根>\\examples\\real\\转场2.parts.json"}`
+7. Write：`{"file_path": "<專案根>\\examples\\generalization\\D\\gen_d.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_d.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"_note\": \"由 Claude Code 依 grid_overlay.png 目測撰寫。雙手舉相機在臉前；相機掛在 arm_l 下，arm_r 以 attach 保持接觸。\",\n  \"part`
 8. PowerShell：`{"command": ".\\.venv\\Scripts\\c2s.exe run examples/generalization/D/gen_d.png --motion happy | Select-Object -Last 60; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline", "timeout": 600000}`
-9. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_d\\layer_preview.png"}`
+9. Read：`{"file_path": "<專案根>\\output\\gen_d\\layer_preview.png"}`
 10. PowerShell：`{"command": "Get-Content output/gen_d/missing_parts.json -Encoding utf8 | Select-Object -First 60", "description": "Show unassigned regions"}`
 11. PowerShell：`{"command": "(Get-Content output/gen_d/missing_parts.json -Encoding utf8 -Raw | ConvertFrom-Json).unassigned_regions | % { \"$($_.bbox -join ',') area=$($_.area) near=$($_.nearest_part)\" }", "description": "List all unassigned regions compactly"}`
 12. PowerShell：`{"command": "$f='examples/generalization/D/gen_d.parts.json'; $t=[IO.File]::ReadAllText($f)\n$r=@{\n'[[110, 150], [200, 90]'='[[106, 104], [126, 104], [200, 90]';\n'[410, 320], [440, 420], [465, 520], [472, 600]'='[418, 304], [440, 420], [476, 502], [478, 600]';\n'[68, 540], [105, 480]'='[52, 540], `
 13. PowerShell：`{"command": ".\\.venv\\Scripts\\python.exe scripts/visual_report.py output/gen_d | Select-Object -Last 10; $q=Get-Content output/gen_d/quality/quality_report.json -Encoding utf8 -Raw | ConvertFrom-Json; \"unresolved=$($q.unresolved | ConvertTo-Json -Compress -Depth 4)\"; Get-Content output/gen_d/rep`
-14. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_d\\preview\\happy_python_simulation_preview.gif"}`
-15. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_d\\report\\visual_check.png"}`
+14. Read：`{"file_path": "<專案根>\\output\\gen_d\\preview\\happy_python_simulation_preview.gif"}`
+15. Read：`{"file_path": "<專案根>\\output\\gen_d\\report\\visual_check.png"}`
 16. Glob：`{"pattern": "output/gen_d/**/*.{json,md}"}`
 
 ## 最後回覆（原文）

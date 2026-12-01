@@ -15,7 +15,7 @@
 
 ## c2s 指令
 
-- `(Get-Command c2s -ErrorAction SilentlyContinue).Source; Test-Path .venv; Test-Path D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe`
+- `(Get-Command c2s -ErrorAction SilentlyContinue).Source; Test-Path .venv; Test-Path <專案根>\.venv\Scripts\c2s.exe`
 - `c2s analyze gen_b.png; "EXIT=$LASTEXITCODE"; Get-ChildItem -Recurse output | Select-Object FullName`
 - `c2s run gen_b.png --motion happy; "EXIT=$LASTEXITCODE"`
 - `c2s run gen_b.png --motion happy | ConvertFrom-Json | ForEach-Object { "status=$($_.status) unassigned=$($_.steps.prepare.unassigned_ratio) mae=$($_.steps.prepare.recompose_mae) needs_manual=$($_.steps.prepare.needs_manual -join ',')"; $_.steps.refine | ConvertTo-Json -Depth 5 -Compress; $_.steps.validate.checks | ForEach-Object { "$($_.check): $($_.status) — $($_.detail)" } }; "EXIT=$LASTEXITCODE"`
@@ -26,26 +26,26 @@
 
 ## 使用沙盒外的工具
 
-- PowerShell：{"command": "(Get-Command c2s -ErrorAction SilentlyContinue).Source; Test-Path .venv; Test-Path D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe", "description": "Locate c2s executable"}
-- PowerShell：{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe D:\\01_Project\\26_char_spine\\scripts\\visual_report.py output\\gen_b; \"EXIT=$LASTEXITCODE\"; Get-ChildItem output\\gen_b\\re
+- PowerShell：{"command": "(Get-Command c2s -ErrorAction SilentlyContinue).Source; Test-Path .venv; Test-Path <專案根>\\.venv\\Scripts\\c2s.exe", "description": "Locate c2s executable"}
+- PowerShell：{"command": "& <專案根>\\.venv\\Scripts\\python.exe <專案根>\\scripts\\visual_report.py output\\gen_b; \"EXIT=$LASTEXITCODE\"; Get-ChildItem output\\gen_b\\re
 
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "gen_b.png"}`
 2. Glob：`{"pattern": "*"}`
-3. PowerShell：`{"command": "(Get-Command c2s -ErrorAction SilentlyContinue).Source; Test-Path .venv; Test-Path D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe", "description": "Locate c2s executable"}`
+3. PowerShell：`{"command": "(Get-Command c2s -ErrorAction SilentlyContinue).Source; Test-Path .venv; Test-Path <專案根>\\.venv\\Scripts\\c2s.exe", "description": "Locate c2s executable"}`
 4. PowerShell：`{"command": "c2s analyze gen_b.png; \"EXIT=$LASTEXITCODE\"; Get-ChildItem -Recurse output | Select-Object FullName", "description": "Run c2s analyze on the image"}`
-5. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\B\\sandbox_nl\\output\\gen_b\\grid_overlay.png"}`
-6. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\B\\sandbox_nl\\gen_b.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"body\", \"polygon\": [[490,365],[595,365],[605,405],[65`
+5. Read：`{"file_path": "<專案根>\\output\\generalization\\B\\sandbox_nl\\output\\gen_b\\grid_overlay.png"}`
+6. Write：`{"file_path": "<專案根>\\output\\generalization\\B\\sandbox_nl\\gen_b.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"body\", \"polygon\": [[490,365],[595,365],[605,405],[65`
 7. PowerShell：`{"command": "c2s run gen_b.png --motion happy; \"EXIT=$LASTEXITCODE\"", "description": "Run full c2s pipeline", "timeout": 600000}`
-8. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\B\\sandbox_nl\\output\\gen_b\\layer_preview.png"}`
-9. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\B\\sandbox_nl\\output\\gen_b\\missing_parts.json"}`
-10. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\B\\sandbox_nl\\gen_b.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"body\", \"polygon\": [[485,358],[600,358],[642,392],[70`
+8. Read：`{"file_path": "<專案根>\\output\\generalization\\B\\sandbox_nl\\output\\gen_b\\layer_preview.png"}`
+9. Read：`{"file_path": "<專案根>\\output\\generalization\\B\\sandbox_nl\\output\\gen_b\\missing_parts.json"}`
+10. Write：`{"file_path": "<專案根>\\output\\generalization\\B\\sandbox_nl\\gen_b.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"absent\": [\"leg_l\", \"leg_r\"],\n  \"parts\": [\n    {\"name\": \"body\", \"polygon\": [[485,358],[600,358],[642,392],[70`
 11. PowerShell：`{"command": "c2s run gen_b.png --motion happy | ConvertFrom-Json | ForEach-Object { \"status=$($_.status) unassigned=$($_.steps.prepare.unassigned_ratio) mae=$($_.steps.prepare.recompose_mae) needs_manual=$($_.steps.prepare.needs_manual -join ',')\"; $_.steps.refine | ConvertTo-Json -Depth 5 -Compre`
-12. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\B\\sandbox_nl\\output\\gen_b\\layer_preview.png"}`
-13. PowerShell：`{"command": "& D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe D:\\01_Project\\26_char_spine\\scripts\\visual_report.py output\\gen_b; \"EXIT=$LASTEXITCODE\"; Get-ChildItem output\\gen_b\\report, output\\gen_b\\*.json | Select-Object Name", "description": "Generate visual check report", "t`
-14. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\B\\sandbox_nl\\output\\gen_b\\report\\repair_priority.md"}`
-15. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\B\\sandbox_nl\\output\\gen_b\\report\\visual_check.png"}`
+12. Read：`{"file_path": "<專案根>\\output\\generalization\\B\\sandbox_nl\\output\\gen_b\\layer_preview.png"}`
+13. PowerShell：`{"command": "& <專案根>\\.venv\\Scripts\\python.exe <專案根>\\scripts\\visual_report.py output\\gen_b; \"EXIT=$LASTEXITCODE\"; Get-ChildItem output\\gen_b\\report, output\\gen_b\\*.json | Select-Object Name", "description": "Generate visual check report", "t`
+14. Read：`{"file_path": "<專案根>\\output\\generalization\\B\\sandbox_nl\\output\\gen_b\\report\\repair_priority.md"}`
+15. Read：`{"file_path": "<專案根>\\output\\generalization\\B\\sandbox_nl\\output\\gen_b\\report\\visual_check.png"}`
 16. Glob：`{"pattern": "output/gen_b/**/*.{json,atlas}"}`
 
 ## 最後回覆（原文）
