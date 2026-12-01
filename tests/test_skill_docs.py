@@ -31,7 +31,7 @@ def mentions(text):
     spans = re.findall(r"```[^\n]*\n(.*?)```", text, re.S) + re.findall(r"(?<!`)`([^`\n]+)`(?!`)", text)
     for span in spans:
         for line in span.splitlines():
-            line = re.sub(r'python\s+"[^"]*c2s\.py"', "c2s", line)
+            line = re.sub(r"""python\s+(["'])[^"']*c2s\.py\1""", "c2s", line)
             for cmd in re.findall(r"(?:^|[\s(→])c2s\s+([^→|；;，、]+)", line):
                 yield "cmd", cmd.split()
             if re.fullmatch(r"--[a-z][a-z-]*", line.strip()):
@@ -111,3 +111,10 @@ def test_versions_agree():
 def test_docs_reference_existing_skill_files(doc):
     for ref in re.findall(r"references/[\w.-]+\.md", doc.read_text(encoding="utf-8")):
         assert (SKILL / ref).is_file(), f"{doc.name} 提到不存在的 {ref}"
+
+
+def test_skill_paths_are_single_quoted():
+    """C1 S-06：PowerShell 會展開雙引號裡的 $() 與反引號，Skill 指引的路徑一律用單引號。"""
+    for doc in (SKILL / "SKILL.md", *sorted((SKILL / "references").glob("*.md"))):
+        text = doc.read_text(encoding="utf-8")
+        assert not re.search(r'"<SKILL_DIR>', text), doc.name

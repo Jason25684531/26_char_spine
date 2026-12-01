@@ -507,5 +507,6 @@ def test_corrupt_cache_file_is_a_miss(tmp_path, monkeypatch):
     expected = _apply(w, calls, 1.2)[1]
     for f in (w / "expose" / "cache").iterdir():
         f.write_bytes(f.read_bytes()[:40])
+    calls.clear()
     exposure.expose(w)
     assert calls == ["hair_back"] and _digest(w) == expected

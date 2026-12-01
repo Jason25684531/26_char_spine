@@ -7,7 +7,7 @@ c2s 輸出 Spine 3.8.99 JSON（`spine/character.json`）與 Atlas（`spine/chara
 ## 安裝（你自己執行，不要請使用者做）
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/install.ps1" -Viewer
+powershell -NoProfile -ExecutionPolicy Bypass -File '<SKILL_DIR>/install.ps1' -Viewer
 ```
 
 - Viewer jar 從官方網址 `https://esotericsoftware.com/files/sv/skeletonViewer-3.8.99.jar` 下載，核對 SHA-256 `754b7d396ede3d7bba2daf898e601e31e9f6d4b89a8eec75410c0b07c4cddeea` 後放到 `%LOCALAPPDATA%\character-to-spine\viewer\`。

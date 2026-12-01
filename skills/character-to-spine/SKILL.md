@@ -13,13 +13,13 @@ metadata:
 
 ## 執行 c2s
 
-指令一律寫成（`<SKILL_DIR>` 是載入本 Skill 時顯示的 Base directory，路徑要加引號）：
+指令一律寫成（`<SKILL_DIR>` 是載入本 Skill 時顯示的 Base directory）。路徑一律用**單引號**：PowerShell 會展開雙引號裡的 `$(...)`、`$變數` 與反引號，檔名含這些字元時會執行到別的東西。圖片路徑等參數也一樣用單引號：
 
 ```
-python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
+python '<SKILL_DIR>/scripts/c2s.py' <子命令> [參數]
 ```
 
-- 它只找已安裝的 c2s（Character-to-Spine APP 或可攜版附的 `c2s.exe`），核對版本與本 Skill 相同後轉呼叫，不安裝任何東西、不需要網路。先單獨執行一次 `python "<SKILL_DIR>/scripts/c2s.py" --version`。
+- 它只找已安裝的 c2s（Character-to-Spine APP 或可攜版附的 `c2s.exe`），核對版本與本 Skill 相同後轉呼叫，不安裝任何東西、不需要網路。先單獨執行一次 `python '<SKILL_DIR>/scripts/c2s.py' --version`。
 - 「找不到已安裝的 c2s」：請使用者安裝 Character-to-Spine（安裝檔或可攜版）。「版本不符」：把訊息裡的兩個版本告訴使用者，請他安裝同一版。不要自己 `pip install`、複製或建置 c2s。環境有問題時執行 `c2s doctor`，照它的中文提示處理。
 - Windows 找不到 `python` 時改用 `py -3`；沒有 Python 就請使用者安裝。
 
@@ -71,7 +71,7 @@ python "<SKILL_DIR>/scripts/c2s.py" <子命令> [參數]
    - 開 `preview/*.gif` 用正常速度連續看 3 個循環：循環接縫不停頓、腳不沉進地面、頭髮與裙擺比身體晚一點才擺。數值通過不代表畫面合格，兩者分開寫。
 6. **修正**：改 parts.json 後 `c2s run <圖片> --resume --regenerate --viewer`。同一個問題最多改三輪，仍不行就改用 `mask`，或列為人工修補並說明。
 7. **彙整與獨立驗收**（回報前，不可省略）：
-   - 執行 `python "<SKILL_DIR>/scripts/summary.py" output/<圖名>`，整體狀態、各檢查項目、逐動作結論、人工補畫清單都以它的輸出為準。
+   - 執行 `python '<SKILL_DIR>/scripts/summary.py' output/<圖名>`，整體狀態、各檢查項目、逐動作結論、人工補畫清單都以它的輸出為準。
    - 啟動一個獨立的 Subagent（乾淨的上下文），只給它 `references/qa-checklist.md` 的完整內容與輸出資料夾的絕對路徑，不要告訴它你的看法。它判「不通過」或「不確定」的每一項都要列進回報；你不同意時兩邊都寫出來。
    - 宿主不能啟動 Subagent 時，寫明「未做獨立驗收：宿主不支援 Subagent」，並自己照清單逐項檢查、標明是自我檢查。
 8. **回報**：用使用者提問的語言寫，固定包含：
