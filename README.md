@@ -302,6 +302,25 @@ python skills\character-to-spine\scripts\summary.py output\hero
 
 完整內容見 [CHANGELOG.md](CHANGELOG.md)。
 
+### 人工驗收交付資料夾（不壓縮）
+
+```
+python scripts/release/assemble_v151.py --layout human-acceptance --commit <release commit>
+```
+
+把 release commit 的安裝檔、Skill、角色資產與驗收資料組成一個可以直接打開檢查的資料夾 `output/v1.5.1/Character-to-Spine-v1.5.1-Human-Acceptance/`（加 `--name <資料夾名稱>` 可改名）。整個資料夾不含 `.zip`：可攜版與 Skill 都解開成資料夾。
+
+| 位置 | 內容 |
+|---|---|
+| `APP/` | 安裝檔、`assistant_build.json`、解開的可攜版 `Portable/` |
+| `Skills/character-to-spine/` | 解開的 Skill |
+| `Characters/Interview`、`Additional`、`Regression`、`Unseen-Test` | 四組角色的資產；動畫預覽逐檔解碼檢查，不合格的不放 |
+| `Acceptance/` | Layer-Quality、Animation-Quality、Performance、Viewer-Evidence、UI、Regression |
+| `Source/` | release commit 的原始碼（`git archive` 展開，含 `openspec/`）與 `COMMIT.txt` |
+| 根目錄 | `README.md`、`CHANGELOG.md`、`LICENSES.md`、`RELEASE_GATE.md`、`ACCEPTANCE_REPORT.md`、`SHA256SUMS.txt` |
+
+目的地已存在、release commit 的整輪回歸（`output/test_runs/v1.5.1_release_<commit 前 7 碼>.json`）有資料安全測試沒過，或安裝包不是同一個 commit 時，什麼都不輸出。缺的項目列在 `ACCEPTANCE_REPORT.md`，不放替代檔；`SHA256SUMS.txt` 涵蓋資料夾內所有檔案。
+
 ## v1.4.1 成品
 
 每張圖左邊是原圖，右邊是各段動畫的兩格。

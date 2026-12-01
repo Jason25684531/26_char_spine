@@ -10,7 +10,7 @@
 
 - 只操作 --work 內的私有複本：複製時把檔案內指向來源（與 v1.4.1）的絕對路徑改指複本，補圖紀錄與人工修補圖都落在複本裡。
 - 使用者設定改用 <work>/settings_<標籤>/assistant.json（C2S_ASSISTANT_CONFIG），不動真正的設定檔。
-- Viewer 只開在隔離桌面 WinSta0\c2s_test（Mesa 軟體 OpenGL），放進本腳本的 Job Object；找視窗與擷取都在附加到該桌面的執行緒上做。
+- Viewer 只開在 c2s_test 隔離桌面（Mesa 軟體 OpenGL），放進本腳本的 Job Object；找視窗與擷取都在附加到該桌面的執行緒上做。
   Assistant 視窗放在第二螢幕、Z 序最底層、不啟用。結束時先呼叫產品的 viewer_close，再結束 Job Object 裡的 Viewer。
 - no-ai：PATH 拿掉 claude／codex；no-tools：另外讓 Java 與 Viewer 都找不到（C2S_RUNTIME、ProgramFiles 指向空資料夾）。
 """
