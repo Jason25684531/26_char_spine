@@ -1,4 +1,5 @@
 """Assistant 介面：service／agent 以假物件替換，只驗證 UI 看得到的行為（不跑核心運算）。"""
+import json
 import os
 import re
 import threading
@@ -215,6 +216,55 @@ def test_manual_mode_edits_during_job_stay_pending(win, calls):
     assert wait(lambda: win.job is None)
     settle(0.2)
     assert calls["apply_params"] == 1 and win.pending == {("happy", "body"): 1.5} and state(win, "body") == "尚未套用"
+
+
+def test_batch_being_applied_is_processing_not_pending(win, calls):
+    calls["apply_gate"] = gate = threading.Event()
+    drag(win.sliders["energy"], 130)
+    win.btnApply.click()
+    assert wait(lambda: win.job is not None)
+    assert state(win, "energy") == "處理中" and win.labelPending.text() == "" and not win.btnDiscard.isEnabled()
+    drag(win.sliders["hair"], 150)  # 送出之後才改的才算尚未套用，也只有它能放棄
+    assert "1 項" in win.labelPending.text() and win.btnDiscard.isEnabled()
+    win.btnDiscard.click()
+    assert win.sliders["hair"].value() == 100 and win.sliders["energy"].value() == 130 and state(win, "energy") == "處理中"
+    gate.set()
+    assert wait(lambda: win.job is None)
+    assert state(win, "energy") == "已套用" and not win.pending
+
+
+def test_cancelled_apply_returns_sliders_to_restored_values(win, monkeypatch):
+    back = {"idle": dict(DEFAULTS), "happy": {**DEFAULTS, "energy": 1.2}}
+    monkeypatch.setattr(service, "apply_params", lambda wd, progress=None, cancelled=None, changes=None: {
+        "status": "cancelled", "message": "已取消：在階段之間停下；已還原到操作前，Viewer 仍顯示上一版", "params": back})
+    drag(win.sliders["energy"], 200)
+    win.btnApply.click()
+    assert wait(lambda: win.job is None)
+    assert win.sliders["energy"].value() == 120 and state(win, "energy") == "已取消" and not win.pending
+    assert win.labelResult.text() == "已取消" and win.labelPending.text() == ""
+
+
+def test_apply_without_viewer_marks_params_applied(win, monkeypatch):
+    """缺 Java／Viewer：參數與 spine/ 都已更新（service 回的 params 就是這批值），只是 Viewer 沒更新。"""
+    now = {"idle": dict(DEFAULTS), "happy": {**DEFAULTS, "speed": 1.5}}
+    monkeypatch.setattr(service, "apply_params", lambda wd, progress=None, cancelled=None, changes=None: {
+        "status": "BLOCKED", "message": "已套用參數，輸出的 Spine 檔已更新；但這台電腦缺少可用的 Java 或 Skeleton Viewer",
+        "params": now})
+    drag(win.sliders["speed"], 150)
+    win.btnApply.click()
+    assert wait(lambda: win.job is None)
+    assert state(win, "speed") == "已套用" and not win.pending and win.params["happy"]["speed"] == 1.5
+
+
+def test_generate_progress_marks_finished_stages(win, tmp_path):
+    win.workdir = str(tmp_path)
+    win._t0 = time.time() - 1
+    for s in ("analyze", "prepare", "rig"):
+        (tmp_path / service.OUTPUTS[s]).write_text("{}", encoding="utf-8")
+    win._poll_stages()
+    marks = {k: win.findChild(QtWidgets.QLabel, f"labelStageState_{k}").text() for k, _ in app.STAGE_ACTIONS}
+    assert marks == {"analyze": "已完成", "prepare": "已完成", "rig": "已完成", "animate": "未完成", "validate": "未完成"}
+    assert "第 4/7 步" in win.labelStatus.text()
 
 
 def test_speed_note_warns_below_quality_minimum(win, monkeypatch):
@@ -462,7 +512,8 @@ def test_reused_stage_is_marked(win):
 
 # ---------- 主畫面不出現工程資訊 ----------
 
-FORBIDDEN = re.compile(r"c2s |Traceback|[A-Z]\w*(Error|Exception)\b|[A-Za-z]:[\\/]")
+# 命令列指令、安裝腳本、環境變數、行程編號、鎖檔、Traceback、例外類別、路徑、原始量測值（=0.1977、t=1.08s）
+FORBIDDEN = re.compile(r"(?i:c2s)|\.ps1|PID|\.lock|Traceback|[A-Z]\w*(Error|Exception)\b|[A-Za-z]:[\\/]|=\s*-?\d*\.\d")
 
 
 def _screen_texts(win):
@@ -498,6 +549,100 @@ def test_main_window_never_shows_commands_paths_or_exception_names(win, monkeypa
     assert win.textLog.isHidden() and "進階紀錄" in win.btnLog.text()  # 預設收合
 
 
+def _service_results(monkeypatch, tmp_path):
+    """真的 service 函式在缺工具、專案被占用、生成有未通過項目、品質檢查受限時回傳的結果（核心的部分換成固定的原始訊息）。"""
+    import threading
+    from character_to_spine import exclusive, project_lock, seethrough
+    from character_to_spine.viewer_bridge import INSTALL_HINT
+    wd = tmp_path / "角色"
+    (wd / "spine").mkdir(parents=True)
+    out = []
+    monkeypatch.setattr(service.viewer_bridge, "detect", lambda env=None: {"java": None, "jar": None})
+    out.append(service.viewer_open(wd))  # 缺 Java／Viewer
+    viewer_bad = {"status": "BLOCKED", "detail": "暫存輸出沒有通過驗證，沒有發佈任何檔案；Viewer 仍顯示上一個版本"}
+    out.append(service._result({"export": {"status": "ok"}, "viewer": viewer_bad}, "已套用參數"))  # 套用參數時缺工具
+    for lock, fn in ((lambda: project_lock(wd, "c2s update"), service.viewer_open),
+                     (lambda: project_lock(wd, "Assistant"), service.viewer_open),
+                     (lambda: exclusive(wd / "spine" / ".viewer.lock", "Viewer 同步"), service.restore)):
+        with lock():  # 另一個執行緒持有（跨行程同樣的訊息，見 test_project_lock.py）
+            t = threading.Thread(target=lambda: out.append(fn(wd)))
+            t.start()
+            t.join()
+    raw = INSTALL_HINT.format(what="Java")
+    checks = [{"check": "seams", "status": "FAIL",
+               "detail": "沿部件交界出現細縫：arm_l+body=0.1977（門檻 0.15，happy t=1.08s，quality/seams/happy.png）"},
+              {"check": "spine_import", "status": "BLOCKED", "detail": "偵測到的是 Spine 試用版（Launcher 4.3.08）的 CLI"},
+              {"check": "animations", "status": "PASS"}]
+    (wd / "validation_report.json").write_text(json.dumps({"checks": checks}, ensure_ascii=False), encoding="utf-8")
+    (wd / "parts.json").write_text("{}", encoding="utf-8")
+    img = tmp_path / "a.png"
+    img.write_bytes(b"")
+    engines = []
+
+    def run(image, motions, workdir, engine, **k):
+        engines.append(engine)
+        if engine == "auto":
+            raise seethrough.ResourceShort("可用記憶體不足：實體 1630 MB，commit 5144 MB（需要 4000 MB）")
+        return {"status": "BLOCKED", "steps": {}}
+    monkeypatch.setattr(service.pipeline, "run", run)
+    out.append(service.generate(wd, image=img, viewer=False))  # 生成：只有圖層沒有 spine/ → 生成失敗
+    (wd / "spine" / "character.json").write_text("{}", encoding="utf-8")
+    out.append(service.generate(wd, image=img, viewer=False))  # 生成：可預覽，但有未通過項目
+    monkeypatch.setattr(service, "validate", lambda wd, save=False: {"checks": checks})
+    monkeypatch.setattr(service, "quality_check", lambda wd, parts=None, motions=None: {
+        "mode": "full", "anomalies": [], "seams": {"found": []}, "defects": []})
+    monkeypatch.setattr(service.viewer_bridge, "validate", lambda wd: {"checks": {
+        "viewer": {"status": "BLOCKED", "detail": raw}, "runtime_parse": {"status": "BLOCKED", "detail": "找不到 Java（設定 C2S_JAVA）"}}})
+    out.append(service.check(wd))  # 品質檢查：缺工具＋未通過
+    return out
+
+
+def test_main_screen_never_shows_tool_names_pids_locks_or_raw_metrics(win, monkeypatch, tmp_path):
+    results = _service_results(monkeypatch, tmp_path)
+    for r in results:
+        assert r.get("message"), r
+        for text in (r["message"], r.get("next", "")):
+            shown = service.plain(text)
+            assert not FORBIDDEN.search(shown), (text, shown)
+        win._show_result(r)
+        if "checks" in r:
+            win._after_check(r)
+        texts = _screen_texts(win)
+        assert not [t for t in texts if FORBIDDEN.search(t)], [t for t in texts if FORBIDDEN.search(t)]
+    win.btnLog.setChecked(True)
+    assert "install.ps1" in win.textLog.toPlainText() and "0.1977" in win.textLog.toPlainText()  # 原文在進階紀錄
+
+
+def test_missing_tools_point_at_the_install_button(win, monkeypatch, tmp_path):
+    opened, applied = _service_results(monkeypatch, tmp_path)[:2]
+    for r in (opened, applied):
+        win._show_result(r)
+        text = win.labelError.text()
+        assert "Java" in text and "「環境設定」" in text and "「下載並安裝 Viewer／Java」" in text, text
+    assert "輸出的 Spine 檔已更新" in text and "沒有發佈任何檔案" not in text  # 套用參數：spine/ 確實改了，只是 Viewer 沒更新
+
+
+def test_busy_project_says_who_in_plain_words(win, monkeypatch, tmp_path):
+    cli, assistant, viewer = _service_results(monkeypatch, tmp_path)[2:5]
+    win._show_result(cli)
+    assert "命令列或 AI Agent" in win.labelError.text() and "完成後再試" in win.labelError.text(), win.labelError.text()
+    win._show_result(assistant)
+    assert "Assistant" in win.labelError.text()
+    win._show_result(viewer)
+    assert viewer["status"] == "BLOCKED" and "另一個程式正在處理這個角色" in win.labelError.text()
+
+
+def test_generate_with_unmet_checks_says_generated_and_what_to_press(win, monkeypatch, tmp_path):
+    failed, generated = _service_results(monkeypatch, tmp_path)[5:7]
+    win._show_result(generated)
+    assert win.labelResult.text() == "完成，但有提醒"
+    text = win.labelError.text()
+    assert "角色已生成" in text and "部件交界處有細縫" in text and "按「品質檢查」查看逐項結果" in text, text
+    assert "記憶體不足" in text and "MB" not in text
+    win._show_result(failed)
+    assert win.labelResult.text() == "失敗" and "生成失敗" in win.labelError.text()
+
+
 def test_check_suggestions_point_at_buttons_that_exist(win):
     names = {b.text() for b in win.findChildren(QtWidgets.QAbstractButton)} | {s["label"] for s in service.PARAMS.values()}
     names |= {"環境設定"}  # 頂端工具列
@@ -523,6 +668,8 @@ def test_provider_dialog_saves_choice_and_shows_status(calls, qapp):
     dlg.editModel.setText("bad & model")
     dlg.accept()
     assert dlg.result() != QtWidgets.QDialog.Accepted and "模型名稱" in dlg.labelSaveError.text()
+    dlg.editModel.setText("gpt-5")  # 改了就不再顯示舊的錯誤
+    assert dlg.labelSaveError.text() == ""
 
 
 def _needs_parts(monkeypatch, calls):
@@ -625,6 +772,13 @@ def test_export_shows_folder_and_offers_to_open_it(win, monkeypatch, tmp_path):
     assert wait(lambda: win.job is None and asked)
     assert str(tmp_path / "project") in asked[0][0] and asked[0][1] == "開啟資料夾"
     assert opened and Path(opened[0]) == tmp_path / "project"
+    note = "資料夾裡原本就有、不是交付產生的 1 個檔案沒有動：a.spine"
+    monkeypatch.setattr(service, "export_assets", lambda wd, dest: {"status": "ok", "message": f"已匯出；{note}", "note": note,
+                                                                     "path": str(tmp_path / "project"), "files": []})
+    asked.clear()
+    win.btnExport.click()
+    assert wait(lambda: win.job is None and asked)
+    assert note in asked[0][0]  # 完成視窗說出美術自己放的檔案沒被動
 
 
 def test_every_non_ai_feature_works_without_any_agent(win, calls, monkeypatch, tmp_path):

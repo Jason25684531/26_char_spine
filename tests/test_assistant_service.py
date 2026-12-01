@@ -135,6 +135,23 @@ def test_export_assets_copies_delivery_only(workcopy, tmp_path):
     assert not any("history" in f or "viewer_state" in f or ".staging" in f for f in files)
 
 
+@pytest.mark.parametrize("core", [
+    {"status": "ok", "path": "D:/交付/a", "files": ["spine/character.json"], "kept": ["a.spine"],
+     "message": "資料夾裡原本就有、不是交付產生的 1 個檔案沒有動：a.spine"},
+    {"status": "ok", "path": "D:/交付/a", "files": ["spine/character.json"], "kept": ["a.spine"]},  # 只有 kept
+    {"status": "ok", "path": "D:/交付/a", "files": ["spine/character.json"]}])  # 舊版核心：沒有 kept
+def test_export_assets_tells_which_own_files_were_left_alone(monkeypatch, tmp_path, core):
+    (tmp_path / "spine").mkdir()
+    (tmp_path / "spine" / "character.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(service, "deliver", lambda wd, out: core)
+    r = service.export_assets(tmp_path, tmp_path / "out")
+    assert r["status"] == "ok" and r["path"] == core["path"]
+    if core.get("kept"):
+        assert "a.spine" in r["note"] and "沒有動" in r["note"] and r["note"] in r["message"], r
+    else:
+        assert r["note"] == "" and r["message"] == "已匯出到 D:/交付/a", r
+
+
 def test_environment_adds_output_check(monkeypatch, tmp_path):
     monkeypatch.setattr(service, "doctor", lambda: [{"name": "Python", "status": "PASS", "detail": "", "fix": ""}])
     checks = service.environment(tmp_path)
@@ -252,6 +269,21 @@ def test_environment_fixes_never_ask_for_command_line(monkeypatch, tmp_path):
     for c in service.environment(tmp_path):
         assert "install.ps1" not in c["fix"] and "命令列" not in c["fix"] and "終端機" not in c["fix"]
     assert "下載並安裝" in service.environment(tmp_path)[0]["fix"]
+
+
+def test_environment_missing_viewer_row_has_a_plain_description(monkeypatch, tmp_path):
+    from character_to_spine.doctor import viewer_checks
+    monkeypatch.setattr(service, "doctor", lambda: viewer_checks({"java": None, "jar": None}))
+    rows = {c["name"]: c for c in service.environment(tmp_path)}
+    for name in ("Java", "Skeleton Viewer"):
+        shown = service.plain(rows[name]["detail"])
+        assert shown and "c2s" not in shown and "找不到" in shown, rows[name]
+        assert "「下載並安裝 Viewer／Java」" in rows[name]["fix"]
+
+
+def test_part_label_names_card_and_petals():
+    assert [service.part_label(n) for n in ("card", "petals", "loose_petals")] == [
+        "卡片（card）", "花瓣（petals）", "飄落的花瓣（loose_petals）"]
 
 
 def test_agent_adjust_motion_names_selected_motion(workcopy, monkeypatch):
@@ -383,7 +415,9 @@ def test_generate_message_distinguishes_limited_result(monkeypatch, tmp_path):
     (wd / "spine" / "character.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(service.pipeline, "run", lambda *a, **k: {"status": "BLOCKED", "steps": {}})
     r = service.generate(wd, image=img, viewer=False)
-    assert "生成完成" not in r["message"] and "可預覽" in r["message"] and "spine_import" in r["message"], r
+    assert r["status"] == "warning" and r["next"] == "按「品質檢查」查看逐項結果", r
+    assert "角色已生成" in r["message"] and "Spine 無法自動匯入" in r["message"] and "spine_import" not in r["message"], r
+    assert "spine_import：BLOCKED（試用版）" in r["detail"]  # 原始項目進進階紀錄
 
 
 def test_speed_note_uses_validator_minimum(workcopy):
@@ -509,8 +543,9 @@ def test_apply_params_viewer_blocked_is_not_success_but_spine_matches_params(wor
     service.set_param(wd, "happy", "speed", 2.0)
     monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "BLOCKED", "detail": "找不到 Java"})
     r = service.apply_params(wd)
-    assert r["status"] == "BLOCKED" and "Viewer 沒有更新" in r["message"] and "找不到 Java" in r["message"], r
-    assert "環境" in r["next"] and service.get_params(wd)["happy"]["speed"] == 2.0
+    assert r["status"] == "BLOCKED" and "Viewer 沒有更新" in r["message"] and "輸出的 Spine 檔已更新" in r["message"], r
+    assert "「環境設定」" in r["next"] and service.get_params(wd)["happy"]["speed"] == 2.0 and r["params"]["happy"]["speed"] == 2.0
+    assert r["steps"]["viewer"]["detail"] == "找不到 Java"  # 原因原樣留在 steps（進階紀錄）
     # 匯出拿到的 spine/ 是這組參數的結果（速度 2 倍：Happy 時長減半）
     happy = load_json(wd / "spine" / "character.json")["animations"]["happy"]
     assert abs(duration(load_json(wd / "animations.json")["happy"]) - 1.2) < 1e-6

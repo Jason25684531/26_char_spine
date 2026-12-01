@@ -38,7 +38,7 @@ KIND_PLAIN = {"viewer": "正在開啟預覽", "check": "正在檢查畫面", "re
               "part": "正在處理部件", "animate": "正在更新動畫", "generate": "正在分析角色", "agent-generate": "正在分析角色",
               "reanalyze": "正在分析角色", "prompt": "正在理解需求"}
 PARAM_STATE = {"pending": ("尚未套用", "#ffb74d"), "processing": ("處理中", "#c9d1de"), "applied": ("已套用", "#8fd18f"),
-               "failed": ("失敗", "#ff8a80")}
+               "failed": ("失敗", "#ff8a80"), "cancelled": ("已取消", "#9a9a9a")}
 STATUS_TEXT = {"ok": "成功", "PASS": "成功", "unchanged": "成功（沒有變更）", "FAIL": "失敗", "BLOCKED": "無法執行",
                "needs_input": "需要補資料", "cancelled": "已取消", "warning": "完成，但有提醒"}
 
@@ -366,6 +366,7 @@ class ProviderDialog(QtWidgets.QDialog):
         lay.addLayout(row)
         self.labelSaveError = _label("", "labelError", wrap=True)
         lay.addWidget(self.labelSaveError)
+        self.editModel.textChanged.connect(lambda _t: self.labelSaveError.clear())
         box = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel)
         box.button(QtWidgets.QDialogButtonBox.Save).setText("儲存")
         box.button(QtWidgets.QDialogButtonBox.Cancel).setText("取消")
@@ -406,8 +407,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.agent_info = None  # detect() 的結果；None＝還在偵測
         self.ai = service.provider_settings()
         self.params = {}  # 已套用的值 {motion: {name: value}}（Viewer 目前顯示的那一版）
-        self.pending = {}  # (motion, name) -> value：滑桿改了但還沒套用的值，只在記憶體
-        self.param_state = {}  # (motion, name) -> pending／processing／applied／failed
+        self.pending = {}  # (motion, name) -> value：滑桿改了但還沒送出的值，只在記憶體
+        self.inflight = {}  # (motion, name) -> value：正在套用的這一批（處理中，不算尚未套用、不能放棄）
+        self.param_state = {}  # (motion, name) -> pending／processing／applied／failed／cancelled
         self.followup = False  # 自動同步：工作進行中又到時間，結束後只再跑一次（用最新的值）
         self._retry = None  # 上一個失敗工作的 (kind, fn, after)，給「重試」
         self._t0 = time.time()
@@ -788,6 +790,7 @@ class MainWindow(QtWidgets.QMainWindow):
         info = info or {}
         if info.get("workdir") != self.workdir:  # 換專案：上一個專案沒套用的修改不帶過來
             self.pending.clear()
+            self.inflight.clear()
             self.param_state.clear()
             self._retry = None
             self.btnRetry.hide()
@@ -831,13 +834,16 @@ class MainWindow(QtWidgets.QMainWindow):
     def _refresh_stages(self, stages=None):
         if stages is None:
             stages = service.stages(self.workdir) if self.workdir else {}
-        for key, (mark, state) in self.stage_marks.items():
-            done = bool(stages.get(key))
-            mark.setText("✔" if done else "○")
-            mark.setStyleSheet(f"color:{'#8fd18f' if done else '#8a8a8a'};")
-            state.setText("已完成" if done else "未完成")
-            state.setStyleSheet(f"color:{'#8fd18f' if done else '#9a9a9a'};")
+        for key in self.stage_marks:
+            self._mark_stage(key, bool(stages.get(key)))
         self._update_enabled()
+
+    def _mark_stage(self, key, done):
+        mark, state = self.stage_marks[key]
+        mark.setText("✔" if done else "○")
+        mark.setStyleSheet(f"color:{'#8fd18f' if done else '#8a8a8a'};")
+        state.setText("已完成" if done else "未完成")
+        state.setStyleSheet(f"color:{'#8fd18f' if done else '#9a9a9a'};")
 
     def _refresh_preview(self):
         if not self.workdir:
@@ -864,11 +870,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.labelReload.setText("Viewer 會自動更新" if running else "")
 
     def _load_params(self):
-        """滑桿顯示＝已套用的值，再蓋上尚未套用的值。"""
+        """滑桿顯示＝已套用（或正在套用）的值，再蓋上尚未套用的值。"""
         motion = self.comboAnim.currentData()
-        values = self.params.get(motion, {})
         for key, s in self.sliders.items():
-            v = self.pending.get((motion, key), values.get(key, service.PARAMS[key]["default"]))
+            v = self.pending.get((motion, key), self._base(motion, key))
             s.blockSignals(True)
             s.setValue(round(v * 100))
             s.blockSignals(False)
@@ -885,6 +890,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.labelSpeedNote.setVisible(bool(note))
 
     # ---------- 參數：滑桿只改暫存值；套用時一次寫入、一次同步 ----------
+    def _base(self, motion, key):
+        """滑桿比較的基準：正在套用的值，否則已套用的值。"""
+        return self.inflight.get((motion, key), self.params.get(motion, {}).get(key, service.PARAMS[key]["default"]))
+
     def _on_slider(self, key, v):
         self.value_labels[key].setText(f"{v}%")
         if key == "speed":
@@ -892,9 +901,9 @@ class MainWindow(QtWidgets.QMainWindow):
         motion = self.comboAnim.currentData()
         if self.workdir is None or motion is None:
             return
-        if abs(v / 100 - self.params.get(motion, {}).get(key, service.PARAMS[key]["default"])) < 1e-6:
+        if abs(v / 100 - self._base(motion, key)) < 1e-6:
             self.pending.pop((motion, key), None)
-            self.param_state.pop((motion, key), None)
+            self._settle((motion, key))
         else:
             self.pending[(motion, key)] = v / 100
             self.param_state[(motion, key)] = "pending"
@@ -933,13 +942,20 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.apply_pending()
 
+    def _settle(self, key):
+        """沒有尚未套用的值了：正在套用的顯示處理中，其餘不標狀態。"""
+        if key in self.inflight:
+            self.param_state[key] = "processing"
+        else:
+            self.param_state.pop(key, None)
+
     def discard_pending(self):
+        """只放棄還沒送出的修改；正在套用的這一批不受影響。"""
         self.debounce.stop()
         self.followup = False
-        for key in self.pending:
-            if self.param_state.get(key) in ("pending", "failed"):
-                self.param_state.pop(key)
-        self.pending.clear()
+        for key in list(self.pending):
+            self.pending.pop(key)
+            self._settle(key)
         self._load_params()
 
     def reset_defaults(self):
@@ -950,7 +966,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self.pending or self.workdir is None or self.job is not None:
             return
         self.debounce.stop()
-        batch = dict(self.pending)
+        batch, self.inflight = dict(self.pending), dict(self.pending)
+        self.pending.clear()
         changes = {}
         for (motion, key), v in batch.items():  # 預設值＝移除覆寫
             changes.setdefault(motion, {})[key] = None if abs(v - service.PARAMS[key]["default"]) < 1e-6 else v
@@ -963,18 +980,26 @@ class MainWindow(QtWidgets.QMainWindow):
         self._show_param_states()
 
     def _after_apply(self, result, batch):
-        """成功：這批變成已套用（同步中又改過的維持尚未套用）。失敗：暫存值保留可重試，已套用的值依 service 還原後的參數。"""
-        ok = _ok(result)
+        """service 回的 params 是操作後的參數：這批值已寫進去＝已套用（缺 Viewer 時也是）。取消：滑桿回到還原後的值。
+        失敗：這批值放回尚未套用，可以重試。處理中又改過的維持尚未套用。"""
+        self.inflight = {}
         if "params" in result:
             self.params = result["params"]
-        elif ok:
+        elif _ok(result):
             for (motion, key), v in batch.items():
                 self.params.setdefault(motion, {})[key] = v
-        for key, v in batch.items():
-            same = key in self.pending and abs(self.pending[key] - v) < 1e-6
-            if ok and same:
-                self.pending.pop(key)
-            self.param_state[key] = ("applied" if ok else "failed") if same or key not in self.pending else "pending"
+        cancelled = result.get("status") == "cancelled"
+        for (motion, key), v in batch.items():
+            now = self.params.get(motion, {}).get(key, service.PARAMS[key]["default"])
+            if (motion, key) in self.pending:  # 處理中又改過：已經是現在的值就不算尚未套用
+                if abs(self.pending[(motion, key)] - now) < 1e-6:
+                    self.pending.pop((motion, key))
+                    self.param_state.pop((motion, key), None)
+                continue
+            applied = abs(now - v) < 1e-6
+            if not applied and not cancelled:
+                self.pending[(motion, key)] = v  # 保留可重試
+            self.param_state[(motion, key)] = "applied" if applied else "cancelled" if cancelled else "failed"
         self._load_params()
 
     def apply_now(self):
@@ -1055,6 +1080,8 @@ class MainWindow(QtWidgets.QMainWindow):
         done = [s for s in service.STAGES
                 if (wd / service.OUTPUTS[s]).exists() and (wd / service.OUTPUTS[s]).stat().st_mtime >= self._t0 - 1]
         current = next((s for s in service.STAGES if s not in done), None)
+        for key in self.stage_marks.keys() & set(done):
+            self._mark_stage(key, True)
         self.labelStatus.setText(f"{STAGE_PLAIN[current]}（第 {len(done) + 1}/{len(service.STAGES)} 步）" if current
                                  else STAGE_PLAIN["viewer"])
         self.progress.setRange(0, 100)
@@ -1237,7 +1264,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _after_export(self, result):
         path = result.get("path")
-        if _ok(result) and path and self._ask("匯出完成", f"角色資產已匯出到：\n{path}", "開啟資料夾", "關閉"):
+        note = f"\n\n{result['note']}" if result.get("note") else ""
+        if _ok(result) and path and self._ask("匯出完成", f"角色資產已匯出到：\n{path}{note}", "開啟資料夾", "關閉"):
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
 
     def replace_part(self):

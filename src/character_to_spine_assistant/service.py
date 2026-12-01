@@ -36,6 +36,8 @@ PARAMS = {"energy": {"label": "動作幅度", "min": 0.0, "max": 2.5, "default":
           "body": {"label": "身體彈性", "min": 0.0, "max": 2.5, "default": 1.0},
           "speed": {"label": "動畫速度", "min": 0.5, "max": 2.0, "default": 1.0}}
 BUSY = "這個專案正在執行另一個工作"
+NO_TOOLS = "這台電腦缺少可用的 Java 或 Skeleton Viewer"
+TOOLS_NEXT = "到「環境設定」按「下載並安裝 Viewer／Java」，裝好後再按「開啟 Viewer」"
 HISTORY = "assistant_history.json"  # 每個 Viewer 發佈版本對應的 motion_overrides（還原時參數跟著回去）
 # 與 install.ps1 相同的釘選值
 VIEWER_URL = "https://esotericsoftware.com/files/sv/skeletonViewer-3.8.99.jar"
@@ -59,7 +61,7 @@ def _safe(fn):
     def wrap(*a, **k):
         try:
             return fn(*a, **k)
-        except _Busy as e:
+        except (_Busy, ProjectBusy) as e:  # ProjectBusy：Viewer 同步鎖（spine/.viewer.lock）被占用
             return {"status": "BLOCKED", "message": str(e) or BUSY, "next": "等目前的工作完成後再試"}
         except NeedsInput as e:
             return {"status": "needs_input", "message": str(e), "next": "依訊息補上資料後再執行"}
@@ -469,9 +471,9 @@ def _result(steps, ok_msg):
     st = v.get("status", "ok")
     if st in ("PASS", "unchanged", "ok"):
         return {"status": "ok", "message": ok_msg, "steps": steps}
-    if st == "BLOCKED":  # export 已把新結果寫進 spine/：匯出拿到的與目前參數一致，只是 Viewer 沒更新
-        return {"status": "BLOCKED", "message": f"已重算並輸出，但 Viewer 沒有更新：{v.get('detail', '')}",
-                "next": "到「環境」頁安裝或指定 Skeleton Viewer 與 Java 後再試", "steps": steps}
+    if st == "BLOCKED":  # export 已把新結果寫進 spine/（同步只是沒有發佈、沒存 history）：匯出拿到的與目前參數一致，只是 Viewer 沒更新
+        return {"status": "BLOCKED", "message": f"{ok_msg}，輸出的 Spine 檔已更新；但{NO_TOOLS}，Viewer 沒有更新",
+                "next": TOOLS_NEXT, "steps": steps}
     return {"status": "FAIL", "message": f"Viewer 同步失敗：{v.get('detail', st)}", "next": "按「品質檢查」查看原因；Viewer 仍顯示上一版",
             "steps": steps}
 
@@ -510,9 +512,9 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
                 if engine != "auto":
                     raise
                 # 核心 auto 遇到記憶體不足刻意不退回（不把暫時狀況當成做完）；Assistant 改用基本引擎並在訊息說明
-                note = f"（See-through 無法使用：{str(e)[:40]}…；這次使用基本拆圖引擎）"
+                note = "（電腦記憶體不足，這次使用基本拆圖引擎）"
                 if progress:
-                    progress("analyze", 0.0, "See-through 記憶體不足，這次使用基本拆圖引擎")
+                    progress("analyze", 0.0, f"See-through 記憶體不足（{e}），這次使用基本拆圖引擎")
                 r = run("legacy")
         except _Cancelled as e:
             failed = _rollback(wd, snap)
@@ -537,13 +539,15 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
     if r["status"] == "PASS":
         return {**r, "message": "生成完成，驗收全部通過" + note}
     vr = load_json(wd / "validation_report.json") if (wd / "validation_report.json").exists() else {}
-    issues = [f"{c['check']}：{c['status']}" + (f"（{str(c.get('detail'))[:80]}）" if c.get("detail") else "")
-              for c in vr.get("checks", []) if c.get("status") in ("FAIL", "BLOCKED")]
+    bad = [c for c in vr.get("checks", []) if c.get("status") in ("FAIL", "BLOCKED")]
+    raw = "；".join(f"{c['check']}：{c['status']}" + (f"（{c['detail']}）" if c.get("detail") else "") for c in bad)
+    problems = "、".join(dict.fromkeys(e["problem"] for e in explain_checks([{**c, "name": c["check"]} for c in bad])))
     if (wd / "spine" / "character.json").exists():
-        return {**r, "message": "已產生可預覽的結果，但驗收有未通過／受限項目：" + ("；".join(issues) or r["status"]) + note,
-                "next": "按「品質檢查」查看逐項結果"}
-    return {**r, "status": "FAIL", "message": "生成失敗：" + ("；".join(issues) or str(r.get("message", r["status"]))) + note,
-            "next": "按「品質檢查」查看原因"}
+        issue = f"有 {len(bad)} 項檢查沒有通過或無法執行：{problems}" if bad else "驗收沒有完成"
+        return {**r, "status": "warning", "message": f"角色已生成，但{issue}{note}", "next": "按「品質檢查」查看逐項結果",
+                "detail": raw}
+    return {**r, "status": "FAIL", "message": "生成失敗：" + (problems or str(r.get("message", r["status"]))) + note,
+            "next": "按「品質檢查」查看原因", "detail": raw}
 
 
 def apply_params(workdir, progress=None, cancelled=None, no_cache=False, changes=None):
@@ -556,8 +560,8 @@ def apply_params(workdir, progress=None, cancelled=None, no_cache=False, changes
     r = _apply_params(workdir, progress, cancelled, no_cache, changes)
     if r["status"] == "FAIL" and "steps" not in r:  # 重算本身失敗（實測：Happy 速度 200% 時 3.8 曲線無法表示某段位移）
         r["next"] = "這組參數目前做不出來：把剛調整的滑桿調小一點，或按滑桿旁的「還原」。Viewer 仍顯示上一版"
-    if r["status"] in ("FAIL", "cancelled") and Path(workdir).is_dir():
-        r["params"] = get_params(workdir)  # UI 依此把滑桿同步回還原後的值
+    if Path(workdir).is_dir():
+        r["params"] = get_params(workdir)  # 操作後（失敗或取消時是還原後）的參數：UI 依此判斷這批值是否已寫入、把滑桿移回
     return r
 
 
@@ -699,7 +703,10 @@ def export_assets(workdir, dest):
     if not (wd / "spine" / "character.json").exists():
         return {"status": "FAIL", "message": "還沒有輸出", "next": "先執行一鍵生成"}
     r = deliver(wd, Path(dest) / wd.name)  # 與 c2s export --to、c2s run 同一個交付匯出
-    return {"status": "ok", "message": f"已匯出到 {r['path']}", "path": r["path"], "files": r["files"]}
+    kept = r.get("kept") or []  # 交付資料夾裡美術自己放、沒被動的檔案（較舊的核心沒有這個鍵）
+    note = r.get("message") or (f"資料夾裡原本就有、不是交付產生的 {len(kept)} 個檔案沒有動：{'、'.join(kept)}" if kept else "")
+    return {"status": "ok", "message": f"已匯出到 {r['path']}" + (f"；{note}" if note else ""), "path": r["path"],
+            "files": r["files"], "kept": kept, "note": note}
 
 
 # ---------- Viewer ----------
@@ -709,8 +716,9 @@ def viewer_open(workdir):
     """開啟時會發佈 spine/、寫 Viewer 與參數紀錄：拿專案鎖，CLI／Agent 正在更新時不會發佈一半的輸出。"""
     with _lock(Path(workdir)):
         r = _open_viewer(Path(workdir))
-    return {**r, "message": r.get("detail") or ("Viewer 已開啟" if r["status"] == "PASS" else r["status"]),
-            **({"next": "到「環境」頁安裝 Skeleton Viewer 與 Java"} if r["status"] == "BLOCKED" else {})}
+    if r["status"] == "BLOCKED":  # 缺 Java／Viewer（核心的安裝指令留在 detail，進階紀錄看得到）
+        return {**r, "message": f"{NO_TOOLS}，無法開啟 Viewer", "next": TOOLS_NEXT}
+    return {**r, "message": r.get("detail") or ("Viewer 已開啟" if r["status"] == "PASS" else r["status"])}
 
 
 @_safe
@@ -763,9 +771,14 @@ APP_FIX = {"Java": "按「下載並安裝 Viewer／Java」，或按「指定既�
            "See-through": "不需處理：使用原有拆補圖引擎", "本機補圖模型": "不需處理：露出圈補圖跳過這個來源"}
 
 
+# doctor 的說明是給 CLI 用的，缺 Viewer 時整句都在講 c2s 指令：Assistant 換成白話
+APP_DETAIL = {"Skeleton Viewer": "找不到 Skeleton Viewer（播放動畫預覽的程式）：無法開啟預覽（仍會輸出 Spine 檔）"}
+
+
 def environment(out_root=None):
     _apply_tools()
-    checks = [{**c, "fix": APP_FIX.get(c["name"], "請先安裝並登入 Claude Code，再回到這裡按「重新檢查」") if c.get("fix") else ""}
+    checks = [{**c, "fix": APP_FIX.get(c["name"], "請先安裝並登入 Claude Code，再回到這裡按「重新檢查」") if c.get("fix") else "",
+               **({"detail": APP_DETAIL[c["name"]]} if c.get("status") == "BLOCKED" and c.get("name") in APP_DETAIL else {})}
               for c in doctor()]
     root = Path(out_root or _output_root()).resolve()
     try:
@@ -969,15 +982,25 @@ CHECK_TEXT = {
 PART_WORDS = {"head": "頭", "hair": "頭髮", "bang": "瀏海", "face": "臉", "eye": "眼睛", "ear": "耳朵", "neck": "脖子",
               "body": "身體", "torso": "身體", "chest": "胸口", "arm": "手臂", "hand": "手", "leg": "腿", "foot": "腳",
               "shoe": "鞋子", "hat": "帽子", "tail": "尾巴", "wing": "翅膀", "skirt": "裙子", "coat": "外套",
-              "cape": "披風", "weapon": "武器", "staff": "法杖", "shadow": "影子"}
+              "cape": "披風", "weapon": "武器", "staff": "法杖", "shadow": "影子", "card": "卡片", "petals": "花瓣",
+              "loose_petals": "飄落的花瓣"}
 _PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\)[^\s：；，。（）「」'\"]*")  # shortcut: 路徑含空白時只截到空白前；遇到再改
 _EXC = re.compile(r"\b(?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception)\b:?\s*")
+# 主畫面不放的工程資訊：命令列指令、安裝腳本、環境變數（C2S_…）、行程編號、鎖檔、Traceback、原始量測值（=0.1977、t=1.08s）
+_TECH = re.compile(r"(?i:c2s)|\.ps1|PID|\.lock|Traceback|=\s*-?\d*\.\d")
+_BUSY_RAW = re.compile(r"[^；。，]*正被另一個程序使用（([^）]*)）[^；。]*")  # 核心 exclusive() 的 ProjectBusy 訊息
+
+
+def _busy(m):
+    who = m.group(1)  # 鎖檔內容：「PID 1234：c2s update」「PID 1234：Assistant」或只有 PID
+    kind = "（另一個 Assistant 視窗）" if "Assistant" in who else "（命令列或 AI Agent 的工作）" if "c2s" in who else ""
+    return f"另一個程式正在處理這個角色{kind}，請等它完成後再試"
 
 
 def part_label(name):
     """arm_l → 左手臂（arm_l）；認不出來的部件名稱原樣回傳。"""
     words = name.lower().split("_")
-    base = next((PART_WORDS[w] for w in words if w in PART_WORDS), None)
+    base = next((PART_WORDS[w] for w in (name.lower(), *words) if w in PART_WORDS), None)  # 整個名稱優先（loose_petals）
     side = {"l": "左", "r": "右"}.get(words[-1], "") if len(words) > 1 else ""
     return f"{side}{base}（{name}）" if base else name
 
@@ -987,10 +1010,11 @@ def _code(code):
 
 
 def plain(text):
-    """主畫面的最後一道防線：去掉含命令列指令或 Traceback 的子句，路徑只留檔名，去掉例外名稱，檢查代號換成白話。"""
-    clauses = re.split(r"(?<=[；。，\n])", str(text or ""))
-    text = "".join(c for c in clauses if "c2s " not in c and "Traceback" not in c).rstrip("；，、 \n")
-    text = _PATH.sub(lambda m: Path(m.group(0).rstrip("\\/")).name or m.group(0), text)
+    """主畫面的最後一道防線：專案被占用換成白話，路徑只留檔名，去掉含工程資訊（_TECH）的子句與例外名稱，檢查代號換成白話。"""
+    text = _BUSY_RAW.sub(_busy, str(text or ""))
+    text = _PATH.sub(lambda m: Path(m.group(0).rstrip("\\/")).name or m.group(0), text)  # 先縮路徑：路徑裡的字不連帶刪掉子句
+    clauses = re.split(r"(?<=[；。，\n])", text)
+    text = "".join(c for c in clauses if not _TECH.search(c)).rstrip("；，、 \n")
     text = _EXC.sub("", text)
     for code, (_where, problem, _do) in CHECK_TEXT.items():
         text = _code(code).sub(problem, text)
