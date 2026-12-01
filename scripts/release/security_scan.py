@@ -144,8 +144,12 @@ def main(argv):
     calls = scan_lines([f for f in files if f.parts[len(ROOT.parts)] in ("src", "scripts", "tools", "packaging")],
                        DANGEROUS, only_py=True)
     audit = pip_audit(tool, outdir)
+    rules = machine_rules()
     for name, lines in (("secrets.txt", secrets), ("dangerous_calls.txt", calls), ("pip_audit.txt", audit)):
-        (outdir / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        text = "\n".join(lines) + "\n"
+        for rx, place in rules:  # 報告本身也會被交付：命中的路徑同樣遮蔽
+            text = rx.sub(place, text)
+        (outdir / name).write_text(text, encoding="utf-8")
     print(f"版控檔案 {len(files)} 個；秘密與路徑 {len(secrets)} 筆；危險呼叫 {len(calls)} 筆；pip-audit：{audit[0]}")
     return 1 if secrets or calls or not audit[0].endswith(" 0") else 0
 
