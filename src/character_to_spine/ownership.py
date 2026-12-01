@@ -277,7 +277,7 @@ def build(rgba, parts, hints, layer_sets):
     ring_k = np.ones((3, 3), np.uint8)
     # 背層（後髮）的圖層在臉後面畫的是深色，和臉上的深色妝（眼眶、鼻、嘴）同色：上面只憑顏色相符就把它們改判給背層，
     # 頭的圖層上開洞。顏色之外的證據都說是前面的部件：多邊形、它自己的圖層蓋著這裡、而且這一塊被它確定的像素圍住
-    # （背層不會從不透明的頭中間露出來）。髮際線那種一側連著背層的不算圍住，仍歸背層
+    # 整圈圍住（背層不會從不透明的頭中間露出來）。有一點連著背層或別的部件就不算（臉旁、髮際線的頭髮），仍歸背層
     behind = back_layers(order)
     for qi, n in enumerate(names):
         if n not in behind:
@@ -289,7 +289,7 @@ def build(rgba, parts, hints, layer_sets):
                 y0, x0, y1, x1 = max(0, y - 1), max(0, x - 1), y + bh + 1, x + bw + 1
                 blob = lab[y0:y1, x0:x1] == c
                 ring = cv2.dilate(blob.astype(np.uint8), ring_k).astype(bool) & ~blob
-                if (owner[y0:y1, x0:x1][ring] == j).mean() >= HOLE_RING:
+                if ring.any() and (owner[y0:y1, x0:x1][ring] == j).all():
                     owner[y0:y1, x0:x1][blob] = j
                     conf[y0:y1, x0:x1][blob] = CONF_COVER
                     moved[y0:y1, x0:x1][blob] = False
