@@ -512,9 +512,9 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
                 if engine != "auto":
                     raise
                 # 核心 auto 遇到記憶體不足刻意不退回（不把暫時狀況當成做完）；Assistant 改用基本引擎並在訊息說明
-                note = f"（See-through 無法使用：{str(e)[:40]}…；這次使用基本拆圖引擎）"
+                note = "（電腦記憶體不足，這次使用基本拆圖引擎）"
                 if progress:
-                    progress("analyze", 0.0, "See-through 記憶體不足，這次使用基本拆圖引擎")
+                    progress("analyze", 0.0, f"See-through 記憶體不足（{e}），這次使用基本拆圖引擎")
                 r = run("legacy")
         except _Cancelled as e:
             failed = _rollback(wd, snap)
@@ -539,13 +539,15 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
     if r["status"] == "PASS":
         return {**r, "message": "生成完成，驗收全部通過" + note}
     vr = load_json(wd / "validation_report.json") if (wd / "validation_report.json").exists() else {}
-    issues = [f"{c['check']}：{c['status']}" + (f"（{str(c.get('detail'))[:80]}）" if c.get("detail") else "")
-              for c in vr.get("checks", []) if c.get("status") in ("FAIL", "BLOCKED")]
+    bad = [c for c in vr.get("checks", []) if c.get("status") in ("FAIL", "BLOCKED")]
+    raw = "；".join(f"{c['check']}：{c['status']}" + (f"（{c['detail']}）" if c.get("detail") else "") for c in bad)
+    problems = "、".join(dict.fromkeys(e["problem"] for e in explain_checks([{**c, "name": c["check"]} for c in bad])))
     if (wd / "spine" / "character.json").exists():
-        return {**r, "message": "已產生可預覽的結果，但驗收有未通過／受限項目：" + ("；".join(issues) or r["status"]) + note,
-                "next": "按「品質檢查」查看逐項結果"}
-    return {**r, "status": "FAIL", "message": "生成失敗：" + ("；".join(issues) or str(r.get("message", r["status"]))) + note,
-            "next": "按「品質檢查」查看原因"}
+        issue = f"有 {len(bad)} 項檢查沒有通過或無法執行：{problems}" if bad else "驗收沒有完成"
+        return {**r, "status": "warning", "message": f"角色已生成，但{issue}{note}", "next": "按「品質檢查」查看逐項結果",
+                "detail": raw}
+    return {**r, "status": "FAIL", "message": "生成失敗：" + (problems or str(r.get("message", r["status"]))) + note,
+            "next": "按「品質檢查」查看原因", "detail": raw}
 
 
 def apply_params(workdir, progress=None, cancelled=None, no_cache=False, changes=None):

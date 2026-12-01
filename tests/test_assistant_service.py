@@ -383,7 +383,9 @@ def test_generate_message_distinguishes_limited_result(monkeypatch, tmp_path):
     (wd / "spine" / "character.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(service.pipeline, "run", lambda *a, **k: {"status": "BLOCKED", "steps": {}})
     r = service.generate(wd, image=img, viewer=False)
-    assert "生成完成" not in r["message"] and "可預覽" in r["message"] and "spine_import" in r["message"], r
+    assert r["status"] == "warning" and r["next"] == "按「品質檢查」查看逐項結果", r
+    assert "角色已生成" in r["message"] and "Spine 無法自動匯入" in r["message"] and "spine_import" not in r["message"], r
+    assert "spine_import：BLOCKED（試用版）" in r["detail"]  # 原始項目進進階紀錄
 
 
 def test_speed_note_uses_validator_minimum(workcopy):

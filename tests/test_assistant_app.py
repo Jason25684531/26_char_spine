@@ -565,6 +565,17 @@ def test_busy_project_says_who_in_plain_words(win, monkeypatch, tmp_path):
     assert viewer["status"] == "BLOCKED" and "另一個程式正在處理這個角色" in win.labelError.text()
 
 
+def test_generate_with_unmet_checks_says_generated_and_what_to_press(win, monkeypatch, tmp_path):
+    failed, generated = _service_results(monkeypatch, tmp_path)[5:7]
+    win._show_result(generated)
+    assert win.labelResult.text() == "完成，但有提醒"
+    text = win.labelError.text()
+    assert "角色已生成" in text and "部件交界處有細縫" in text and "按「品質檢查」查看逐項結果" in text, text
+    assert "記憶體不足" in text and "MB" not in text
+    win._show_result(failed)
+    assert win.labelResult.text() == "失敗" and "生成失敗" in win.labelError.text()
+
+
 def test_check_suggestions_point_at_buttons_that_exist(win):
     names = {b.text() for b in win.findChildren(QtWidgets.QAbstractButton)} | {s["label"] for s in service.PARAMS.values()}
     names |= {"環境設定"}  # 頂端工具列
