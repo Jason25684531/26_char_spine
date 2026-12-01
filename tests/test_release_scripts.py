@@ -507,3 +507,9 @@ def test_v152_reads_the_manifest_written_by_build_assistant(tmp_path, monkeypatc
     m = asm._manifest()
     assert m["setup"] == {"file": "build/S.exe", "sha256": "x"} and m["portable"]["file"] == "build/P.zip"
     assert m["skill"] == {"file": "build/skill/character-to-spine"} and m["commit"] == "c" * 40
+
+
+def test_v152_poc_scan_ignores_third_party_build_paths_in_binaries(tmp_path):
+    """第三方 DLL 內建它自己建置機的路徑與 PEM 標頭字串，不是我們的開發機路徑或私鑰。"""
+    (tmp_path / "Qt6Core.dll").write_bytes(b"\x00C:\\Users\\qt\\work\\qt\\x\x00-----BEGIN PRIVATE KEY-----\x00")
+    assert assemble_v152.poc_scan(tmp_path) == []

@@ -25,6 +25,7 @@ import zipfile
 from pathlib import Path
 
 import assemble_v151 as v151
+from audit_package import PEM, _machine_markers
 
 ROOT = v151.ROOT
 OUT = ROOT / "output" / "v1.5.2"
@@ -39,7 +40,6 @@ RESOLVED = {"fixed", "verified", "closed"}
 INTERVIEW = set(v151.GROUPS["Interview"])
 INTERNAL = re.compile(r"ACCEPTANCE_REPORT|RELEASE_GATE|gates\.json|findings\.json|code_review|ponytail_review|openspec_|crosscheck|SECURITY_",
                       re.I)
-PEM = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
 DEV_PATH = re.compile(rb"[A-Za-z]:[\\/]+(?:Users|Project)[\\/]+[A-Za-z0-9_.-]")
 
 
@@ -123,6 +123,7 @@ def checks(commit, build):
 def poc_scan(folder):
     """PoC 不得含：專有核心 .py、wheel、面試素材、內部報告、私鑰、開發機路徑。回傳 [{path, why}]。"""
     home = Path.home().name.encode()
+    machine = _machine_markers()[0]
     hits = []
     for f in sorted(p for p in Path(folder).rglob("*") if p.is_file()):
         rel = f.relative_to(folder)
@@ -132,8 +133,10 @@ def poc_scan(folder):
                else "內部報告" if INTERNAL.search(f.name) else "")
         if not why:
             data = f.read_bytes()
-            # shortcut: 使用者名稱只在文字檔比對（短名稱在二進位檔誤判多）；要更嚴時改用 audit_package 的機器標記
-            why = ("私鑰樣式" if PEM.search(data) else "開發機路徑" if DEV_PATH.search(data)
+            # 二進位檔只比對這台建置機的標記：Qt 等第三方 DLL 內建它們自己 CI 的路徑，通用樣式會誤中（實測 26 個檔）
+            text = f.suffix.lower() in v151.TEXT
+            why = ("私鑰樣式" if PEM.search(data)
+                   else "開發機路徑" if (DEV_PATH.search(data) if text else any(m.search(data) for m in machine))
                    else "使用者名稱" if f.suffix.lower() in v151.TEXT and home and home in data else "")
         if why:
             hits.append({"path": rel.as_posix(), "why": why})
@@ -181,6 +184,8 @@ def assemble(commit, characters, audit=None):
     v151.source(commit, dm / "Source")
     v151.put(dm / "Source" / "openspec", dm / "OpenSpec")
     v151.put(OUT / "build", dm / "Build")
+    for z in (dm / "Build").glob("*.zip"):  # 可攜版已解開放在 APP 底下；交付資料夾不放壓縮包
+        z.unlink()
     v151.put(ROOT / "output" / "test_runs" / f"v1.5.2_release_{commit[:7]}.json", dm / "Tests" / f"v1.5.2_release_{commit[:7]}.json")
     v151.put(ACC / "security", dm / "Security-Reports")
     for p in sorted(ACC.iterdir()) if ACC.is_dir() else []:
