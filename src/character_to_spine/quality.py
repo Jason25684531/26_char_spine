@@ -24,7 +24,7 @@ from PIL import Image, ImageDraw
 
 from . import cleanliness, load_json, save_json
 from .animation_builder import build_animations, duration
-from .exposure import MAX_SIDE, UNCOVERED_MAX, allowed_transparency, drafts, expose, rings, scope_fingerprint
+from .exposure import MAX_SIDE, UNCOVERED_MAX, _grow, allowed_transparency, drafts, expose, rings, scope_fingerprint
 from .image_processor import write_reports
 from .preview import framing, image_to_canvas, render, slot_frames, world_matrices
 from .rig_builder import NON_BODY, PRESETS
@@ -498,12 +498,134 @@ def _uncovered(wd, meta, entries, skel, names):
     return out
 
 
-def check(workdir, parts=None, motions=None, frames=None):
+# 純度（final-consolidation 設計 D5）：每個不透明像素由各來源分別投票（校準見 docs/acceptance/v1.5.1_final/art/purity_calibration.md）
+PURITY_COLOR = 24  # 圖層與原圖每個色版的差都在這以內＝「與原圖該位置幾乎相同」（複製來的像素）
+PURITY_EDGE = 2  # 自己看得見的範圍外這幾 px 不投票：反鋸齒與切圖時的邊緣像素
+SEETHROUGH_EDGE = 3  # See-through 候選的輪廓與原圖差幾 px 是常態：自己的候選先放寬這麼多
+PURITY_MIN_PX = 30  # 一個部件、一種缺陷、一個來源部件合計少於這麼多像素不報
+PURITY_KINDS = ("foreign", "overfill", "review")
+BLOCKING = ("uncovered", *PURITY_KINDS)  # 有這些缺陷的圖層不得發布
+
+
+def _png(path, mode=None):
+    return np.array(Image.open(path).convert(mode) if mode else Image.open(path)) if Path(path).exists() else None
+
+
+def _on_canvas(arr, e, shape):
+    """圖層座標的陣列放到原圖畫面上（超出畫面的部分丟掉）。"""
+    h, w = shape
+    out = np.zeros((h, w) + arr.shape[2:], arr.dtype)
+    y, x = e["y"], e["x"]
+    y0, x0, y1, x1 = max(0, y), max(0, x), min(h, y + arr.shape[0]), min(w, x + arr.shape[1])
+    if y1 > y0 and x1 > x0:
+        out[y0:y1, x0:x1] = arr[y0 - y:y1 - y, x0 - x:x1 - x]
+    return out
+
+
+def _seethrough_masks(wd, meta, name):
+    """這個部件每一張 See-through 候選的不透明範圍（原圖畫面座標）。沒有候選時是空清單。"""
+    from .analyzer import ALPHA_MIN
+    log = ((meta.get("seethrough") or {}).get("parts") or {}).get(name) or {}
+    paths = dict.fromkeys(wd / "seethrough_candidates" / f"{name}_{a['strategy']}_seed{a['seed']}.png" for a in log.get("attempts", []))
+    return [_png(p, "RGBA")[..., 3] > ALPHA_MIN for p in paths if p.exists()]
+
+
+def target_outline(wd, entry, quality, visible, repair):
+    """補圖可以出現的範圍（原圖畫面座標）。Standard：原圖看得見的範圍＋動畫露出圈；人工替換圖不裁露出圈（exposure.expose），
+    以整個被遮範圍為準。High：看得見的範圍＋完整部件輪廓 masks/<部件>.outline.png（高品質模式寫出；沒有時退回被遮範圍）。"""
+    masks = Path(wd) / "masks"
+    extra = _png(masks / f"{entry['name']}.outline.png") if quality == "high" else None
+    if extra is None and quality != "high" and entry.get("status") != "replaced":
+        extra = _png(masks / f"{entry['name']}.exposed.png")
+    return visible | (repair if extra is None else extra > 0)
+
+
+def purity(workdir, parts=None, quality=None):
+    """圖層純度（設計 D5），唯讀。回傳 defects：
+    - foreign：圖層裡有別的部件的像素。來源各自投票：ownership（歸屬圖說那裡是別的部件，且顏色與原圖幾乎相同）、
+      seethrough（自己的 See-through 候選說不是自己、別的部件的候選說是它）、fill_range（不是自己原圖的像素，落在別的部件
+      看得見的範圍，又不在自己的補圖範圍內：與顏色無關）。兩個以上來源、或 fill_range 單獨成立，或單一來源且沒有來源反對＝foreign。
+    - review：只有一個來源判污染，且另一個來源說乾淨（against：ownership＝歸屬圖說是自己、seethrough＝自己的候選在那裡、
+      occlusion＝被前方部件擋住的合法補圖）。待複核，部件不得通過。
+    - overfill：不是自己原圖的像素落在目標輪廓（target_outline）外，或蓋到後方部件看得見的範圍。
+    每筆：kind、part、from（來源部件；越界到背景時為 None）、basis（判定依據）、px、bbox（原圖像素 [x, y, 寬, 高]）。
+    沒有歸屬圖（masks/<部件>.visible.png）的部件無從判定，不檢查。quality：standard／high，None＝metadata 記錄的模式。"""
+    from .analyzer import ALPHA_MIN
+    wd = Path(workdir)
+    meta = load_json(wd / "metadata.json")
+    quality = quality or meta.get("quality", "standard")
+    entries = {e["name"]: e for e in meta["parts"] if "file" in e and (wd / e["file"]).exists()}
+    src = _png(wd / "source_rgba.png", "RGBA")
+    shape = src.shape[:2]
+    vis = {n: m > 0 for n in entries if (m := _png(wd / "masks" / f"{n}.visible.png")) is not None}
+    if not vis:
+        return []
+    order = sorted(vis, key=lambda n: entries[n]["z"])
+    owner = np.full(shape, -1, np.int16)  # 原圖每個像素看得見的是哪個部件（order 的索引）
+    for i, n in enumerate(order):
+        owner[vis[n]] = i
+    z = np.array([entries[n]["z"] for n in order] + [0])
+    st = {n: _seethrough_masks(wd, meta, n) for n in order}
+    has_st = np.array([bool(st[n]) for n in order] + [False])
+    st_owner = np.full(shape, -1, np.int16)  # See-through：每個像素最前方的、有候選的部件
+    for i, n in enumerate(order):
+        if st[n]:
+            st_owner[np.logical_or.reduce(st[n])] = i
+    out = []
+    for i, n in enumerate(order):
+        if parts and n not in parts:
+            continue
+        e = entries[n]
+        lay = _on_canvas(_png(wd / e["file"], "RGBA"), e, shape)
+        opaque = lay[..., 3] > 127
+        mine = _grow(vis[n], PURITY_EDGE)
+        core = opaque & ~mine  # 不是自己原圖的像素
+        same = (np.abs(lay[..., :3].astype(np.int16) - src[..., :3]).max(axis=2) <= PURITY_COLOR) & (src[..., 3] > ALPHA_MIN)
+        other = (owner >= 0) & (owner != i)
+        repair = (m > 0) if (m := _png(wd / "masks" / f"{n}.repair.png")) is not None else np.zeros(shape, bool)
+        target = target_outline(wd, e, quality, vis[n], repair)
+        v_own = core & other & same
+        v_fill = core & other & ~(repair | target)
+        if st[n]:
+            v_st = opaque & ~_grow(np.logical_or.reduce(st[n]), SEETHROUGH_EDGE) & (st_owner >= 0) & (st_owner != i)
+        else:
+            v_st = np.zeros(shape, bool)
+        front = other & (z[owner] > e["z"])
+        # 反對票。seethrough：See-through 說這裡最前面看得見的是自己，而且歸屬圖說的那個部件也有候選（沒有候選的部件 See-through 無從比較）
+        c_own, c_st, c_occ = opaque & mine, opaque & (st_owner == i) & has_st[owner], core & repair & front & ~same
+        votes = v_own.astype(np.uint8) + v_st + v_fill
+        against = (v_own & c_st) | (v_st & (c_own | c_occ))
+        foreign = v_fill | (votes >= 2) | ((votes == 1) & ~against)
+        review = (votes == 1) & against & ~foreign
+        frm = np.where(v_own | v_fill, owner, st_owner)
+        found = [("foreign", foreign, {"ownership": v_own, "seethrough": v_st, "fill_range": v_fill}, {}),
+                 ("review", review, {"ownership": v_own, "seethrough": v_st},
+                  {"ownership": c_own, "seethrough": c_st, "occlusion": c_occ})]
+        back = other & (z[owner] < e["z"])
+        over = core & (~_grow(target, PURITY_EDGE) | back)
+        found.append(("overfill", over, {f"outside_target:{quality}": over & ~back, "covers_visible": over & back}, {}))
+        for kind, mask, basis, contra in found:
+            src_idx = np.where(kind == "overfill", np.where(other, owner, -1), frm)
+            for j in np.unique(src_idx[mask]):
+                sel = mask & (src_idx == j)
+                if sel.sum() < PURITY_MIN_PX:
+                    continue
+                ys, xs = np.nonzero(sel)
+                d = {"kind": kind, "part": n, "from": order[j] if j >= 0 else None,
+                     "basis": [k for k, m in basis.items() if (m & sel).any()], "animation": None, "t": None,
+                     "px": int(sel.sum()), "bbox": [int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1]}
+                if contra:
+                    d["against"] = [k for k, m in contra.items() if (m & sel).any()]
+                out.append(d)
+    return out
+
+
+def check(workdir, parts=None, motions=None, frames=None, quality=None):
     """唯讀品質檢查（設計 D5）：量測破洞、關節縫隙、接觸、穿插、遮擋、補圖露出、細縫、浮空碎片、半透明殘影、
-    原圖看得見的像素被改（protected）、補圖蓋到別的部件（intrudes）與「露出卻沒有內容」，
-    不寫入工作目錄的任何檔案（frames：細縫影格另存的位置，給 refine 用）。
+    原圖看得見的像素被改（protected）、補圖蓋到別的部件（intrudes）、「露出卻沒有內容」與圖層純度（purity：
+    foreign／overfill／review），不寫入工作目錄的任何檔案（frames：細縫影格另存的位置，給 refine 用）。
     parts／motions 有給時是快速驗證：只看這些部件、與它們相接的部件和這些動畫，結果標示 mode="fast"，
-    不能當作交付驗收；都沒給時是完整驗收（mode="full"）。"""
+    不能當作交付驗收；都沒給時是完整驗收（mode="full"）。quality：purity 的目標輪廓用哪個模式（None＝專案記錄的模式）。"""
     wd = Path(workdir)
     ctx, skel = _context(wd), build_skeleton(wd)
     if motions:
@@ -524,7 +646,7 @@ def check(workdir, parts=None, motions=None, frames=None):
     seam = seams(wd, frames, motions, names if parts else None)
     body = [n for n in names if n not in ctx["ground"]]
     defects = (_layer_defects(wd, ctx["parts"], body) + _setup_defects(wd, ctx["parts"], body)
-               + _uncovered(wd, ctx["meta"], ctx["parts"], skel, names))
+               + _uncovered(wd, ctx["meta"], ctx["parts"], skel, names) + purity(wd, body, quality))
     bad = len(anomalies) + len(seam["found"]) + len(defects)
     out = {"status": "FAIL" if bad else "PASS", "mode": "fast" if parts or motions else "full", "parts": names,
            "motions": sorted(skel["animations"]), "anomalies": anomalies, "seams": seam, "defects": defects,
@@ -630,7 +752,7 @@ def _sync_exposure(wd, cache=True):
         expose(wd, cache=cache)
 
 
-def refine(workdir, motion="happy", spine_exe=None, cache=True):
+def refine(workdir, motion="happy", spine_exe=None, cache=True, quality=None):
     """自我修正迴圈。結束時 export 一次（含 Spine CLI 匯入）並寫出 quality/quality_report.json。
     cache=False：重算露出圈時不讀也不寫 expose/cache/（c2s run --no-cache）。"""
     wd = Path(workdir)
@@ -732,7 +854,7 @@ def refine(workdir, motion="happy", spine_exe=None, cache=True):
     unresolved += [a for a in rounds[0]["anomalies"] if a["kind"] == "occluded" and (a["kind"], a["subject"]) not in seen]
     watch = {e["name"]: e["exposure"] for e in meta["parts"]
              if e.get("exposure") and e["status"] == "auto_repaired"}  # 不可靠、門檻內但有露出：建議目視
-    final_check = check(wd, frames=qdir / "seams")  # 修正後的成品以唯讀檢查量一次（含細縫、碎片、殘影、露出卻沒有內容）
+    final_check = check(wd, frames=qdir / "seams", quality=quality)  # 修正後的成品以唯讀檢查量一次（含細縫、碎片、殘影、露出卻沒有內容）
     report = {"fps": FPS, "thresholds": THRESHOLDS, "max_rounds": MAX_ROUNDS, "chosen_round": best["round"],
               "tuning": best["tuning"], "worst": best["worst"], "rounds": rounds, "regrow": regrow, "unresolved": unresolved,
               "downgraded_to_needs_manual": sorted(exposed), "unreliable_exposed_within_threshold": watch,
