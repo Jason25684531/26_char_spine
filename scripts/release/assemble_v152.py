@@ -153,7 +153,8 @@ def _readme(kind, commit, status, problems, app_in_poc):
              "這是內部概念驗證（PoC），沒有取得 Spine 商業散布授權；Spine Skeleton Viewer 與 Runtime 由使用者自行取得，本包不散布。", ""]
     if kind == "PoC":
         lines += ["內容：`APP/`（安裝程式與免安裝版，`c2s.exe` 在 `APP/Portable/` 內）、`Skills/character-to-spine/`、`Documentation/`、`Licenses/`。"
-                  if app_in_poc else "這一版沒有附 APP 與 Skill：前置檢查沒有通過，原因見 Developer Master 的 README。", ""]
+                  if app_in_poc else "這一版沒有附 APP 與 Skill：前置檢查沒有通過，原因見 Developer Master 的 README。", "",
+                  "核心程式編譯成原生模組，只提高逆向分析的成本，不能防止逆向；安裝檔沒有程式碼簽章。", ""]
     else:
         lines += ["內容：Source、OpenSpec、Build、Tests、Security-Reports、Acceptance、Characters、Documentation。", "",
                   "## 前置檢查", ""] + ([f"- {p}" for p in problems] or ["全部通過，APP 已放進 PoC。"])

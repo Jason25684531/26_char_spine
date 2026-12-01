@@ -46,7 +46,7 @@
 - [x] 5.2 測試（先寫）：拓樸合法（無退化、重複、越界、透明區三角形）、UV 範圍、面數不超過目標、範圍外數值被拒、到不了目標時回報實際值、權重和為 1、每頂點骨骼數在上限內
 - [x] 5.3 `mesh.py`：輪廓、均勻與自適應取樣、Delaunay、透明區剔除、面數分配、權重（5.2 通過；不新增相依）
 - [x] 5.4 `rig.json` 的 mesh 欄位與 `spine_exporter` 的 mesh 匯出；Atlas 對 mesh 的 region 不旋轉不裁邊（測試：官方 runtime 解析成功且頂點數、三角形數與紀錄相同；初始姿勢算圖與 region 的差在門檻內）
-- [ ] 5.5 Mesh 關閉時不經過新路徑（十個角色的 Spine JSON、Atlas、貼圖雜湊與加入前相同） 〔現況：部分：只量兩個角色〕
+- [x] 5.5 Mesh 關閉時不經過新路徑（十個角色的 Spine JSON、Atlas、貼圖雜湊與加入前相同） 〔10／10，見 mesh/mesh_off_ten.md〕
 - [x] 5.6 啟用 Mesh 時露出範圍依變形後的覆蓋計算；驗收加入 mesh 檢查（動畫中三角形面積不變號、拉伸比例上限）（測試：變形露出的新區域被列入並檢查）
 - [x] 5.7 `c2s mesh` 指令與 `parts.json` 的 `mesh` 設定，走增量更新（測試：只改 mesh 設定時圖層不變、只重做必要階段；交給 D 線整合進 `cli.py`）
 - [x] 5.8 Assistant「進階網格設定」：啟用、面數滑桿與輸入、快速預設、自適應／均勻、顯示網格、個別部件、重新產生、還原、與動畫參數一起批次套用；顯示目標與實際面數、頂點數、受影響部件、警告（offscreen 測試：拖動不啟動工作；一次套用一次交易；還原回到前一版；每個控制項接到後端）
@@ -88,17 +88,17 @@
 
 ## 10. 定版與驗收（E 線；全部對同一個 release commit）
 
-- [ ] 10.1 deslop、ponytail-review、獨立程式審查（另一個模型）對 v1.5.2 的全部變更；必須修正的修完（三份報告；必須修正為 0 或逐項列為未解決） 〔現況：NOT_TESTED：v1.5.2 沒有做 deslop、ponytail-review、獨立程式審查〕
+- [ ] 10.1 deslop、ponytail-review、獨立程式審查（另一個模型）對 v1.5.2 的全部變更；必須修正的修完（三份報告；必須修正為 0 或逐項列為未解決） 〔現況：部分：獨立程式審查已做（code_review_v152.md），必須修正項未修；deslop、ponytail-review 沒有做〕
 - [x] 10.1a `assemble_v152.py`：產生兩個不壓縮的交付資料夾；前置檢查含發布包稽核、安全報告、SBOM 一致；不覆蓋既有交付（測試：稽核不過時不輸出安裝檔；PoC 操作版 掃不到原始碼、私鑰、面試素材、內部報告；輸出沒有 `.zip`）
 - [x] 10.2 固定 release commit；之後只允許文件 commit；發現產品錯誤就修、重新定版並重跑受影響的工項（受測 commit 寫入 Gate 檔） 〔release commit 0822c3c；之後有一個只刪過期測試的 commit 7bdb114 與文件 commit〕
-- [ ] 10.3 整輪回歸，目標 0 FAIL，在乾淨 checkout 執行（結果含 commit；失敗項逐一列出）→ FC 11.2、FO 8.2 〔現況：已執行，未達 0 FAIL：70/70 檔跑完，1007 passed、2 failed（test_delivery 的過期測試已在 7bdb114 刪除；test_scope::test_unsupported_invalidates_previous_success 與新的防誤重生規則衝突，未處理）〕
+- [ ] 10.3 整輪回歸，目標 0 FAIL，在乾淨 checkout 執行（結果含 commit；失敗項逐一列出）→ FC 11.2、FO 8.2 〔現況：已執行，未達 0 FAIL：70/70 檔跑完，1007 passed、2 failed；兩個都是測試本身的問題（7bdb114、2926d55 已修），以 release 程式重跑這兩個測試檔 7 passed；整輪沒有在修正後重跑〕
 - [x] 10.4 建置 Setup、可攜版、CLI、Skill；沒有憑證則標示未簽章；發布包稽核（`audit_package.py` 命中 0；`SOURCE_EXPOSURE_REPORT.md`） 〔未簽章；稽核命中 0〕
 - [ ] 10.5 獨立安全審查者對最終安裝檔、可攜版、安裝後資料夾、Skill、暫存目錄與日誌做內容稽核（報告含實際結果與仍存在的逆向風險、GitHub 既有公開內容的說明） 〔現況：部分：稽核由建置線與主執行緒做，沒有另派獨立審查者〕
-- [ ] 10.6 Clean Install：安裝、首次啟動、開啟角色、Viewer、批次同步、Mesh、局部補圖、還原、匯出、解除安裝；Skill 安裝與更新（逐項結果；中文與空白路徑；第二顆磁碟實測或 BLOCKED）→ FC 11.4、FO 8.5 〔現況：部分：靜默安裝、CLI、解除安裝通過；視窗操作與 Skill 更新沒有做〕
-- [ ] 10.7 真實視窗驗收（隔離桌面）：十個角色逐一開啟，兩個跑完整操作含部件檢視、局部重補、候選、Mesh 設定、批次與自動同步、取消（逐步結果與截圖）→ FC 11.5、11.7、FO 8.6 〔現況：NOT_TESTED〕
+- [ ] 10.6 Clean Install：安裝、首次啟動、開啟角色、Viewer、批次同步、Mesh、局部補圖、還原、匯出、解除安裝；Skill 安裝與更新（逐項結果；中文與空白路徑；第二顆磁碟實測或 BLOCKED）→ FC 11.4、FO 8.5 〔現況：部分：靜默安裝、CLI、解除安裝、免安裝版 APP 自我檢查（開啟、Viewer、調幅度、還原、匯出）、Skill 接免安裝版 CLI 通過；局部補圖、使用者層級 Skill 更新、第二顆磁碟沒有做〕
+- [ ] 10.7 真實視窗驗收（隔離桌面）：十個角色逐一開啟，兩個跑完整操作含部件檢視、局部重補、候選、Mesh 設定、批次與自動同步、取消（逐步結果與截圖）→ FC 11.5、11.7、FO 8.6 〔現況：部分：只有打包後 APP 的自動自我檢查，人工逐項操作沒有做〕
 - [ ] 10.8 五個自然語言入口，Claude Code 與 Codex 各自獨立工作階段，一次只跑一個、每項給足時間；確認載入的是 v1.5.2 的 Skill（每個入口的對話紀錄與前後雜湊；調參數與只修一個部件的圖層雜湊不變）→ FC 11.6、FO 8.7 〔現況：NOT_TESTED〕
 - [ ] 10.9 效能正式量測，單獨時段，同一硬體與角色，每項至少 10 次：七項操作、Standard 與 High 分開、Mesh 各級距；記中位數、P95、最大值、冷暖快取（報告逐項列目標、實測、是否達標與限制因素；快取幅度來回切換第三次的時間）→ FC 9.1～9.3、FO 4.11 〔現況：NOT_TESTED〕
-- [ ] 10.10 `/openspec-verify-change` 三個 change 與 `openspec validate --all --strict`；17 個 CRITICAL 逐項標示已解決或原因（報告存檔） 〔現況：部分：validate 60/60；verify 沒有做〕
+- [ ] 10.10 `/openspec-verify-change` 三個 change 與 `openspec validate --all --strict`；17 個 CRITICAL 逐項標示已解決或原因（報告存檔） 〔現況：部分：validate 60/60；v1.5.2 這個 change 已 verify（openspec_verify_v152.md：CRITICAL 1 已處理、WARNING 10）；另兩個 change 沒有重做〕
 - [x] 10.11 文件審查報告（審 `1085970`）逐項對照表：原問題、對應檔案、最新狀態、修復 commit、證據、判定（每項都有判定；沒有因版本更新就直接標已修）
 - [ ] 10.12 新角色通用性：有未用過且有使用權的圖片才執行，否則維持 BLOCKED（不以用過的圖片代替）→ FC 7.9 〔現況：BLOCKED：沒有新圖片〕
 - [x] 10.13 Gate 檔與發布狀態（PoC Completed／PoC RC）；Spine 原生 `.spine` 驗收無授權時維持 BLOCKED 〔PoC RC〕
