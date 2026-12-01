@@ -6,13 +6,17 @@ qa_matrix、gates_v150、reexport。
 import copy
 import hashlib
 import json
+import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts" / "release"))
+import assemble_v151  # noqa: E402
 import baseline  # noqa: E402
 import gates_v150  # noqa: E402
 import migrate  # noqa: E402
@@ -249,3 +253,106 @@ def test_collect_licenses_covers_bundled_qt_and_lists_every_package(tmp_path):
         assert hashlib.sha256((notices / f["path"]).read_bytes()).hexdigest() == f["sha256"], f["path"]
     (internal / "PySide6" / "plugins" / "imageformats" / "qnew.dll").touch()
     assert any("qnew.dll" in m for m in build_assistant.collect_licenses(tmp_path)["missing"])
+
+
+def _gif(path, frames, ms):
+    imgs = [Image.new("RGBA", (8, 8), (40 * i, 0, 0, 255)) for i in range(frames)]
+    imgs[0].save(path, save_all=True, append_images=imgs[1:], duration=ms, loop=0)
+
+
+@pytest.fixture
+def ha(tmp_path, monkeypatch):
+    """human-acceptance 版面的最小專案：release commit（含 openspec/）、同 commit 的建置、整輪回歸、gates.json 與一個角色。"""
+    root = tmp_path / "proj"
+    out151, acc = root / "output" / "v1.5.1", root / "docs" / "acceptance" / "v1.5.1_final"
+    for rel, text in (("openspec/tasks.md", "- [ ] 1"), ("CHANGELOG.md", "# log"), ("LICENSES.md", "# lic")):
+        _write(root / rel, text)
+
+    def git(*a):
+        return subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "-q")
+    git("add", ".")
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "release")
+    commit = git("rev-parse", "HEAD")
+    out151.mkdir(parents=True)
+    (out151 / "Setup.exe").write_bytes(b"setup")
+    with zipfile.ZipFile(out151 / "Portable.zip", "w") as z:
+        z.writestr("Character-to-Spine-Assistant/app.exe", "exe")
+    with zipfile.ZipFile(out151 / "skill.zip", "w") as z:
+        z.writestr("character-to-spine/SKILL.md", "skill")
+    _write(out151 / "assistant_build.json", {"commit": commit} | {
+        k: {"file": f, "sha256": hashlib.sha256((out151 / f).read_bytes()).hexdigest()}
+        for k, f in (("setup", "Setup.exe"), ("portable", "Portable.zip"), ("skill", "skill.zip"))})
+    _write(root / "output" / "test_runs" / f"v1.5.1_release_{commit[:7]}.json",
+           {"batches": {f"tests/{f}": {"status": "passed", "failed": []} for f in assemble_v151.SAFETY}})
+    _write(acc / "gates.json", {"version": "1.5.1", "date": "2026-12-01", "release_status": "Human Acceptance RC", "note": "n",
+                                "release_commit": commit[:7], "gates": [{"id": "G1", "name": "g", "status": "PASS", "detail": "", "evidence": ""}]})
+    _write(acc / "RELEASE_GATE_notes.md", "notes")
+    _write(acc / "README_release.md", "readme")
+    wd = out151 / "characters" / "Interview" / "hero"
+    _write(wd / "deliver" / "spine" / "character.json", {"animations": {
+        "idle": {"bones": {"b": {"rotate": [{"time": 0}, {"time": 1.0}]}}}, "happy": {"bones": {"b": {"rotate": [{"time": 1.0}]}}}}})
+    _write(wd / "deliver" / "spine" / "character.atlas", "character.png")
+    Image.new("RGBA", (4, 4)).save(wd / "deliver" / "spine" / "character.png")
+    for f in ("parts.json", "rig.json", "animations.json"):
+        _write(wd / f, {})
+    (wd / "deliver" / "preview").mkdir()
+    _gif(wd / "deliver" / "preview" / "idle_python_simulation_preview.gif", 4, 250)
+    Image.new("RGBA", (8, 8), "red").save(wd / "deliver" / "preview" / "happy_python_simulation_preview.gif", format="PNG")
+    for name, value in (("ROOT", root), ("OUT151", out151), ("ACC", acc), ("STALE", [])):
+        monkeypatch.setattr(assemble_v151, name, value)
+    return commit, out151 / assemble_v151.HA_NAME
+
+
+def test_human_acceptance_layout_is_unzipped_and_rejects_renamed_png(ha):
+    commit, out = ha
+    assemble_v151.human_acceptance(commit, out)
+    assert not list(out.rglob("*.zip"))
+    assert (out / "APP" / "Setup.exe").read_bytes() == b"setup" and (out / "APP" / "Portable" / "app.exe").is_file()
+    assert (out / "Skills" / "character-to-spine" / "SKILL.md").is_file()
+    assert (out / "Source" / "openspec" / "tasks.md").is_file() and (out / "Source" / "COMMIT.txt").read_text().strip() == commit
+    for f in ("README.md", "RELEASE_GATE.md", "ACCEPTANCE_REPORT.md", "CHANGELOG.md", "LICENSES.md"):
+        assert (out / f).is_file(), f
+    assert commit[:7] in (out / "RELEASE_GATE.md").read_text(encoding="utf-8")
+    sim = out / "Characters" / "Interview" / "hero" / "previews" / "python-simulation"
+    assert [p.name for p in sim.iterdir()] == ["idle_python_simulation_preview.gif"]
+    report = (out / "ACCEPTANCE_REPORT.md").read_text(encoding="utf-8")
+    assert "happy_python_simulation_preview.gif：實際格式 PNG" in report
+    assert "拆圖爆炸圖" in report and "官方 Viewer 擷取" in report and "Unseen-Test" in report  # 缺的照實列出
+    sums = dict(reversed(line.split("  ", 1)) for line in (out / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines())
+    files = {p.relative_to(out).as_posix(): p for p in out.rglob("*") if p.is_file() and p.name != "SHA256SUMS.txt"}
+    assert set(sums) == set(files) and all(hashlib.sha256(files[k].read_bytes()).hexdigest() == v for k, v in sums.items())
+
+
+def test_preview_length_must_match_animation(tmp_path):
+    _gif(tmp_path / "a.gif", 4, 250)
+    assert assemble_v151.preview_problem(tmp_path / "a.gif", 1.0) == ""
+    assert "長度" in assemble_v151.preview_problem(tmp_path / "a.gif", 2.0)
+
+
+def test_human_acceptance_stops_without_app_when_data_safety_test_failed(ha):
+    commit, out = ha
+    run = assemble_v151.ROOT / "output" / "test_runs" / f"v1.5.1_release_{commit[:7]}.json"
+    state = json.loads(run.read_text(encoding="utf-8"))
+    state["batches"]["tests/test_resume.py"] = {"status": "failed", "failed": ["tests/test_resume.py::test_x"]}
+    _write(run, state)
+    with pytest.raises(SystemExit, match="test_resume"):
+        assemble_v151.human_acceptance(commit, out)
+    assert not out.exists()
+
+
+def test_human_acceptance_stops_when_build_is_from_another_commit(ha):
+    commit, out = ha
+    build = assemble_v151.OUT151 / "assistant_build.json"
+    _write(build, json.loads(build.read_text(encoding="utf-8")) | {"commit": "0" * 40})
+    with pytest.raises(SystemExit, match="建置 commit"):
+        assemble_v151.human_acceptance(commit, out)
+    assert not out.exists()
+
+
+def test_human_acceptance_never_overwrites_existing_folder(ha):
+    commit, out = ha
+    _write(out / "keep.txt", "old")
+    with pytest.raises(SystemExit, match="已存在"):
+        assemble_v151.human_acceptance(commit, out)
+    assert [p.name for p in out.iterdir()] == ["keep.txt"] and (out / "keep.txt").read_text(encoding="utf-8") == "old"

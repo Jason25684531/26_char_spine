@@ -106,10 +106,18 @@ def test_escape_detection_handles_windows_paths(tmp_path):
     raw = tmp_path / "s.jsonl"
     raw.write_text(_events(
         {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": str(box / "gen_a.png")}}]}},
-        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "D:\\01_Project\\26_char_spine\\examples\\real\\转场2.parts.json"}}]}},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": str(g.ROOT / "examples" / "real" / "转场2.parts.json")}}]}},
         {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "cat ../../other.parts.json"}}]}}),
         encoding="utf-8")
     ev = g.skill_evidence(raw, box)
     assert {h["hit"] for h in ev["forbidden_reads"]} >= {"examples/real", "转场2.parts"}
     assert {h["hit"] for h in ev["tool_escapes"]} == {"沙盒外的專案路徑", "上層目錄 ../"}
     assert not any("gen_a.png" in h["input"] for h in ev["forbidden_reads"] + ev["tool_escapes"])
+
+
+def test_escape_detection_does_not_depend_on_project_folder_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(g, "ROOT", tmp_path / "any_checkout")
+    box = tmp_path / "any_checkout" / "output" / "generalization" / "A" / "sandbox_nl"
+    exe = str(tmp_path / "any_checkout" / ".venv" / "Scripts" / "c2s.exe")
+    assert g._escapes(json.dumps({"command": f"{exe} prepare"}), box) == [("工具", "沙盒外的專案路徑")]
+    assert g._escapes(json.dumps({"file_path": str(box / "a.png")}), box) == []
