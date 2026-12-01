@@ -4,10 +4,10 @@
 
 ## 1. 版本與基準（主執行緒）
 
-- [ ] 1.1 確認工作樹（只允許已知的未追蹤檔）、所有 `fc/*` 分支都已併入開發分支；把 `main` 與開發分支打成 `git bundle` 存到 `output/work/git_backup/` 並記錄兩者的 commit（bundle 可用 `git bundle verify` 驗證）
-- [ ] 1.2 掃描待合併的 42 個 commit：沒有金鑰樣式、沒有大型二進位、沒有寫入歷史輸出（掃描結果存檔）
-- [ ] 1.3 `git merge --ff-only` 把開發分支併入本機 `main`；不能 fast-forward 就停（合併後 `main` 等於開發分支的 commit；沒有 push）
-- [ ] 1.4 從 `main` 開 `v1.5.2` 分支，版本號改為 1.5.2（`c2s --version` 與 `__version__` 為 1.5.2；`tests/test_skill_docs.py` 通過）
+- [x] 1.1 確認工作樹（只允許已知的未追蹤檔）、所有 `fc/*` 分支都已併入開發分支；把 `main` 與開發分支打成 `git bundle` 存到 `output/work/git_backup/` 並記錄兩者的 commit（bundle 可用 `git bundle verify` 驗證）
+- [x] 1.2 掃描待合併的 42 個 commit：沒有金鑰樣式、沒有大型二進位、沒有寫入歷史輸出（掃描結果存檔）
+- [x] 1.3 `git merge --ff-only` 把開發分支併入本機 `main`；不能 fast-forward 就停（合併後 `main` 等於開發分支的 commit；沒有 push）
+- [x] 1.4 從 `main` 開 `v1.5.2` 分支，版本號改為 1.5.2（`c2s --version` 與 `__version__` 為 1.5.2；`tests/test_skill_docs.py` 通過）
 - [ ] 1.5 建立對照表 `openspec_reconcile.md`：FO 34 項、FC 18 項、17 個 CRITICAL、文件審查報告每一項，各標明由本提案哪個工項處理、延後或 BLOCKED（列數與來源數相符，沒有重複計數）
 
 ## 2. 既有錯誤與資料安全（先做）
