@@ -23,8 +23,8 @@ from .providers import REPAIR_PROVIDERS
 
 QUALITIES = ("standard", "high")
 COPY_TOL = 0.06        # 候選與原圖（遮擋者）幾乎相同的色差（與 fusion 判定照抄的門檻相同）
-FOREIGN_PX = 25        # 候選在補圖區裡像別的部件的像素：超過這個數且超過補圖區的 FOREIGN_FRAC 就不採用
-FOREIGN_FRAC = 0.02
+FOREIGN_PX = 25        # 候選在補圖區裡像別的部件、而且連成一塊的像素：一塊達到這個數就不採用。污染是局部的一塊，
+                       # 不按補圖區比例算（實測後髮 5.8 萬 px 的補圖區裡抄進 1064 px 的吉他，按 2% 算會放行）
 COVERAGE_MIN = 0.9     # 候選至少要蓋住補圖區的這個比例；剩下的小縫由候選與可見像素往內延伸
 FRAGMENT_FRAC = 0.02   # 部件可見範圍裡與主體不相連、面積小於主體這個比例的碎塊
 FLAT_RATIO = 0.35     # 補圖區的紋理強度（平均梯度）低於旁邊看得見像素的這個比例：平塗色塊，不採用
@@ -161,7 +161,8 @@ def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals):
         like = here & material.foreign(rgb, here, pal_own) & ~material.foreign(rgb, here, pals.get(q)) if pals.get(q) is not None \
             else np.zeros_like(here)
         bad = (copied & here) | like
-        if bad.sum() > max(FOREIGN_PX, FOREIGN_FRAC * fill.sum()):
+        bad = _blobs(bad, FOREIGN_PX)
+        if bad.any():
             basis = (["occluder_copy"] if (copied & here).any() else []) + (["material"] if like.any() else [])
             defects.append({"kind": "foreign", "part": part, "from": str(q), "basis": basis, "px": int(bad.sum()), "bbox": _bbox(bad)})
     near = _near(vis & (rgba[..., 3] > 200), fill)
@@ -180,6 +181,12 @@ def check(rgba, cand, part, fill, vis, owner_of, pal_own, pals):
 
 
 MIGAN_BAND = 24  # 每次只補離已知像素這個距離內的一圈，由外往內：整個被遮區一次開洞時，模型在洞中央畫出不相干的臉、琴弦（實測後髮）
+
+
+def _blobs(mask, min_px):
+    """mask 中面積至少 min_px 的連通區塊（8 連通）。"""
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    return np.isin(lab, [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] >= min_px])
 
 
 def _near(mask, fill):
