@@ -7,11 +7,15 @@
 ## ADDED Requirements
 
 ### Requirement: 兩種品質模式
-系統 SHALL 提供 Standard 與 High Quality 兩種拆補圖模式，CLI、Skill 與 Assistant 都能選擇，預設為 Standard。Standard 模式的輸出 MUST 與加入本功能前相同。
+系統 SHALL 提供 Standard 與 High Quality 兩種拆補圖模式，CLI、Skill 與 Assistant 都能選擇，預設為 Standard。Standard 只補動畫需要的露出範圍，必要的安全與品質檢查仍生效；先前通過檢查的部件輸出 MUST 不變，有意的修正 MUST 記錄差異。
 
-#### Scenario: Standard 不變
-- **WHEN** 以 Standard 模式對同一張圖、同樣設定重新產生
-- **THEN** 分層圖與 Spine 輸出的雜湊與加入本功能前相同
+#### Scenario: 通過的部件不變
+- **WHEN** 以 Standard 模式重新產生，某部件先前沒有任何缺陷
+- **THEN** 該部件的圖層雜湊與先前相同
+
+#### Scenario: 有缺陷的部件不再照舊發布
+- **WHEN** 某部件先前有跨部件污染
+- **THEN** Standard 模式不以通過狀態發布它，差異紀錄列出改變的部件與原因
 
 #### Scenario: 選擇高品質
 - **WHEN** 以 High Quality 模式產生
@@ -27,6 +31,13 @@ High Quality 模式 SHALL 在發布前對每個部件執行純度檢查與邊緣
 #### Scenario: 原圖空隙保留
 - **WHEN** 原圖中手臂與身體之間本來透出背景
 - **THEN** 高品質結果在初始姿勢下該處仍然透出背景
+
+### Requirement: 高品質部件的區域分類
+High Quality 模式 SHALL 為每個部件記錄四種區域：原圖可見、必要補圖、合法透明、無法確定的遮擋。無法確定的區域 MUST NOT 視為合法透明，MUST 標為推測性補圖或待複核。輸出 SHALL 提供每個部件的編輯安全範圍（完整部件輪廓）。
+
+#### Scenario: 未知的遮擋區域
+- **WHEN** 手臂被吉他遮住的區域無法從任何候選確認內容
+- **THEN** 該區域標為推測性補圖或待複核，不當成透明
 
 ### Requirement: 遮擋區域的候選階梯
 被遮住的區域 SHALL 依序嘗試本機候選（See-through 候選、MI-GAN、本機生成式補圖），每個候選通過純度與邊緣檢查才採用；全部不通過時該部件標為需要人工或進階候選，並保留各候選供比較。
@@ -51,7 +62,7 @@ High Quality 模式 SHALL 在發布前對每個部件執行純度檢查與邊緣
 - **THEN** 系統自動對位；無法對位時回報原因且不改動已發布的圖層
 
 ### Requirement: 上傳圖片需要明確授權
-任何會把角色圖片送到本機以外的候選來源 SHALL 只在該專案已有明確同意紀錄時使用；沒有同意紀錄時該來源記為 BLOCKED 並說明原因，流程以本機候選繼續。
+任何會把角色圖片送到本機以外的用途（產圖、AI 圖片解析、視覺審查）SHALL 只在該專案已有涵蓋該用途、Provider 與素材範圍的明確同意紀錄時使用；MUST NOT 擴張既有同意的範圍。沒有符合的同意紀錄時該來源記為 BLOCKED 並說明原因，流程以本機候選繼續。
 
 #### Scenario: 沒有同意紀錄
 - **WHEN** 高品質模式執行時該專案沒有上傳同意紀錄

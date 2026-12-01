@@ -25,11 +25,15 @@
 - **THEN** 每個都有上述項目
 
 ### Requirement: 動畫預覽是真的動畫
-交付的動畫預覽 SHALL 是多影格的 GIF 或 MP4，影格數與動畫長度相符。
+交付的動畫預覽 SHALL 是可解碼的多影格 GIF 或 MP4，影格之間有實際變化，長度與動畫相符，並由最終角色版本產生。Python 模擬預覽與官方 Viewer 實播擷取 MUST 分開存放與標示。
 
-#### Scenario: 影格數
-- **WHEN** 讀取每個動畫預覽檔
-- **THEN** 影格數大於 1，且與該動畫的長度與預覽影格率相符
+#### Scenario: 影格數與變化
+- **WHEN** 解碼每個動畫預覽檔
+- **THEN** 格式與副檔名相符，影格數大於 1，至少兩個影格的像素不同，長度與動畫長度相符
+
+#### Scenario: 來源一致
+- **WHEN** 比對預覽的來源紀錄與交付的 Spine JSON
+- **THEN** 預覽由同一份 JSON 產生
 
 ### Requirement: 同一個 release commit
 安裝包、Portable、Skill、Source 與所有驗收證據 SHALL 來自同一個 release commit；`SHA256SUMS.txt` MUST 涵蓋交付資料夾內所有檔案；Gate 文件 MUST 記錄該 commit。不同 commit 的結果 MUST NOT 拼成通過。
@@ -37,6 +41,10 @@
 #### Scenario: commit 一致
 - **WHEN** 比對安裝包內核心、Skill、`Source/` 與每項 Gate 證據記錄的 commit
 - **THEN** 全部等於 release commit
+
+#### Scenario: 定版後只改文件
+- **WHEN** 定版後只更新工項狀態與驗收紀錄
+- **THEN** 這些文件 commit 另外記錄，Gate 文件中的受測 commit 仍是 release commit
 
 #### Scenario: 雜湊可驗證
 - **WHEN** 以 `SHA256SUMS.txt` 驗證交付資料夾

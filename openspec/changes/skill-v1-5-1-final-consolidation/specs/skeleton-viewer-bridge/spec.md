@@ -3,11 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: 背景操作不改變使用者的前景視窗
-以背景模式啟動或同步 Viewer 時，系統 MUST NOT 讓使用者的前景視窗改變，也 MUST NOT 以「先被搶走、再切回去」的方式處理。自動化測試、自我測試與畫面擷取 SHALL 在隔離桌面執行。背景模式 MUST NOT 加入固定的等待時間。
+背景模式 SHALL 一律在隔離桌面啟動 Viewer；系統 MUST NOT 在使用者桌面提供背景模式，MUST NOT 以「先被搶走、再切回去」的方式處理。自動化測試、自我測試與畫面擷取 SHALL 在隔離桌面執行。使用者明確要求開啟時才在使用者桌面以一般方式開啟。背景模式 MUST NOT 加入固定的等待時間。
 
 #### Scenario: 背景啟動時前景不變
-- **WHEN** 使用者正在其他軟體中操作，系統以背景模式連續啟動 Viewer 30 次並以高頻率取樣前景視窗
-- **THEN** 前景視窗一次都沒有變成 Viewer
+- **WHEN** 系統以背景模式啟動 Viewer
+- **THEN** Viewer 在隔離桌面執行，程式沒有呼叫任何改變前景視窗的系統功能
+
+#### Scenario: 不在使用者桌面做原型
+- **WHEN** 檢視本輪的驗證紀錄
+- **THEN** 沒有在使用者正在工作的桌面重複啟動 Viewer 的測試
 
 #### Scenario: 同步時前景不變
 - **WHEN** Viewer 已開啟，系統同步新的輸出
@@ -36,7 +40,7 @@ Viewer 工作階段紀錄 SHALL 包含專案、行程 ID 與建立時間、所�
 - **THEN** 狀態回報為未開啟並清除紀錄，不對該行程做任何操作
 
 ### Requirement: 只清理自己啟動的行程
-系統 SHALL 只結束由本程式啟動且身分驗證相符的 Viewer 行程。擷取腳本被中斷時，它啟動的 Viewer MUST 隨之結束。系統 MUST NOT 結束使用者自行開啟的 Viewer，也 MUST NOT 以結束其他 Viewer 行程來解決問題。
+系統 SHALL 只結束由本程式啟動且身分驗證相符的 Viewer 行程。擷取腳本被中斷時，它啟動的 Viewer 與其子行程 MUST 隨之結束；用來做到這點的行程群組 MUST 只含本程式啟動的行程。`c2s viewer close` 與「同一角色不重複開啟」只作用於本程式啟動、且在使用者桌面上的 Viewer。系統 MUST NOT 結束使用者自行開啟的 Viewer，也 MUST NOT 以結束其他 Viewer 行程來解決問題。
 
 #### Scenario: 擷取中斷
 - **WHEN** 擷取腳本在執行中被強制結束
