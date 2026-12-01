@@ -39,27 +39,10 @@ def test_unknown_motion_is_rejected(workcopy):
         _anims(workcopy, "happy,moonwalk")
 
 
-def test_walk_is_a_loop_with_alternating_feet(workcopy):
-    wd, _, anims = _anims(workcopy, "walk")
-    walk = anims["walk"]["bones"]
-    assert _loops(anims["walk"])
-    left, right = (_sample(walk[leg]["rotate"], "rotate", 0.28)["value"] for leg in ("leg_l", "leg_r"))
-    assert left * right < 0 and abs(left) == pytest.approx(abs(right))
-    # 抬腳也是輪流：一隻腳抬到最高時，另一隻沒有抬
-    h = load_json(wd / "rig.json")["height"]
-    lift = lambda leg, t: _sample(walk[leg]["translate"], "translate", t)["y"] + _sample(walk["hip"]["translate"], "translate", t)["y"]
-    assert lift("leg_r", 0.0) > 0.02 * h and abs(lift("leg_l", 0.0)) < 0.002 * h
-    assert lift("leg_l", 0.56) > 0.02 * h and abs(lift("leg_r", 0.56)) < 0.002 * h
+# 腳步交替、腳底貼地往後、抬腳、hip 落地下沉：見 test_walk_gait.py（以畫面上的腳底位置量）
 
-
-def test_walk_keeps_the_standing_foot_on_the_ground(workcopy):
-    """沒輪到的那隻腳：hip 下沉多少，腳就往上抵銷多少，整段都不離開原位（角色高度的 0.2% 以內）。"""
-    wd, _, anims = _anims(workcopy, "walk")
-    walk, h = anims["walk"]["bones"], load_json(wd / "rig.json")["height"]
-    for i in range(0, 105):  # leg_r 在每個週期的頭尾抬起，0.30～0.82 秒之間是站著的
-        t = 0.30 + i * 0.005
-        hip, leg = _sample(walk["hip"]["translate"], "translate", t), _sample(walk["leg_r"]["translate"], "translate", t)
-        assert abs(hip["y"] + leg["y"]) < 0.002 * h and abs(hip["x"] + leg["x"]) < 0.002 * h, t
+def test_walk_is_a_loop(workcopy):
+    assert _loops(_anims(workcopy, "walk")[2]["walk"])
 
 
 def test_walk_shifts_weight_onto_the_standing_leg(workcopy):
@@ -109,7 +92,7 @@ def test_walk_keeps_a_prop_held_in_one_hand_steady(workcopy):
 
 # v1.5.0 walk 各 role、各 channel 的峰值（rotate 為度，translate 為角色高度的比例，scale 為偏離 1 的量）
 V150_WALK_PEAKS = {("hip", "x"): 0.0065, ("hip", "y"): 0.025, ("body", "scale"): 0.012, ("head", "rotate"): 2,
-                   ("arm", "rotate"): 3, ("leg", "rotate"): 12, ("hair", "rotate"): 8, ("skirt", "scale"): 0.02,
+                   ("arm", "rotate"): 3, ("hair", "rotate"): 8, ("skirt", "scale"): 0.02,
                    ("prop", "rotate"): 1, ("accessory", "rotate"): 3, ("ground", "scale"): 0.03}
 
 
