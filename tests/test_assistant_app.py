@@ -594,6 +594,14 @@ def _service_results(monkeypatch, tmp_path):
     monkeypatch.setattr(service.viewer_bridge, "validate", lambda wd: {"checks": {
         "viewer": {"status": "BLOCKED", "detail": raw}, "runtime_parse": {"status": "BLOCKED", "detail": "找不到 Java（設定 C2S_JAVA）"}}})
     out.append(service.check(wd))  # 品質檢查：缺工具＋未通過
+    # 審查實例：括號裡的小數被逗號切開只剩「門檻 0.005）」；給命令列的指示被拿掉後，下一步只剩「依訊息修正後再試」
+    fail_with = lambda e: service._transaction(wd, [("export", "", lambda: (_ for _ in ()).throw(e))], "完成", None, None)
+    out.append(fail_with(service.C2SError("idle/arm_l/rotate 在 t=0.1000～0.2000s 細分 6 層仍無法以 3.8 曲線表示（差 0.0100，門檻 0.005）")))
+    out.append(fail_with(service.NeedsInput(
+        r"C:\pics\a.parts.json 比工作目錄內的複本新（改過了），請重新執行 c2s analyze 或 c2s run，修改才會生效")))
+    monkeypatch.setattr(service, "_open_viewer", lambda wd: {"status": "FAIL", "detail": (
+        r"C:\tools\skeletonViewer-3.8.99.jar 的 SHA-256 不是官方 Skeleton Viewer 3.8.99，請重新執行 install.ps1 -Viewer")})
+    out.append(service.viewer_open(wd))
     return out
 
 
@@ -603,12 +611,14 @@ def test_main_screen_never_shows_tool_names_pids_locks_or_raw_metrics(win, monke
         assert r.get("message"), r
         for text in (r["message"], r.get("next", "")):
             shown = service.plain(text)
-            assert not FORBIDDEN.search(shown), (text, shown)
+            assert not FORBIDDEN.search(shown) and "）" not in shown.split("（")[0], (text, shown)
         win._show_result(r)
         if "checks" in r:
             win._after_check(r)
         texts = _screen_texts(win)
         assert not [t for t in texts if FORBIDDEN.search(t)], [t for t in texts if FORBIDDEN.search(t)]
+    for r in results[-3:]:  # 曲線、parts.json 改過、Viewer 檔案不是官方的：要有主畫面上做得到的下一步
+        assert r["next"] not in ("依訊息修正後再試", "依訊息補上資料後再執行"), r
     win.btnLog.setChecked(True)
     assert "install.ps1" in win.textLog.toPlainText() and "0.1977" in win.textLog.toPlainText()  # 原文在進階紀錄
 

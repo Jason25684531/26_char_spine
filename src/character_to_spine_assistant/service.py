@@ -38,6 +38,9 @@ PARAMS = {"energy": {"label": "動作幅度", "min": 0.0, "max": 2.5, "default":
 BUSY = "這個專案正在執行另一個工作"
 NO_TOOLS = "這台電腦缺少可用的 Java 或 Skeleton Viewer"
 TOOLS_NEXT = "到「環境設定」按「下載並安裝 Viewer／Java」，裝好後再按「開啟 Viewer」"
+# 核心訊息裡給命令列的做法會被 plain() 拿掉：這些錯誤改給主畫面上做得到的下一步
+NEXT_FOR = {"（改過了）": "按「一鍵生成角色」重新拆圖，改過的部件設定才會生效",
+            "3.8 曲線": "把剛才調大的參數調小一點後再套用"}
 HISTORY = "assistant_history.json"  # 每個 Viewer 發佈版本對應的 motion_overrides（還原時參數跟著回去）
 # 與 install.ps1 相同的釘選值
 VIEWER_URL = "https://esotericsoftware.com/files/sv/skeletonViewer-3.8.99.jar"
@@ -55,6 +58,10 @@ class _Cancelled(Exception):
     """一鍵生成在這個階段開始前被取消。"""
 
 
+def _next(e, default):
+    return next((step for key, step in NEXT_FOR.items() if key in str(e)), default)
+
+
 def _safe(fn):
     """邊界：核心的例外一律轉成 dict。"""
     @functools.wraps(fn)
@@ -64,9 +71,9 @@ def _safe(fn):
         except (_Busy, ProjectBusy) as e:  # ProjectBusy：Viewer 同步鎖（spine/.viewer.lock）被占用
             return {"status": "BLOCKED", "message": str(e) or BUSY, "next": "等目前的工作完成後再試"}
         except NeedsInput as e:
-            return {"status": "needs_input", "message": str(e), "next": "依訊息補上資料後再執行"}
+            return {"status": "needs_input", "message": str(e), "next": _next(e, "依訊息補上資料後再執行")}
         except C2SError as e:
-            return {"status": "FAIL", "message": str(e), "next": "依訊息修正後再試"}
+            return {"status": "FAIL", "message": str(e), "next": _next(e, "依訊息修正後再試")}
         except Exception as e:  # noqa: BLE001 — UI 不能因為未預期的錯誤當掉
             return {"status": "FAIL", "message": f"未預期的錯誤：{e}", "next": "把 detail 的內容回報給開發者",
                     "detail": traceback.format_exc()}
@@ -139,7 +146,7 @@ def _transaction(wd, plan, ok_msg, progress, cancelled):
         r = stop or _result(steps, ok_msg)
     except Exception as e:  # noqa: BLE001 — 先還原再回報
         r = {"status": "FAIL", "message": str(e) if isinstance(e, C2SError) else f"未預期的錯誤：{e}",
-             "next": "依訊息修正後再試", **({} if isinstance(e, C2SError) else {"detail": traceback.format_exc()})}
+             "next": _next(e, "依訊息修正後再試"), **({} if isinstance(e, C2SError) else {"detail": traceback.format_exc()})}
     if r["status"] in ("FAIL", "cancelled"):
         failed = _rollback(wd, snap)
         if failed:
@@ -656,6 +663,8 @@ def viewer_open(workdir):
         r = _open_viewer(Path(workdir))
     if r["status"] == "BLOCKED":  # 缺 Java／Viewer（核心的安裝指令留在 detail，進階紀錄看得到）
         return {**r, "message": f"{NO_TOOLS}，無法開啟 Viewer", "next": TOOLS_NEXT}
+    if r["status"] == "FAIL" and "SHA-256" in r.get("detail", ""):  # Viewer 檔案損壞或不是官方版：重新安裝
+        return {**r, "message": "Skeleton Viewer 的檔案不是官方版本（可能損壞），無法開啟 Viewer", "next": TOOLS_NEXT}
     return {**r, "message": r.get("detail") or ("Viewer 已開啟" if r["status"] == "PASS" else r["status"])}
 
 
@@ -951,6 +960,7 @@ def plain(text):
     """主畫面的最後一道防線：專案被占用換成白話，路徑只留檔名，去掉含工程資訊（_TECH）的子句與例外名稱，檢查代號換成白話。"""
     text = _BUSY_RAW.sub(_busy, str(text or ""))
     text = _PATH.sub(lambda m: Path(m.group(0).rstrip("\\/")).name or m.group(0), text)  # 先縮路徑：路徑裡的字不連帶刪掉子句
+    text = re.sub(r"（[^（）]*\d\.\d[^（）]*）", "", text)  # 原始量測值的括號整組拿掉：括號裡的逗號會把它切成兩半
     clauses = re.split(r"(?<=[；。，\n])", text)
     text = "".join(c for c in clauses if not _TECH.search(c)).rstrip("；，、 \n")
     text = _EXC.sub("", text)
