@@ -64,7 +64,7 @@ def character(group, name, out, art):
     for anim in sorted(p.name for p in (ACC / "viewer" / name).iterdir() if p.is_dir()) if (ACC / "viewer" / name).is_dir() else []:
         v, e, r2 = ACC / "viewer" / name / anim, dst / "evidence" / anim, ACC / "viewer_r2" / name / anim
         if r2.is_dir():  # 今天改過並在隔離桌面重新擷取的段落：只放新的擷取，舊的不代表現在的成果
-            for f in sorted(p for p in r2.iterdir() if p.suffix.lower() in (".png", ".gif")):
+            for f in sorted(p for p in r2.iterdir() if p.suffix.lower() in (".png", ".gif") and not p.name.startswith("frame_")):
                 put(f, e / ("viewer_r2_" + f.name))
             continue_old = False
         else:
@@ -103,11 +103,11 @@ def qa_matrix():
             rv = reviews[k].get(key)
             row[f"review_{k}"] = rv["verdict"] if rv else "NOT_TESTED"
             row[f"review_{k}_defects"] = [f"{d.get('where')}：{d.get('what')}" for d in (rv or {}).get("defects", [])]
-        r2 = next((x for x in (load(ACC / "viewer_r2" / "viewer_evidence_r2.json") or {}).get("rows", [])
+        r2 = next((x for x in (load(ACC / "viewer_r2" / "viewer_evidence_r2.json") or {}).get("segments", [])
                    if (x.get("character"), x.get("animation")) == key), None)
         if r2:  # 今天重新擷取的段落：Viewer 結果與審查結論都以第二輪為準
             row.update(viewer_playback=r2.get("status", "NOT_TESTED"), viewer_capture="隔離桌面、軟體 OpenGL（第二輪）",
-                       viewer_took_focus=r2.get("focus_taken_launches", r2.get("foreground_hits")))
+                       viewer_took_focus=not r2.get("checks", {}).get("user_foreground_untouched", True))
             for k in "AB":
                 rr = next((x for x in (load(ACC / "art" / f"rereview_{k}.json") or [])
                            if (x.get("character"), x.get("animation")) == key), None)
@@ -141,7 +141,7 @@ def main():
         for name in names:
             character(group, name, out, art)
     acc = out / "Acceptance"
-    for f in ("ACCEPTANCE_REPORT.md", "gates.json", "openspec_verify.md", "ponytail_review.md", "code_review.md", "audit.md", "cleanup.md"):
+    for f in ("ACCEPTANCE_REPORT.md", "gates.json", "openspec_verify.md", "ponytail_review.md", "ponytail_review_release.md", "code_review.md", "audit.md", "cleanup.md"):
         put(ACC / f, acc / f)
     gates = json.loads((ACC / "gates.json").read_text(encoding="utf-8"))  # RELEASE_GATE.md 的表由 gates.json 產生，兩者不會不一致
     count = {s: sum(g["status"] == s for g in gates["gates"]) for s in ("PASS", "FAIL", "BLOCKED", "NOT_TESTED")}
