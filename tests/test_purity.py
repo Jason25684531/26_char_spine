@@ -7,6 +7,8 @@
 - 後髮：hair_back（z=0）x 10～109、y 10～69；head（z=1）x 30～89、y 20～59 的臉
 - 裙子：leg（z=0）x 50～69、y 50～94；skirt（z=1）x 30～89、y 30～69
 """
+import json
+
 import numpy as np
 from PIL import Image
 
@@ -137,6 +139,7 @@ def test_finger_left_in_the_guitar_is_foreign_with_the_agreed_fields(tmp_path):
     assert len(found) == 1, found
     d = found[0]
     assert {"kind", "part", "from", "basis", "px", "bbox"} <= set(d)
+    assert json.loads(json.dumps(found)) == found  # 寫得進 JSON（候選區的 defects.json、品質報告）
     assert (d["part"], d["from"]) == ("guitar", "arm") and "ownership" in d["basis"]
     assert _inside(d["bbox"], [40, 40, 20, 40]) and d["px"] >= 0.75 * hand.sum(), d  # 邊緣 PURITY_EDGE px 不投票
 
@@ -177,14 +180,10 @@ def test_clean_layers_report_nothing(tmp_path):
 
 
 def test_normal_overlap_is_not_foreign(tmp_path):
-    """手臂正常蓋在吉他前面、裙子蓋在腿前面：兩者的圖層都只有自己的像素，前後重疊不算污染。"""
-    for i, scene in enumerate((GUITAR, SKIRT)):
-        layers = _clean(scene)
-        for p in scene[1].values():  # 後方部件不補圖：只剩原圖看得見的像素
-            if p["hidden"].any():
-                layers = {n: (lay * (scene[1][n]["vis"][..., None] if scene[1][n] is p else 1)).astype(np.uint8)
-                          for n, lay in layers.items()}
-        assert quality.purity(_project(tmp_path / str(i), scene, layers)) == []
+    """手臂正常蓋在吉他前面、裙子蓋在腿前面，每個圖層只有自己看得見的原圖像素（後方部件不補圖）：前後重疊不算污染。"""
+    for i, (src, parts) in enumerate((GUITAR, SKIRT)):
+        layers = {n: np.where(p["vis"][..., None], src, 0).astype(np.uint8) for n, p in parts.items()}
+        assert quality.purity(_project(tmp_path / str(i), (src, parts), layers)) == []
 
 
 def test_legitimate_fill_behind_a_front_part_is_not_foreign(tmp_path):
