@@ -1,22 +1,26 @@
 ﻿<#
 Character-to-Spine 一鍵安裝（Windows PowerShell 5.1 以上，不需要系統管理員權限）。
 
-  powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1              安裝或更新
+  powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1              安裝或更新（更新前先把舊版整個備份到 <BackupRoot>\<時間>\）
+  powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Restore     還原到最近一次備份的 Skill（目前的版本也先備份）
   powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Uninstall   移除
+  c2s 本身由 Character-to-Spine APP（安裝檔）或可攜版提供；本 Skill 只放說明與啟動器，不建立執行環境
   加上 -SeeThrough：另外安裝本機 See-through 圖層分解（NVIDIA GPU 8 GB 以上，約 14 GB：環境 8 GB、模型 5.4 GB 於第一次執行時下載）
   加上 -Inpaint：另外安裝本機補圖模型 MI-GAN（只用 CPU，模型約 28 MB、onnxruntime 環境約 150 MB）
   加上 -Viewer：另外安裝官方 Skeleton Viewer 3.8.99（約 2 MB）；機器上沒有 Java 時一併下載可攜式 Temurin 17 JRE（約 44 MB）
   加上 -Viewer -ViewerJar <路徑>：改用自己已下載的 skeletonViewer-3.8.99.jar（核對 SHA-256 後複製，不下載）
 
 只寫入三個位置：<SkillRoot>\character-to-spine（Codex）、<ClaudeSkillRoot>\character-to-spine（該資料夾已存在時，Claude Code）、
-<RuntimeRoot>（共用執行環境）；-Viewer 另寫入 <RuntimeRoot 的上層>\viewer 與 \java。不下載或安裝 Spine、Codex，不更改執行原則或任何安全設定。
+<BackupRoot>（更新前的舊版 Skill）；-Viewer 另寫入 <RuntimeRoot 的上層>\viewer 與 \java。不刪除既有 Skill 資料夾裡的 .venv，
+不下載或安裝 Spine、Codex，不更改執行原則或任何安全設定。
 #>
 param(
     [string]$SkillRoot = (Join-Path $HOME '.agents\skills'),
     [string]$ClaudeSkillRoot = (Join-Path $HOME '.claude\skills'),
     [string]$RuntimeRoot = (Join-Path $env:LOCALAPPDATA 'character-to-spine\runtime'),
+    [string]$BackupRoot = (Join-Path $env:LOCALAPPDATA 'character-to-spine\skill-backups'),
     [switch]$Uninstall,
-    [switch]$SkipRuntime,
+    [switch]$Restore,
     [switch]$SeeThrough,
     [string]$SeeThroughRoot = $(if ($env:C2S_SEETHROUGH) { $env:C2S_SEETHROUGH } else { Join-Path $env:LOCALAPPDATA 'character-to-spine\seethrough' }),
     [switch]$Inpaint,
@@ -226,13 +230,39 @@ if (-not $py) {
 }
 Write-Host "Python：$py"
 
-$targets = @(Join-Path $SkillRoot $Name)
-if (Test-Path -LiteralPath $ClaudeSkillRoot -PathType Container) { $targets += Join-Path $ClaudeSkillRoot $Name }
+# (備份用的標籤, 安裝位置)
+$targets = @(, @('agents', (Join-Path $SkillRoot $Name)))
+if (Test-Path -LiteralPath $ClaudeSkillRoot -PathType Container) { $targets += , @('claude', (Join-Path $ClaudeSkillRoot $Name)) }
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+
+function Backup-Skill($label, $path) {
+    # 整個資料夾（含 .venv）原樣複製；備份放在 Skill 資料夾外，Agent 不會把它當成另一個 Skill 載入
+    $dst = Join-Path $BackupRoot "$stamp\$label\$Name"
+    $null = robocopy $path $dst /E /NFL /NDL /NJH /NJS /NP
+    if ($LASTEXITCODE -ge 8) { Write-Host "備份 $path 失敗（robocopy 結束碼 $LASTEXITCODE），沒有更動"; exit 1 }
+    Write-Host "已備份 $path → $dst"
+}
+
+if ($Restore) {
+    $last = Get-ChildItem -LiteralPath $BackupRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+    if (-not $last) { Write-Host "沒有可還原的備份：$BackupRoot"; exit 1 }
+    foreach ($t in $targets) {
+        $from = Join-Path $last.FullName "$($t[0])\$Name"
+        if (-not (Test-Path -LiteralPath $from)) { continue }
+        if (Test-Path -LiteralPath $t[1]) { Backup-Skill $t[0] $t[1] }  # 目前的版本也留一份：還原之後還能再還原
+        $null = robocopy $from $t[1] /MIR /XD .venv /NFL /NDL /NJH /NJS /NP  # 目的地的 .venv 不刪
+        if ($LASTEXITCODE -ge 8) { Write-Host "還原到 $($t[1]) 失敗（robocopy 結束碼 $LASTEXITCODE）"; exit 1 }
+        Write-Host "已從 $from 還原到 $($t[1])"
+    }
+    exit 0
+}
+
 foreach ($t in $targets) {
-    # /MIR 讓重複安裝與更新得到和來源相同的內容；不複製開發用的環境與暫存
-    $null = robocopy $Src $t /MIR /XD .venv __pycache__ .c2s-runtime /XF .c2s-write-test /NFL /NDL /NJH /NJS /NP
-    if ($LASTEXITCODE -ge 8) { Write-Host "複製 Skill 到 $t 失敗（robocopy 結束碼 $LASTEXITCODE）"; exit 1 }
-    Write-Host "Skill 已安裝到 $t"
+    if (Test-Path -LiteralPath $t[1]) { Backup-Skill $t[0] $t[1] }
+    # /MIR 讓重複安裝與更新得到和來源相同的內容；目的地的 .venv 與暫存不刪也不複製
+    $null = robocopy $Src $t[1] /MIR /XD .venv __pycache__ .c2s-runtime /XF .c2s-write-test /NFL /NDL /NJH /NJS /NP
+    if ($LASTEXITCODE -ge 8) { Write-Host "複製 Skill 到 $($t[1]) 失敗（robocopy 結束碼 $LASTEXITCODE）"; exit 1 }
+    Write-Host "Skill 已安裝到 $($t[1])"
 }
 
 if ($SeeThrough) {
@@ -248,42 +278,6 @@ if ($Inpaint) {
 $viewerCode = 0  # Viewer 失敗不中斷：Skill 與執行環境照常安裝，最後以結束碼 1 回報
 if ($Viewer) { $viewerCode = Install-Viewer }
 
-if ($SkipRuntime) {
-    Write-Host '已略過執行環境（-SkipRuntime）：第一次執行 c2s 時啟動器會自行建立。'
-    exit $viewerCode
-}
-
-$whl = Get-ChildItem -LiteralPath (Join-Path $Src 'core') -Filter *.whl -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
-if (-not $whl) {
-    Write-Host "$Src\core 裡沒有 c2s 的 .whl：Skill 套件不完整，請重新下載解壓後再安裝。"
-    exit 1
-}
-$venv = Join-Path $RuntimeRoot '.venv'
-$vpy = Join-Path $venv 'Scripts\python.exe'
-$stamp = Join-Path $venv 'c2s-installed.txt'
-# 戳記＝檔名＋內容雜湊前 16 碼（與啟動器 wheel_id 相同）：同版本號重新打包也會更新
-$wid = "$($whl.Name) $((Get-FileHash -Algorithm SHA256 -LiteralPath $whl.FullName).Hash.ToLower().Substring(0, 16))"
-if ((Test-Path -LiteralPath $vpy) -and (Test-Path -LiteralPath $stamp) -and (Get-Content -Raw -LiteralPath $stamp).Trim() -eq $wid) {
-    Write-Host "執行環境已是最新（$($whl.Name)）：$venv"
-} else {
-    Write-Host "建立執行環境 $venv（約 1～3 分鐘，需要網路下載 numpy、Pillow、OpenCV）"
-    & $py -m venv --clear $venv
-    if ($LASTEXITCODE) { Write-Host "建立虛擬環境失敗：確認 $RuntimeRoot 可寫入，且沒有其他 c2s 正在執行"; exit 1 }
-    & $vpy -m pip install --disable-pip-version-check -q -c (Join-Path $Src 'core\constraints.txt') $whl.FullName
-    if ($LASTEXITCODE) {
-        Write-Host '釘選版本安裝失敗，改裝與這個 Python 相容的最新版本'
-        & $vpy -m pip install --disable-pip-version-check -q $whl.FullName
-        if ($LASTEXITCODE) { Write-Host '套件安裝失敗：請確認網路連線（或 pip 的 proxy 設定）後重新執行本指令。'; exit 1 }
-    }
-    [IO.File]::WriteAllText($stamp, $wid)  # 不帶 BOM：啟動器以 UTF-8 讀取並比對
-}
-
-$default = Join-Path $env:LOCALAPPDATA 'character-to-spine\runtime'
-if ($RuntimeRoot.TrimEnd('\') -ne $default) {
-    Write-Host "執行環境不在預設位置：請把使用者環境變數 C2S_RUNTIME 設為 $RuntimeRoot，啟動器才找得到。"
-    $env:C2S_RUNTIME = $RuntimeRoot  # 只影響下面這次 doctor
-}
 Write-Host ''
-Write-Host '環境檢查（c2s doctor）：'
-& $vpy -m character_to_spine.cli doctor
+Write-Host 'c2s 由 Character-to-Spine APP 或可攜版提供；Skill 會自己找到它並核對版本，找不到時說明要安裝什麼。'
 exit $viewerCode

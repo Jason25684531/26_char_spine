@@ -1,73 +1,73 @@
-"""Character-to-Spine 的執行入口，只用 Python 標準函式庫。
+"""Character-to-Spine Skill 的啟動器：找到已安裝的 c2s、核對版本與本 Skill 相同後，把參數轉給它。只用 Python 標準函式庫，
+不建立執行環境、不下載也不建置核心。
 
 python scripts/c2s.py <c2s 參數...>      例：python scripts/c2s.py run hero.png
 
-先找 install.ps1 建立的共用執行環境（%LOCALAPPDATA%/character-to-spine/runtime）；沒有時第一次執行在本 Skill 資料夾建立 .venv（資料夾唯讀時改在目前專案的 .c2s-runtime/，例如 Codex 沙盒），安裝 core/ 內附的 c2s（需要網路下載 numpy、Pillow、OpenCV），
-之後直接把參數轉給 c2s。換新版的 core/*.whl 時會自動重裝。不使用、也不需要任何其他專案的虛擬環境。
+找 c2s 的順序：環境變數 C2S_CLI（一條指令，開發時可寫成 python -m character_to_spine.cli）→ 安裝程式登記的
+%LOCALAPPDATA%/character-to-spine/cli.json（{"cli": "<c2s.exe 絕對路徑>", "version": "<版本>"}）→ 可攜版（本 Skill 往上三層內的 c2s.exe）。
 """
+import json
 import os
-import hashlib
+import re
+import shlex
 import subprocess
 import sys
-import venv
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1]
+HOW = ("請先安裝 Character-to-Spine（安裝檔會一併安裝 c2s），或解壓可攜版並把本 Skill 放在可攜版資料夾內；"
+       "開發時可設定環境變數 C2S_CLI，例如 python -m character_to_spine.cli")
 
 
-def shared_runtime():
-    """install.ps1 建立的共用執行環境（在沙盒外建好，沙盒內只讀）；C2S_RUNTIME 可改向。"""
-    return Path(os.environ.get("C2S_RUNTIME") or Path(os.environ.get("LOCALAPPDATA", Path.home())) / "character-to-spine" / "runtime")
+def skill_version(skill=SKILL):
+    m = re.search(r'^\s*version:\s*"([^"]+)"', (Path(skill) / "SKILL.md").read_text(encoding="utf-8"), re.M)
+    return m and m.group(1)
 
 
-def venv_dir(skill, wheel):
-    """已裝好這版的環境優先（共用 → Skill 內 → 專案 .c2s-runtime/）；都沒有時 Skill 資料夾寫得進去就裝在裡面，否則裝在專案內。"""
-    candidates = [shared_runtime() / ".venv", skill / ".venv", Path.cwd() / ".c2s-runtime" / ".venv"]
-    for d in candidates:
-        stamp = d / "c2s-installed.txt"
-        if stamp.exists() and stamp.read_text(encoding="utf-8").strip() == wheel:
-            return d
-    probe = skill / ".c2s-write-test"
+def registry():
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "character-to-spine" / "cli.json"
+
+
+def find_cli(skill=SKILL):
+    """(指令, 登記的版本或 None, 從哪裡找到的)；找不到時 None。"""
+    env = os.environ.get("C2S_CLI")
+    if env:
+        return [t.strip('"') for t in shlex.split(env, posix=False)], None, "環境變數 C2S_CLI"
     try:
-        probe.write_text("", encoding="utf-8")
-        probe.unlink()
-        return candidates[1]
-    except OSError:
-        return candidates[2]
+        reg = json.loads(registry().read_text(encoding="utf-8"))
+        if Path(reg["cli"]).is_file():
+            return [reg["cli"]], reg.get("version"), str(registry())
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    for d in list(Path(skill).parents)[:3]:
+        for exe in [d / "c2s.exe", *sorted(d.glob("*/c2s.exe"))]:
+            if exe.is_file():
+                return [str(exe)], None, f"可攜版 {exe}"
+    return None
 
 
-def wheel_id(wheel):
-    """執行環境的戳記：檔名＋內容雜湊。同版本號重新打包時內容不同，要重新安裝（install.ps1 用相同格式）。"""
-    return f"{Path(wheel).name} {hashlib.sha256(Path(wheel).read_bytes()).hexdigest()[:16]}"
-
-
-def python_in(venv_path):
-    return venv_path / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-
-
-def ensure_runtime():
-    if sys.version_info < (3, 11):
-        sys.exit(f"Character-to-Spine 需要 Python 3.11 以上，目前是 {sys.version.split()[0]}")
-    wheels = sorted((SKILL / "core").glob("*.whl"))
-    if not wheels:
-        sys.exit(f"{SKILL / 'core'} 裡沒有 c2s 的 .whl，Skill 套件不完整，請重新解壓安裝")
-    wid = wheel_id(wheels[-1])
-    target = venv_dir(SKILL, wid)
-    stamp = target / "c2s-installed.txt"
-    if stamp.exists() and stamp.read_text(encoding="utf-8").strip() == wid:
-        return python_in(target)
-    print(f"第一次使用：安裝執行環境到 {target}（約 1～3 分鐘）", file=sys.stderr, flush=True)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    venv.create(target, with_pip=True, clear=True)
-    pip = [str(python_in(target)), "-m", "pip", "install", "--disable-pip-version-check", "-q"]
-    if subprocess.run([*pip, "-c", str(SKILL / "core" / "constraints.txt"), str(wheels[-1])]).returncode:
-        print("釘選版本安裝失敗，改裝與這個 Python 相容的最新版本", file=sys.stderr, flush=True)
-        subprocess.run([*pip, str(wheels[-1])], check=True)
-    stamp.write_text(wid, encoding="utf-8")
-    return python_in(target)
+def main(argv):
+    found = find_cli()
+    if not found:
+        print(f"找不到已安裝的 c2s。{HOW}", file=sys.stderr)
+        return 1
+    cmd, have, where = found
+    want = skill_version()
+    try:
+        # 安裝程式登記的版本與 c2s.exe 同時寫入，直接用；其他來源問 c2s 本身
+        have = have or subprocess.run([*cmd, "--version"], capture_output=True, text=True, encoding="utf-8",
+                                      errors="replace", timeout=300).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"{where} 的 c2s 無法執行（{e}）。{HOW}", file=sys.stderr)
+        return 1
+    if have != want:
+        print(f"版本不符，沒有執行：本 Skill 是 {want}，{where} 的 c2s 是 {have or '（讀不到版本）'}。"
+              "請安裝同一版的 Character-to-Spine（APP 或可攜版），再用同一個發布資料夾裡 Skills/character-to-spine/ 的 install.ps1 更新 Skill。",
+              file=sys.stderr)
+        return 1
+    return subprocess.run([*cmd, *argv]).returncode
 
 
 if __name__ == "__main__":
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # Windows 管線預設 cp950，Agent 讀到的中文會變亂碼
-    py = ensure_runtime()
-    sys.exit(subprocess.run([str(py), "-m", "character_to_spine.cli", *sys.argv[1:]]).returncode)
+    sys.exit(main(sys.argv[1:]))

@@ -54,6 +54,7 @@ def test_build_produces_versioned_zip_that_passes_the_scan(tmp_path):
     with zipfile.ZipFile(zip_path) as z:
         names = z.namelist()
         assert f'version: "{__version__}"' in z.read("character-to-spine/SKILL.md").decode("utf-8")
-    assert any(n.startswith(f"character-to-spine/core/character_to_spine-{__version__}-") for n in names)
-    assert not [n for n in names if "__pycache__" in n or n.endswith((".pyc", ".jar")) or "/.venv/" in n]
+    # 輕量版（D6）：c2s 由 APP 或可攜版提供，Skill 不帶核心的 wheel 或任何 Python 套件
+    assert not [n for n in names if "/core/" in n or n.endswith((".whl", ".pyc", ".pyd", ".jar")) or "__pycache__" in n or "/.venv/" in n]
+    assert {"character-to-spine/scripts/c2s.py", "character-to-spine/install.ps1"} <= set(names)
     assert scan_paths.scan(zip_path) == []

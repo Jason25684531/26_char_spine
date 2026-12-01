@@ -18,7 +18,7 @@
 
 ## 強制全部重做
 
-`c2s run <圖片> --no-cache`（`c2s expose` 也有）：每個階段都重做，不沿用任何快取或先前的結果。最終驗收或懷疑快取時用；平常用 `--resume`。
+`c2s run <圖片> --regenerate --no-cache`（`c2s expose` 也有）：每個階段都重做，不沿用任何快取或先前的結果。最終驗收或懷疑快取時用；平常用 `--resume`。
 
 ## 補圖來源鏈
 
@@ -26,7 +26,7 @@
 
 露出圈的來源依序是：部件自己的邊緣往內延伸 → See-through 圖層（只看圈內）→ 左右成對部件（`_l`／`_r`）的鏡射 → 本機補圖模型 MI-GAN（`install.ps1 -Inpaint`）→ 使用者同意過時用 Codex 內建 `image_gen`（`c2s run` 的輸出 `needs_generation`，見 `references/generative-repair.md`）→ 人工補畫。前一個通過就不用後一個；每個部件試了什麼寫在 `repair_tasks.md`。由 MI-GAN 補上的部件，看預覽時特別注意那一圈：數值判定看不出補進了不相干的紋理。
 
-`validate` 的 `exposure_scope` 為 FAIL 表示動畫或圖層順序在補圖之後改過，要重跑 `c2s run <圖片> --resume`。
+`validate` 的 `exposure_scope` 為 FAIL 表示動畫或圖層順序在補圖之後改過，要重跑 `c2s run <圖片> --resume --regenerate`。
 
 ## 拆補圖引擎與同角色參考圖
 

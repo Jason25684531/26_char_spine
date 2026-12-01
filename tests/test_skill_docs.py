@@ -81,7 +81,9 @@ def test_main_flow_is_short_and_advanced_options_live_in_references():
     """spec handoff-export「主要說明的長度」：日常情境各一條指令；生成式補圖的進階選項只在 references。"""
     text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
     table = text.split("## 日常操作", 1)[1].split("\n\n", 2)[1]
-    assert len([ln for ln in table.splitlines() if ln.startswith("| ") and "---" not in ln]) - 1 == 6
+    # spec skill-operation-routing：新角色、調參數、Mesh、只修一個部件、品質檢查、還原、匯出，各一列
+    assert len([ln for ln in table.splitlines() if ln.startswith("| ") and "---" not in ln]) - 1 == 7
+    assert "尚未併入" not in text
     for flag in ("--begin", "--reopen", "--rollback", "--unavailable", "--strategy", "--engine", "--reference", "--spine-exe"):
         assert flag not in text, flag
     assert "--spine-version" not in "".join(d.read_text(encoding="utf-8") for d in DOCS)
