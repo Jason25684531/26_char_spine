@@ -3,7 +3,9 @@
 用法：python scripts/release/viewer_sync_test.py --src <正式工作目錄> [--work output/v1.5.0/sync_test/<名稱>]
       [--out docs/acceptance/v1.5.0] [--cycles 10]
 輸出 <out>/sync_test.json 與 <out>/sync_test/*.png。每一步記錄 PID、同步結果與畫面量測；
-畫面沒有變化時關掉重開再量一次，重開才看到變化就記 fallback: restart 且該項 FAIL。結束時關閉 Viewer。
+畫面沒有變化時關掉重開再量一次，重開才看到變化就記 fallback: restart 且該項 FAIL。
+Viewer 開在隔離桌面（--desktop，預設 c2s_test；Mesa 軟體 OpenGL），整個實測在附加到那個桌面的執行緒上跑，使用者桌面不會出現
+Viewer 視窗；Viewer 放進本腳本的 Job Object（viewer_evidence.viewer_job），腳本怎麼結束它都跟著結束。
 """
 import argparse
 import hashlib
@@ -66,8 +68,8 @@ def period(frames, fps):
 
 
 class Session:
-    def __init__(self, wd, home, anim, out):
-        self.wd, self.home, self.anim, self.out = wd, home, anim, out
+    def __init__(self, wd, home, anim, out, desktop, job):
+        self.wd, self.home, self.anim, self.out, self.desktop, self.job = wd, home, anim, out, desktop, job
         self.pid = self.h = None
 
     def open(self):
@@ -75,13 +77,12 @@ class Session:
         (self.home / ".prefs" / "spine-skeletonviewer").write_text(
             ve.PREFS.format(zoom=ve.zoom_for(load_json(self.wd / "spine" / "character.json")["skeleton"]) if
                             (self.wd / "spine" / "character.json").exists() else 0.5, anim=self.anim), encoding="utf-8")
-        prev = ve.u32.GetForegroundWindow()
-        r = vb.open_viewer(self.wd)
+        r = vb.open_viewer(self.wd, desktop=self.desktop, job=self.job)
         self.pid = r.get("pid")
-        self.h = ve.window(self.pid) if self.pid else None
+        self.h = ve.window(self.pid) if r["status"] == "PASS" else None
         if not self.h:
             raise SystemExit(f"Viewer 沒有開起來：{r}")
-        ve.place(self.h, prev)
+        ve.place(self.h, (0, 0))
         time.sleep(1.5)
         return r
 
@@ -101,14 +102,19 @@ def main(argv=None):
     ap.add_argument("--out", default=str(ROOT / "docs" / "acceptance" / "v1.5.0"))
     ap.add_argument("--cycles", type=int, default=10)
     ap.add_argument("--name", default="sync_test", help="輸出 <out>/<name>.json 與 <out>/<name>/*.png")
+    ap.add_argument("--desktop", default="c2s_test", help="在這個名稱的隔離桌面上開 Viewer；使用者桌面不會出現 Viewer 視窗")
     a = ap.parse_args(argv)
+    os.environ["C2S_JAVA"] = str(ve.swgl_java())
+    return ve.on_desktop(a.desktop, run, a, ve.viewer_job())  # 找視窗、擺放、擷取都只看得到執行緒所在桌面的視窗
+
+
+def run(a, job):
     src = Path(a.src)
     work = Path(a.work or ROOT / "output" / "v1.5.0" / "sync_test" / src.name)
     out = Path(a.out).resolve()  # user.home 必須是絕對路徑：Viewer 的 cwd 是角色的 spine/
     shots = out / a.name
     home = out / ".viewer_home"
     os.environ["JAVA_TOOL_OPTIONS"] = f"-Duser.home={home}"
-    os.environ["C2S_VIEWER_BACKGROUND"] = "1"
     before = tree_hash(src)
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
@@ -123,7 +129,7 @@ def main(argv=None):
     part = max(names, key=lambda n: (np.asarray(Image.open(work / "layers" / f"{n}.png"))[..., 3] > 0).sum())
     part_png = (work / "layers" / f"{part}.png").read_bytes()
     vb.sync(work)
-    s = Session(work, home, anim, shots)
+    s = Session(work, home, anim, shots, a.desktop, job)
     opened = s.open()
     steps = []
 
@@ -154,7 +160,7 @@ def main(argv=None):
         if ok and rec["pid_same"]:
             rec.update(hot_reload="PASS", status="PASS")
         else:
-            vb.close(work)  # 確認是不是要重開才生效
+            ve.end_viewers(job)  # 確認是不是要重開才生效
             s.open()
             m2 = measure(s.frames(seconds), fps)
             ok2, _ = expect(m2)
@@ -216,11 +222,11 @@ def main(argv=None):
     set_marker(False)
     write_anims()
     vb.sync(work)
-    vb.close(work)
+    ve.end_viewers(job)
     after = tree_hash(src)
     result = {"src": str(src), "work": str(work), "animation": anim, "marker_part": part, "pid": opened.get("pid"), "final_pid": s.pid, "open": opened.get("status"),
               "steps": steps, "source_unchanged": before == after,
-              "note": "官方 Skeleton Viewer 3.8.99 真實視窗（PrintWindow 背景擷取，Viewer 在最底層）；hot_reload PASS 表示 PID 不變且畫面出現預期變化；fallback: restart 表示需要重開，該項 FAIL"}
+              "note": f"官方 Skeleton Viewer 3.8.99 真實視窗（隔離桌面 {a.desktop}、PrintWindow 擷取）；hot_reload PASS 表示 PID 不變且畫面出現預期變化；fallback: restart 表示需要重開，該項 FAIL"}
     result["status"] = "PASS" if result["source_unchanged"] and all(x["status"] == "PASS" for x in steps) else "FAIL"
     save_json(out / f"{a.name}.json", result)
     print(result["status"], f"source_unchanged={result['source_unchanged']}", out / f"{a.name}.json")
