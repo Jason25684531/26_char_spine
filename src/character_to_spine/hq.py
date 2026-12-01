@@ -488,7 +488,7 @@ def main(argv=None):
         _rerig_if_resized(wd, r["resized"])
     motions = ",".join(load_json(wd / "animations.json"))
     out = {"hq": {k: r[k] for k in ("cloud", "manual", "review", "resized")},
-           "refine": refine(wd, motions), "validate": validate(wd)["status"]}
+           "refine": refine(wd, motions, quality="high"), "validate": validate(wd)["status"]}
     write_previews(wd)
     write_report(wd)
     print(json.dumps(out, ensure_ascii=False, default=str)[:4000])
