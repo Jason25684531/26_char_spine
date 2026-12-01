@@ -31,7 +31,8 @@ def test_unsupported_invalidates_previous_success(synth, tmp_path):
     doc = load_json(img.with_suffix(".parts.json"))
     doc["unsupported"] = "多個角色"
     img.with_suffix(".parts.json").write_text(json.dumps(doc), encoding="utf-8")
-    assert c2s("run", img, "--workdir", tmp_path / "w", cwd=tmp_path)[0] == 3
+    # 既有成果的專案要明確要求重新生成（防誤重生）；重新生成時發現不支援，舊的成功輸出必須作廢
+    assert c2s("run", img, "--workdir", tmp_path / "w", "--regenerate", cwd=tmp_path)[0] == 3
     wd = tmp_path / "w"
     assert not (wd / "rig.json").exists() and not (wd / "spine" / "character.json").exists()
     assert load_json(wd / "validation_report.json")["status"] == "UNSUPPORTED"
