@@ -548,6 +548,22 @@ def _service_results(monkeypatch, tmp_path):
     return out
 
 
+def test_main_screen_never_shows_tool_names_pids_locks_or_raw_metrics(win, monkeypatch, tmp_path):
+    results = _service_results(monkeypatch, tmp_path)
+    for r in results:
+        assert r.get("message"), r
+        for text in (r["message"], r.get("next", "")):
+            shown = service.plain(text)
+            assert not FORBIDDEN.search(shown), (text, shown)
+        win._show_result(r)
+        if "checks" in r:
+            win._after_check(r)
+        texts = _screen_texts(win)
+        assert not [t for t in texts if FORBIDDEN.search(t)], [t for t in texts if FORBIDDEN.search(t)]
+    win.btnLog.setChecked(True)
+    assert "install.ps1" in win.textLog.toPlainText() and "0.1977" in win.textLog.toPlainText()  # 原文在進階紀錄
+
+
 def test_missing_tools_point_at_the_install_button(win, monkeypatch, tmp_path):
     opened, applied = _service_results(monkeypatch, tmp_path)[:2]
     for r in (opened, applied):
