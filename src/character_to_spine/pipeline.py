@@ -3,6 +3,8 @@ from pathlib import Path
 
 import hashlib
 import math
+import shutil
+import time
 
 from . import C2SError, NeedsInput, __version__, load_json, save_json
 from .analyzer import analyze
@@ -11,7 +13,7 @@ from .animation_builder import build_animations
 from .exposure import expose
 from .image_processor import prepare
 from .preview import write_previews
-from .quality import check, refine
+from .quality import PURITY_KINDS, check, refine
 from .report import report
 from .rig_builder import build_rig
 from .spine_exporter import DEFAULT_SPINE_VERSION
@@ -73,12 +75,13 @@ def _files(*paths):
 
 def run(image, motion="happy", workdir=None, parts=None, preset=None,
         spine_exe=None, resume=False, engine="auto", references=(), viewer=False,
-        before_stage=None, no_cache=False):
+        before_stage=None, no_cache=False, quality="standard"):
     """analyze → prepare → rig → animate → expose → refine（含 export）→ validate → preview → report。缺資料時停在那一步並回報接續方式。
     viewer：流程完成後開啟官方 Skeleton Viewer（已開啟則同步）；結果放在 steps["viewer"]，失敗或 BLOCKED 不影響整體狀態。
     resume：讀 run_state.json，跳過指紋相同（輸入與參數都沒變）而且輸出還在的階段；中斷後接續用。
     每個階段的指紋＝前一階段的指紋＋它自己的外部輸入，所以上游改了，下游一定重做。
-    before_stage(名稱)：每個階段開始前呼叫（進度回報；丟出例外＝在階段之間取消，已完成的階段不受影響）。"""
+    before_stage(名稱)：每個階段開始前呼叫（進度回報；丟出例外＝在階段之間取消，已完成的階段不受影響）。
+    quality：standard／high（設計 D8），決定純度檢查的目標輪廓。"""
     wd = resolve_workdir(image, workdir)
     image = Path(image)
     state_path = wd / "run_state.json"
@@ -87,8 +90,8 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
     extra = {  # 各階段在前一階段之外，還會讀到的外部輸入。輪到該階段時才計算（前面的階段會寫出它們）
         # 工作目錄的 parts.json 是 analyze 寫出的正規化複本；只有沒有其他來源時它才是輸入
         "analyze": lambda: [__version__, CODE_ID, preset, engine, *_files(image, parts or (sidecar if sidecar.exists() else wd / "parts.json"))],
-        "prepare": lambda: _files(wd / "parts.json", sidecar.with_name(image.stem + ".overrides"), wd / "overrides",
-                                  *[Path(r) / "masks" for r in references]),
+        "prepare": lambda: [*([quality] if quality != "standard" else []), *_files(wd / "parts.json", sidecar.with_name(image.stem + ".overrides"), wd / "overrides",
+                                  *[Path(r) / "masks" for r in references])],
         # refine 的指紋保留輸出版本（已固定 3.8.99）：既有專案續跑時不會因為拿掉 --spine-version 而重做
         "rig": lambda: [preset], "animate": lambda: [motion], "refine": lambda: [motion, DEFAULT_SPINE_VERSION, spine_exe or ""],
     }
@@ -123,7 +126,7 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
         stage("rig", "rig.json", lambda: build_rig(wd, preset))
         stage("animate", "animations.json", lambda: build_animations(wd, motion))
         stage("expose", "expose/state.json", lambda: expose(wd, cache=not no_cache))  # 被遮區只留動畫會露出的那一圈
-        stage("refine", "quality/quality_report.json", lambda: refine(wd, motion, spine_exe, cache=not no_cache))  # 品質檢查與自我修正，結束時 export
+        stage("refine", "quality/quality_report.json", lambda: refine(wd, motion, spine_exe, cache=not no_cache, quality=quality))  # 品質檢查與自我修正，結束時 export
         stage("validate", "validation_report.json", lambda: validate(wd))
         stage("preview", "preview", lambda: write_previews(wd))
         stage("report", "report/visual_check.png", lambda: str(report(wd)))  # 修補優先順序、三格對照、視覺驗收總覽
@@ -139,9 +142,20 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
     return out
 
 
-def expose_part(wd, names, expand=False):
+class Blocked(C2SError):
+    """換上的圖層有必要缺陷（quality.BLOCKING），不發布。result：缺陷清單與候選區位置。
+    丟出例外讓呼叫端的交易（CLI 的 restore_on_error、Assistant 的 _transaction）把已發布的檔案還原。"""
+
+    def __init__(self, result):
+        super().__init__(f"{result['message']}。下一步：{result['next']}")
+        self.result = result
+
+
+def expose_part(wd, names, expand=False, quality="standard"):
     """局部補圖（prepare --replace）之後的露出圈（設計 D4）：只改寫 names；全部重算會改變的其他部件列在 affected，
-    expand 才一併改寫。接著對這些部件與相接的部件做快速驗證：不擴大會讓動畫露出空白時，狀態不是通過並指出部件與動畫。
+    expand 才一併改寫。接著對這些部件與相接的部件做快速驗證。有必要缺陷時丟出 Blocked（不發布）：
+    任何部件「露出卻沒有內容」（不擴大會讓動畫露出空白），或寫到的部件有 foreign／overfill／review（設計 D5）。
+    被擋下的圖層與缺陷標示圖先存到候選區 candidates/<時間>/（不在交易範圍內，還原時留著；交付不含它）。
     還沒裁過露出圈的專案（prepare 不是局部的）照全部重算。"""
     wd = Path(wd)
     if not (wd / "expose" / "state.json").exists():
@@ -150,13 +164,39 @@ def expose_part(wd, names, expand=False):
     r = expose(wd, only=names)
     if expand and r["affected"]:
         r = {**expose(wd, only=[*names, *r["affected"]]), "expanded": r["affected"]}
-    r["check"] = check(wd, parts=[*names, *r["affected"]])
-    bare = [d for d in r["check"]["defects"] if d["kind"] == "uncovered"]
-    if bare:
-        r.update(status="BLOCKED", message="只更新了指定部件；不擴大時動畫會露出沒有內容的區域："
-                 + "；".join(f"{d['part']}（{d['animation']}）" for d in bare),
-                 next="重做這次替換並一併更新相鄰部件（CLI 加 --expand）")
+    r["check"] = check(wd, parts=[*names, *r["affected"]], quality=quality)
+    written = {*names, *r.get("expanded", [])}
+    bad = [d for d in r["check"]["defects"] if d["kind"] == "uncovered" or (d["kind"] in PURITY_KINDS and d["part"] in written)]
+    if bad:
+        bare = [d for d in bad if d["kind"] == "uncovered"]
+        r.update(status="BLOCKED", defects=bad, candidates=_keep_candidates(wd, sorted(written), bad),
+                 message="沒有發布，已發布的版本不變。" + "；".join(
+                     f"{d['part']}：{d['kind']}" + (f"（{d['animation']}）" if d.get("animation") else "")
+                     + (f"，來自 {d['from']}" if d.get("from") else "") + f"，位置 {d['bbox']}" for d in bad),
+                 next="重做這次替換並一併更新相鄰部件（CLI 加 --expand）" if len(bare) == len(bad)
+                 else "修正候選區的圖層（缺陷標示圖 defects.png）後重新替換")
+        raise Blocked(r)
     return r
+
+
+def _keep_candidates(wd, names, defects):
+    """被擋下的圖層、缺陷清單與缺陷標示圖（原圖上框出位置）存到 candidates/<時間>/，回傳它相對工作目錄的路徑。"""
+    from PIL import Image, ImageDraw
+    out = wd / "candidates" / time.strftime("%Y%m%d-%H%M%S")
+    (out / "layers").mkdir(parents=True, exist_ok=True)
+    meta = {e["name"]: e for e in load_json(wd / "metadata.json")["parts"] if "file" in e}
+    for n in names:
+        if n in meta and (wd / meta[n]["file"]).exists():
+            shutil.copyfile(wd / meta[n]["file"], out / "layers" / f"{n}.png")
+    img = Image.open(wd / "source_rgba.png").convert("RGB")
+    draw = ImageDraw.Draw(img)
+    for d in defects:
+        x, y, w, h = d["bbox"]
+        draw.rectangle([x, y, x + w - 1, y + h - 1], outline=(255, 0, 0), width=2)
+        draw.text((x + 2, y + 2), f"{d['part']}:{d['kind']}", fill=(255, 0, 0))
+    img.save(out / "defects.png")
+    save_json(out / "defects.json", defects)
+    return out.relative_to(wd).as_posix()
 
 
 def _rerig_if_resized(wd, names):
