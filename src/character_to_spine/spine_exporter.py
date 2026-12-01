@@ -279,7 +279,7 @@ def export(workdir, spine_version=DEFAULT_SPINE_VERSION, spine_exe=None):
     json_path = out / "character.json"  # 最後寫：開著的 Viewer 不會讀到新 JSON 配舊 Atlas
     # Viewer 只看 JSON／Atlas 的修改時間：貼圖變了 JSON 內容相同也要重寫，Viewer 才會重新載入
     if written or not (json_path.is_file() and json_path.read_text(encoding="utf-8") == json.dumps(data, ensure_ascii=False, indent=2)):
-        save_json(json_path, data)
+        save_json(json_path, data, force=True)
         # 輸出真的變了，舊的品質報告才失效；內容相同的重新匯出（例如 c2s export --to）不動它
         (wd / "quality" / "quality_report.json").unlink(missing_ok=True)
     report = {"json": str(json_path), "spine_version": spine_version, **conv,

@@ -1,5 +1,6 @@
 """Character-to-Spine：2D 角色圖片 → 分層 PNG → Spine 骨架與動畫。"""
 import ctypes
+import io
 import json
 import os
 import sys
@@ -143,10 +144,41 @@ def project_lock(workdir, op):
         yield
 
 
-def save_json(path, data):
+def _same_bytes(path, data):
+    try:
+        return path.is_file() and path.stat().st_size == len(data) and path.read_bytes() == data
+    except OSError:
+        return False
+
+
+def write_if_changed(path, data):
+    """寫入 bytes（或 str，UTF-8）；檔案已是同樣內容就不動。回傳 True＝真的寫了。"""
+    path = Path(path)
+    data = data.encode("utf-8") if isinstance(data, str) else data
+    if _same_bytes(path, data):
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return True
+
+
+def save_image(img, path):
+    """PIL 影像存成 PNG；編碼結果與現有檔案相同就不寫（重算出同樣像素時不重寫圖層、遮罩與素材包）。"""
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return write_if_changed(path, buf.getvalue())
+
+
+def save_json(path, data, force=False):
+    """force：內容相同也重寫（Viewer 只看修改時間，貼圖變了要靠重寫 JSON 通知它）。"""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
+    try:
+        if not force and path.is_file() and path.read_text(encoding="utf-8") == text:  # 內容沒變就不寫：不換 mtime、不增加寫入量（讀取已統一換行）
+            return path
+    except (OSError, ValueError):
+        pass
     # 先寫暫存檔再換上去：中途被中斷時原檔仍完整。唯一檔名：兩個程序同時寫同一檔不會寫進同一個暫存檔
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".c2s-tmp")
     try:

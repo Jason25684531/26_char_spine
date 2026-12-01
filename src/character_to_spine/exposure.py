@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import C2SError, cleanliness, gen_repair, inpaint, inside, load_json, mesh, reference, save_json
+from . import C2SError, cleanliness, gen_repair, inpaint, inside, load_json, mesh, reference, save_image, save_json, write_if_changed
 from .animation_builder import duration
 from .fusion import SEAM_BAND, fuse, judge
 from .preview import framing, image_to_canvas, slot_frames, world_matrices
@@ -432,8 +432,7 @@ def _draft(wd, state, name, kind, path):
     之後檔案仍是自己上次寫的（雜湊相同）就讀草稿，否則是 prepare 重寫過的新草稿。"""
     keep = wd / "expose" / "draft" / f"{name}.{kind}.png"
     if state.get(f"{name}.{kind}") != _sha(path) or not keep.exists():
-        keep.parent.mkdir(parents=True, exist_ok=True)
-        keep.write_bytes(Path(path).read_bytes())
+        write_if_changed(keep, Path(path).read_bytes())
     return np.array(Image.open(keep))
 
 
@@ -571,18 +570,18 @@ def expose(workdir, only=None, cache=True):
                 affected.append(name)
             continue
         target = inside(wd, e["file"])  # metadata.json 帶來的路徑：寫入前確認仍在專案內（S-02）
-        Image.fromarray(layer).save(target)
+        save_image(Image.fromarray(layer), target)
         state[f"{name}.layer"] = _sha(target)
         if name in drafted:  # 品質檢查以這張遮罩量「不可靠的補圖在動畫中露出多少」
-            Image.fromarray(ring[name].astype(np.uint8) * 255).save(wd / "repair_masks" / f"{name}.png")
+            save_image(Image.fromarray(ring[name].astype(np.uint8) * 255), wd / "repair_masks" / f"{name}.png")
             state[f"{name}.mask"] = _sha(wd / "repair_masks" / f"{name}.png")
-        Image.fromarray(full).save(wd / "masks" / f"{name}.exposed.png")
+        save_image(Image.fromarray(full), wd / "masks" / f"{name}.exposed.png")
         marked = wd / "gen_inputs" / f"{name}.png"
         if marked.exists() and full.any():
             # 生成工具只需要補這一圈：重寫 prepare 產生的輸入圖（原本標的是整個被遮區）
             img = source.copy()
             img[full > 0] = (*MARKER, 255)
-            Image.fromarray(img).save(marked)
+            save_image(Image.fromarray(img), marked)
             local = marked.with_name(f"{name}_local.json")
             if local.exists():
                 # 局部圖只留這個部件自己看得見的像素：畫面上沒有遮擋物，生成工具就不會把臉、手、道具重畫回圈裡
@@ -592,7 +591,7 @@ def expose(workdir, only=None, cache=True):
                 alone[seen] = source[seen]
                 alone[full > 0] = (*MARKER, 255)
                 x0, y0, x1, y1 = load_json(local)["box"]
-                Image.fromarray(alone[y0:y1, x0:x1]).save(marked.with_name(f"{name}_local.png"))
+                save_image(Image.fromarray(alone[y0:y1, x0:x1]), marked.with_name(f"{name}_local.png"))
         save_json(state_path, state)  # 寫完一個部件就存：中途失敗時，下次不會把裁過的圖層當成草稿
     # 破洞只算「原圖那裡有東西、而且不是從這個部件後面透出來的」：捲髮之間的背景、頭與花冠之間看得到的後髮都是原圖的樣子
     seen = {}

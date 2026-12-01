@@ -15,6 +15,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from . import save_image, write_if_changed
+
 PAD = 24
 
 
@@ -65,18 +67,18 @@ def write(wd, entries, canvas, odir, prov):
         d = root / name
         d.mkdir(parents=True, exist_ok=True)
         crop = (slice(y0, y1), slice(x0, x1))
-        Image.fromarray(src[crop]).save(d / "source_crop.png")
+        save_image(Image.fromarray(src[crop]), d / "source_crop.png")
         visible = src.copy()
         visible[..., 3] = np.minimum(src[..., 3], vis)
-        Image.fromarray(visible[crop]).save(d / "visible.png")
-        Image.fromarray(np.where(rep[crop] > 0, 255, 0).astype(np.uint8)).save(d / "repair_mask.png")
+        save_image(Image.fromarray(visible[crop]), d / "visible.png")
+        save_image(Image.fromarray(np.where(rep[crop] > 0, 255, 0).astype(np.uint8)), d / "repair_mask.png")
         over = src[crop][..., :3].copy()
         over = (over * 0.5 + 127).astype(np.uint8)
         if amodal is not None:
             edge = cv2.morphologyEx((amodal[crop] > 0).astype(np.uint8), cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0
             over[edge] = (0, 200, 0)
         over[rep[crop] > 0] = (over[rep[crop] > 0] * 0.4 + np.array([255, 0, 0]) * 0.6).astype(np.uint8)
-        Image.fromarray(over).save(d / "amodal_outline.png")
+        save_image(Image.fromarray(over), d / "amodal_outline.png")
         rec = prov.get("parts", {}).get(name, {})
         best = _best(odir, rec)
         tried = [f"- 第 {i + 1} 次：{a.get('strategy')}（{a.get('source')}），數值 {a.get('verdict')}"
@@ -86,12 +88,12 @@ def write(wd, entries, canvas, odir, prov):
         if best:
             layer = np.array(Image.open(Path(odir) / best["fused_candidate"]).convert("RGBA"))
             if layer.shape[:2] == (h, w):
-                Image.fromarray(layer[crop]).save(d / "best_candidate.png")
+                save_image(Image.fromarray(layer[crop]), d / "best_candidate.png")
         elif e.get("file") and (wd / e["file"]).exists():  # 原有引擎的草稿
             draft = np.zeros((h, w, 4), np.uint8)
             lay = np.array(Image.open(wd / e["file"]).convert("RGBA"))
             draft[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]] = lay
-            Image.fromarray(draft[crop]).save(d / "best_candidate.png")
+            save_image(Image.fromarray(draft[crop]), d / "best_candidate.png")
         readme = [f"# {name}：人工補畫素材", "",
                   f"原因：{e.get('reason') or '自動方法未通過'}", "",
                   f"畫布 {w}x{h}，本資料夾所有圖片都是裁切框 x={x0}..{x1 - 1}、y={y0}..{y1 - 1}（寬 {x1 - x0}、高 {y1 - y0}）。", "",
@@ -111,6 +113,6 @@ def write(wd, entries, canvas, odir, prov):
         ring_tried = describe_sources(e.get("exposed", {}))
         if ring_tried:
             readme += ["", "## 露出圈依序試過的來源", ""] + [f"- {s}" for s in ring_tried]
-        (d / "README.md").write_text("\n".join(readme) + "\n", encoding="utf-8")
+        write_if_changed(d / "README.md", "\n".join(readme) + "\n")
         out[name] = str(d)
     return out
