@@ -65,6 +65,18 @@ def _stage(rec, dst, label):
     return []
 
 
+def _manifest():
+    """建置紀錄。build_assistant.py 寫的是 {"commit", "artifacts": {"setup"／"portable": {file, sha256}}}，檔名相對 build/；
+    Skill 由 build_skill.py 輸出到 build/skill/character-to-spine/（資料夾）。這裡轉成 stage_app 用的形狀。"""
+    m = _load(OUT / "build" / "Build-Manifest.json")
+    if not m or "artifacts" not in m:
+        return m
+    out = {**m, **{k: {**v, "file": f"build/{v['file']}"} for k, v in m["artifacts"].items()}}
+    if (OUT / "build" / "skill" / "character-to-spine").is_dir():
+        out["skill"] = {"file": "build/skill/character-to-spine"}
+    return out
+
+
 def stage_app(build, app):
     """APP-Internal/APP（Setup、Portable/）與 APP-Internal/Skills/character-to-spine；回傳問題清單。"""
     if not build:
@@ -157,7 +169,7 @@ def assemble(commit, characters, audit=None):
     v151.ACC, v151.STALE = ACC, []  # ha_character 的 Viewer 擷取改讀 v1.5.2 的證據
     v151.missing.clear()
 
-    build = _load(OUT / "build" / "Build-Manifest.json")
+    build = _manifest()
     app = dm / "APP-Internal"
     problems = stage_app(build, app) + checks(commit, build)
     if app.is_dir():

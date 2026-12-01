@@ -493,3 +493,17 @@ def test_v152_stops_when_a_destination_exists(v152):
     with pytest.raises(SystemExit, match="已存在"):
         assemble_v152.assemble(commit, out / "characters", audit=_clean_audit)
     assert not dm.exists() and [p.name for p in poc.iterdir()] == ["keep.txt"]
+
+
+def test_v152_reads_the_manifest_written_by_build_assistant(tmp_path, monkeypatch):
+    """build_assistant.py 的建置紀錄把產物放在 artifacts 底下、檔名相對 build/；Skill 是 build/skill 下的資料夾。"""
+    asm = assemble_v152
+    out = tmp_path / "v1.5.2"
+    (out / "build" / "skill" / "character-to-spine").mkdir(parents=True)
+    (out / "build" / "Build-Manifest.json").write_text(json.dumps(
+        {"commit": "c" * 40, "artifacts": {"setup": {"file": "S.exe", "sha256": "x"}, "portable": {"file": "P.zip", "sha256": "y"}}}),
+        encoding="utf-8")
+    monkeypatch.setattr(asm, "OUT", out)
+    m = asm._manifest()
+    assert m["setup"] == {"file": "build/S.exe", "sha256": "x"} and m["portable"]["file"] == "build/P.zip"
+    assert m["skill"] == {"file": "build/skill/character-to-spine"} and m["commit"] == "c" * 40
