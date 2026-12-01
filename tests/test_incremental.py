@@ -441,3 +441,71 @@ def test_version_restore_is_kept_by_the_next_update(workcopy, tmp_path, monkeypa
     assert service.restore(w)["status"] == "ok"
     assert cli.main(["update", "-w", str(w)]) == 0
     assert _overrides(w, src) == ({"happy": {"speed": 1.25}}, {"happy": {"speed": 1.25}})
+
+
+def _fills(monkeypatch):
+    calls = []
+    real = exposure.fill_ring
+    monkeypatch.setattr(exposure, "fill_ring", lambda c: calls.append(c["name"]) or real(c))
+    return calls
+
+
+def _apply(w, calls, energy, **k):
+    calls.clear()
+    _set(w, "happy", energy=energy)
+    incremental.update(w, **k)
+    return list(calls), _digest(w)
+
+
+def test_amplitude_back_to_a_value_computed_two_changes_ago_does_not_inpaint(tmp_path, monkeypatch):
+    """spec cache-reuse：幅度 1.2 → 1.4 → 1.2，第三次不補圖，輸出與第一次逐位元相同（v1.5.1 效能報告的「只記最近一個值」）。"""
+    from test_exposure import _striped_hair
+    w = _striped_hair(tmp_path)
+    calls = _fills(monkeypatch)
+    first, second, third = (_apply(w, calls, e) for e in (1.2, 1.4, 1.2))
+    assert first[0] == second[0] == ["hair_back"], "前兩次是沒算過的幅度，要真的補圖，這個測試才量得到快取"
+    assert third == ([], first[1])
+
+
+def test_changed_layer_misses_the_fill_cache(tmp_path, monkeypatch):
+    from test_exposure import _striped_hair
+    w = _striped_hair(tmp_path)
+    calls = _fills(monkeypatch)
+    _apply(w, calls, 1.2)
+    draft = w / "expose" / "draft" / "hair_back.layer.png"  # 補圖的輸入：prepare 產生的草稿
+    im = np.array(Image.open(draft))
+    ys, xs = np.nonzero(im[..., 3])
+    im[ys[:50], xs[:50], 0] ^= 0x33
+    Image.fromarray(im).save(draft)
+    assert _apply(w, calls, 1.2)[0] == ["hair_back"]  # 同一個幅度，但圖層變了：不沿用之前的補圖
+
+
+def test_cache_over_the_limit_drops_the_least_recently_used_version_and_keeps_published_output(tmp_path, monkeypatch):
+    """spec cache-reuse：超過上限時最久沒用的版本被移除；目前發布的內容與不用快取算出來的相同。"""
+    from test_exposure import _striped_hair
+    w = _striped_hair(tmp_path)
+    shutil.rmtree(w / "expose" / "cache")
+    calls = _fills(monkeypatch)
+    _apply(w, calls, 1.2)
+    _apply(w, calls, 1.4)
+    monkeypatch.setattr(exposure, "CACHE_KEEP", len(list((w / "expose" / "cache").iterdir())))
+    assert _apply(w, calls, 1.2)[0] == []  # 1.2 剛用過；1.4 變成最久沒用
+    calls_new, published = _apply(w, calls, 1.3)  # 超過上限：淘汰 1.4
+    assert calls_new == ["hair_back"] and len(list((w / "expose" / "cache").iterdir())) == exposure.CACHE_KEEP
+    assert _apply(w, calls, 1.3, no_cache=True)[1] == published
+    assert _apply(w, calls, 1.2)[0] == []
+    assert _apply(w, calls, 1.4)[0] == ["hair_back"]
+
+
+@pytest.mark.xfail(strict=True, raises=Exception,
+                   reason="需要 B 線改 exposure.py：快取檔讀不出來時視為未命中（v1.5.2 D 線交件報告）。改好後拿掉這個標記")
+def test_corrupt_cache_file_is_a_miss(tmp_path, monkeypatch):
+    """spec cache-reuse：快取檔損毀時視為未命中並重算，不使用損毀的資料。"""
+    from test_exposure import _striped_hair
+    w = _striped_hair(tmp_path)
+    calls = _fills(monkeypatch)
+    expected = _apply(w, calls, 1.2)[1]
+    for f in (w / "expose" / "cache").iterdir():
+        f.write_bytes(f.read_bytes()[:40])
+    exposure.expose(w)
+    assert calls == ["hair_back"] and _digest(w) == expected
