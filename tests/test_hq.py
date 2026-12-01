@@ -1,0 +1,235 @@
+"""High Quality 拆補圖（design D8，tasks 6.2～6.7）。Ground Truth 由測試自己畫：每個像素屬於哪個部件寫死在這裡。"""
+import hashlib
+import json
+import socket
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from character_to_spine import gen_repair, hq
+
+TAN, SKIN, STRING, RED, DARK, BLUE = (205, 160, 100), (240, 190, 160), (90, 60, 40), (200, 30, 40), (120, 10, 20), (40, 80, 220)
+
+
+def _stripes(h, w, a, b):
+    img = np.zeros((h, w, 3), np.uint8)
+    img[:] = a
+    img[::4] = b
+    img[1::4] = b
+    return img
+
+
+def _png(path, arr):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(arr).save(path)
+
+
+def make_wd(tmp_path, back_candidates=(), consent=None):
+    """96×96：back（z1，紅與深紅條紋，完整是 x10..70、y10..86 的長方形）被 front（z2，藍色，x40..86、y30..60）擋住一塊。
+    back_candidates：[(檔名後綴, RGBA)] 放進 seethrough_candidates/。"""
+    wd = tmp_path / "wd"
+    rgba = np.zeros((96, 96, 4), np.uint8)
+    full_back = np.zeros((96, 96), bool)
+    full_back[10:86, 10:70] = True
+    front = np.zeros((96, 96), bool)
+    front[30:60, 40:86] = True
+    rgba[full_back, :3] = _stripes(96, 96, RED, DARK)[full_back]
+    rgba[front, :3] = BLUE
+    rgba[full_back | front, 3] = 255
+    _png(wd / "source_rgba.png", rgba)
+    vis_back, vis_front = full_back & ~front, front
+    for n, v, am in (("back", vis_back, full_back), ("front", vis_front, vis_front)):
+        _png(wd / "masks" / f"{n}.visible.png", (v * 255).astype(np.uint8))
+        _png(wd / "masks" / f"{n}.amodal.png", (am * 255).astype(np.uint8))
+        _png(wd / "masks" / f"{n}.repair.png", ((am & ~v) * 255).astype(np.uint8))
+    _png(wd / "masks" / "unknown.png", np.zeros((96, 96), np.uint8))
+    parts = []
+    for n, z, v in (("back", 1, vis_back), ("front", 2, vis_front)):
+        ys, xs = np.nonzero(v)
+        x, y, w, h = int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
+        lay = np.zeros_like(rgba)
+        lay[v] = rgba[v]
+        _png(wd / "layers" / f"{n}.png", lay[y:y + h, x:x + w])
+        parts.append({"name": n, "z": z, "x": x, "y": y, "w": w, "h": h, "file": f"layers/{n}.png", "status": "ok", "role": None})
+    for suffix, c in back_candidates:
+        _png(wd / "seethrough_candidates" / f"back_{suffix}.png", c)
+    (wd / "parts.json").write_text(json.dumps({"parts": [{"name": p["name"], "z": p["z"]} for p in parts]}), encoding="utf-8")
+    (wd / "metadata.json").write_text(json.dumps({"canvas": [96, 96], "preset": "humanoid-chibi", "absent": [], "unassigned_ratio": 0.0,
+                                                  "parts": parts}), encoding="utf-8")
+    if consent:
+        (wd / "overrides").mkdir()
+        (wd / "overrides" / "provenance.json").write_text(json.dumps({"parts": {}, "cloud_consent": consent}), encoding="utf-8")
+    return wd, rgba, full_back, front
+
+
+FULL_BACK = np.zeros((96, 96), bool)
+FULL_BACK[10:86, 10:70] = True
+FRONT = np.zeros((96, 96), bool)
+FRONT[30:60, 40:86] = True
+
+
+def _clean_back():
+    c = np.zeros((96, 96, 4), np.uint8)
+    c[FULL_BACK, :3] = _stripes(96, 96, RED, DARK)[FULL_BACK]
+    c[FULL_BACK, 3] = 255
+    return c
+
+
+def _dirty_back():
+    c = _clean_back()
+    c[FULL_BACK & FRONT, :3] = BLUE  # 把遮擋物抄進被遮區
+    return c
+
+
+@pytest.fixture
+def no_migan(monkeypatch):
+    """只留 See-through 與匯入兩個來源，結果由測試準備的候選決定。"""
+    def unavailable(*a):
+        raise hq.Unavailable("測試：關掉本機補圖")
+    monkeypatch.setattr(hq, "_migan", unavailable)
+    monkeypatch.setattr(hq, "_texture", unavailable)
+
+
+def _sha(p):
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def test_strings_over_the_arm_belong_to_the_guitar():
+    """6.2：歸屬圖把琴弦判給手臂（手臂在前），See-through 的吉他圖層畫了琴弦、手臂圖層沒有，而且琴弦不是手臂的材質：改歸吉他。"""
+    rgba = np.zeros((60, 60, 4), np.uint8)
+    guitar = np.zeros((60, 60), bool)
+    guitar[5:55, 5:55] = True
+    arm = np.zeros((60, 60), bool)
+    arm[20:40, 10:50] = True
+    strings = np.zeros((60, 60), bool)
+    strings[[10, 14, 25, 29, 45, 49], 5:55] = True  # 琴弦橫過整把吉他，包括手臂所在的位置
+    rgba[guitar, :3] = TAN
+    rgba[arm, :3] = SKIN
+    rgba[strings, :3] = STRING
+    rgba[guitar, 3] = 255
+    vis = {"guitar": guitar & ~arm, "arm": arm.copy()}
+    g_cand = np.zeros_like(rgba)
+    g_cand[guitar, :3] = TAN
+    g_cand[strings, :3] = STRING
+    g_cand[guitar, 3] = 255
+    a_cand = np.zeros_like(rgba)
+    a_cand[arm, :3] = SKIN
+    a_cand[arm, 3] = 255
+    st = {"guitar": [("seethrough", "7", g_cand)], "arm": [("seethrough", "7", a_cand)]}
+    new, moves, _ = hq.refine_owner(rgba, vis, {"guitar": 1, "arm": 2}, st)
+    on_arm = strings & arm
+    assert new["guitar"][on_arm].all() and not new["arm"][on_arm].any()
+    assert new["arm"][arm & ~strings].all()  # 手臂本身不動
+    assert any(m["part"] == "arm" and m["to"] == "guitar" and m["px"] == int(on_arm.sum()) for m in moves)
+
+
+def test_occluded_part_gets_its_full_contour_and_unknown_is_not_transparent():
+    """6.3：被擋住的部分在完整輪廓內是必要補圖；沒有輪廓證據的被遮區是推測性補圖，不是合法透明；原圖的空隙才是合法透明。"""
+    fg = np.zeros((40, 40), bool)
+    fg[5:35, 5:35] = True
+    fg[15:20, 5:9] = False  # 原圖本來就透出背景的缺口
+    vis = fg.copy()
+    vis[10:30, 20:35] = False
+    zown = np.where(fg & ~vis, 5, np.where(vis, 1, -10 ** 9))
+    amodal = fg | np.pad(np.ones((30, 30), bool), 5)  # 完整輪廓
+    r = hq.regions(fg, vis, amodal & fg, np.zeros_like(fg), np.zeros_like(fg), zown, 1)
+    assert r["required"].sum() == (fg & ~vis).sum() and not r["speculative"].any()
+    unknown_case = hq.regions(fg, vis, None, fg & ~vis, np.zeros_like(fg), zown, 1)
+    assert unknown_case["speculative"].sum() == (fg & ~vis).sum()
+    assert not (unknown_case["legal_transparent"] & (fg & ~vis)).any()
+    assert r["legal_transparent"][15:20, 5:9].any()
+
+
+def test_contaminated_first_candidate_falls_through_to_the_next(tmp_path, no_migan):
+    """6.4：第一個 See-through 候選把遮擋物（藍）抄進被遮區，被拒絕並留下原因；第二個乾淨的被採用。"""
+    wd, rgba, full_back, front = make_wd(tmp_path, [("seethrough_seed1", _dirty_back()), ("seethrough_seed2", _clean_back())])
+    r = hq.reconstruct(wd)
+    back = r["parts"]["back"]
+    assert back["adopted"]["candidate"] == "seethrough seed 2"
+    first = back["attempts"][0]
+    assert first["result"] == "reject" and any(d["kind"] == "foreign" and d["from"] == "front" for d in first["defects"])
+    meta = json.loads((wd / "metadata.json").read_text(encoding="utf-8"))
+    e = next(e for e in meta["parts"] if e["name"] == "back")
+    layer = np.array(Image.open(wd / e["file"]))
+    hidden = (full_back & front)[e["y"]:e["y"] + e["h"], e["x"]:e["x"] + e["w"]]
+    assert (layer[hidden, 3] == 255).all() and not (np.abs(layer[hidden, :3].astype(int) - BLUE).sum(-1) < 30).any()
+
+
+def test_all_candidates_failing_leaves_layer_unchanged_and_lists_manual(tmp_path, no_migan):
+    """6.4／6.5：全部候選都不通過（含無法對位的匯入圖）：狀態未通過、列入人工補畫，已發布的圖層位元不變。"""
+    wd, rgba, full_back, front = make_wd(tmp_path, [("seethrough_seed1", _dirty_back())])
+    noise = np.random.default_rng(0).integers(0, 255, (50, 70, 4), dtype=np.uint8)
+    _png(wd / "hq" / "import" / "back.png", noise)
+    before = _sha(wd / "layers" / "back.png")
+    r = hq.reconstruct(wd)
+    assert r["parts"]["back"]["status"] == "failed" and "back" in r["manual"]
+    assert _sha(wd / "layers" / "back.png") == before
+    sources = {a["source"]: a for a in r["parts"]["back"]["attempts"]}
+    assert sources["imported"]["result"] == "reject"
+    meta = json.loads((wd / "metadata.json").read_text(encoding="utf-8"))
+    assert next(e for e in meta["parts"] if e["name"] == "back")["status"] == "needs_manual"
+    assert "back" in json.loads((wd / "missing_parts.json").read_text(encoding="utf-8"))["needs_manual"][0]["name"]
+
+
+def test_imported_candidate_with_other_size_and_offset_is_aligned(tmp_path, no_migan):
+    """6.5：外部候選（人工提供）尺寸與位置都不同：自動對位後採用，來源記為人工提供。"""
+    wd, rgba, full_back, front = make_wd(tmp_path)
+    crop = _clean_back()[4:92, 6:76]  # 位移
+    big = np.array(Image.fromarray(crop).resize((crop.shape[1] * 5 // 4, crop.shape[0] * 5 // 4), Image.NEAREST))  # 放大 1.25 倍
+    _png(wd / "hq" / "import" / "back_painted.png", big)
+    r = hq.reconstruct(wd)
+    back = r["parts"]["back"]
+    assert back["adopted"]["source"] == "imported" and "人工提供" in back["adopted"]["candidate"]
+    assert back["status"] in ("pass", "review")
+
+
+def test_no_consent_means_blocked_and_no_network(tmp_path, no_migan, monkeypatch):
+    """6.6：沒有同意紀錄：不做任何對外連線，雲端來源記 BLOCKED；既有同意不涵蓋的用途或 Provider 也是 BLOCKED。"""
+    def refuse(*a, **k):
+        raise AssertionError("High 模式不得對外連線")
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    wd, rgba, full_back, front = make_wd(tmp_path, [("seethrough_seed1", np.zeros((96, 96, 4), np.uint8))])
+    assert hq.reconstruct(wd)["cloud"]["status"] == "BLOCKED"
+    granted = {"granted": True, "scope": gen_repair.IMAGE_GEN_TOOL}
+    assert hq.cloud_gate({"cloud_consent": granted}, purpose="visual_review")["status"] == "BLOCKED"
+    assert hq.cloud_gate({"cloud_consent": granted}, provider="other-cloud")["status"] == "BLOCKED"
+    assert hq.cloud_gate({"cloud_consent": granted})["status"] == "available_via_agent"
+    assert not list((tmp_path / "wd").glob("overrides/provenance.json"))  # 沒有替任何專案新增同意紀錄
+
+
+def test_every_repaired_part_has_range_source_candidate_and_a_coverage_map(tmp_path, no_migan):
+    """6.7：有補圖的部件都有範圍、來源、候選編號；輸出一張補圖範圍圖與編輯安全範圍。"""
+    wd, rgba, full_back, front = make_wd(tmp_path, [("seethrough_seed1", _clean_back())])
+    r = hq.reconstruct(wd)
+    rec = r["parts"]["back"]["repaired"]
+    assert rec["px"] == int((full_back & front).sum()) and rec["bbox"] and rec["source"] == "seethrough" and rec["candidate"]
+    assert (wd / "hq" / "coverage.png").exists() and (wd / "masks" / "back.outline.png").exists()
+    assert json.loads((wd / "hq" / "report.json").read_text(encoding="utf-8"))["quality"] == "high"
+
+
+def test_flat_colour_fill_is_rejected_when_the_part_is_textured(tmp_path, no_migan):
+    """平塗色塊：條紋部件的被遮區補成單色（Telea 邊緣延伸的樣子）不採用，換下一個候選。"""
+    flat = _clean_back()
+    flat[FULL_BACK & FRONT, :3] = RED
+    wd, rgba, full_back, front = make_wd(tmp_path, [("seethrough_seed1", flat), ("seethrough_seed2", _clean_back())])
+    r = hq.reconstruct(wd)
+    first = r["parts"]["back"]["attempts"][0]
+    assert first["result"] == "reject" and [d["kind"] for d in first["defects"]] == ["flat"]
+    assert r["parts"]["back"]["adopted"]["candidate"] == "seethrough seed 2"
+
+
+def test_own_texture_fills_the_hidden_area_without_occluder_colours(tmp_path, monkeypatch):
+    """沒有 See-through 候選、MI-GAN 不可用：由部件自己看得見的紋理補滿被遮區，裡面沒有遮擋物的藍色。"""
+    def unavailable(*a):
+        raise hq.Unavailable("測試：沒有 MI-GAN")
+    monkeypatch.setattr(hq, "_migan", unavailable)
+    wd, rgba, full_back, front = make_wd(tmp_path)
+    r = hq.reconstruct(wd)
+    assert r["parts"]["back"]["adopted"]["source"] == "texture"
+    meta = json.loads((wd / "metadata.json").read_text(encoding="utf-8"))
+    e = next(e for e in meta["parts"] if e["name"] == "back")
+    layer = np.array(Image.open(wd / e["file"]))
+    hidden = (full_back & front)[e["y"]:e["y"] + e["h"], e["x"]:e["x"] + e["w"]]
+    assert (layer[hidden, 3] == 255).all() and not (np.abs(layer[hidden, :3].astype(int) - BLUE).sum(-1) < 60).any()
