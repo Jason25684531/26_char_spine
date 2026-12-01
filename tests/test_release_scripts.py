@@ -222,3 +222,30 @@ def test_reexport_images_hashes_only_spine_pngs(tmp_path):
     before = reexport.images(tmp_path)
     (images / "a.png").write_bytes(b"b")
     assert reexport.images(tmp_path) != before
+
+
+# v1.5.1 安裝包實際收錄的 Qt 檔（_internal/PySide6/ 之下）與第三方套件的頂層模組
+QT_BUNDLE = ["Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll", "Qt6Svg.dll", "opengl32sw.dll",
+             *(f"plugins/platforms/{n}.dll" for n in ("qwindows", "qdirect2d", "qminimal", "qoffscreen")),
+             "plugins/styles/qmodernwindowsstyle.dll", "plugins/iconengines/qsvgicon.dll",
+             *(f"plugins/imageformats/{n}.dll" for n in ("qgif", "qicns", "qico", "qjpeg", "qsvg", "qtga", "qtiff",
+                                                          "qwbmp", "qwebp")),
+             "plugins/generic/qtuiotouchplugin.dll", "plugins/networkinformation/qnetworklistmanager.dll",
+             *(f"plugins/tls/{n}.dll" for n in ("qcertonlybackend", "qopensslbackend", "qschannelbackend"))]
+BUNDLED_MODULES = ["PySide6", "shiboken6", "numpy", "cv2", "PIL", "typing_extensions"]
+
+
+def test_collect_licenses_covers_bundled_qt_and_lists_every_package(tmp_path):
+    """v1.5.1 漏了 Qt DLL 內含第三方元件的授權、LICENSES.md 漏列 typing_extensions：兩種缺漏都會進 missing（建置失敗）。"""
+    import build_assistant
+    internal = tmp_path / "_internal"
+    for rel in [f"PySide6/{q}" for q in QT_BUNDLE] + BUNDLED_MODULES:
+        (internal / rel).parent.mkdir(parents=True, exist_ok=True)
+        (internal / rel).touch()
+    assert build_assistant.collect_licenses(tmp_path)["missing"] == []
+    notices = tmp_path / "licenses" / "Qt-third-party"
+    manifest = json.loads((notices / "components.json").read_text(encoding="utf-8"))
+    for f in (f for c in manifest["components"] for f in c["files"]):  # 授權全文是收集時的原樣位元組
+        assert hashlib.sha256((notices / f["path"]).read_bytes()).hexdigest() == f["sha256"], f["path"]
+    (internal / "PySide6" / "plugins" / "imageformats" / "qnew.dll").touch()
+    assert any("qnew.dll" in m for m in build_assistant.collect_licenses(tmp_path)["missing"])
