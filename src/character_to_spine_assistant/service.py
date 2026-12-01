@@ -513,10 +513,15 @@ def _refuse_mesh(mesh):
 
 @_safe
 def mesh_status(workdir):
-    """目前的網格設定與實際面數（唯讀）；核心沒有網格功能時 status＝unavailable。"""
+    """目前的網格設定與實際面數（唯讀）；核心沒有網格功能時 status＝unavailable。
+    核心的 status 停用時 target 為 None、也不帶 mode／per_part：設定取自 parts.json 的 mesh（設計 D5），介面才有值可顯示。"""
     if _mesh is None:
         return {"status": "unavailable", "message": NO_MESH, "next": "更新到含網格功能的版本；其他功能照常可用"}
-    return _mesh.status(Path(workdir))
+    wd = Path(workdir)
+    pj = wd / "parts.json"
+    cfg = {"target": 2000, "mode": "adaptive", "per_part": {},
+           **((load_json(pj).get("mesh") or {}) if pj.exists() else {})}
+    return {**_mesh.status(wd), **{k: cfg[k] for k in ("target", "mode", "per_part")}}
 
 
 @_safe

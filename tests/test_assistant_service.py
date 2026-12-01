@@ -815,3 +815,24 @@ def test_without_mesh_core_status_says_unavailable_and_apply_refuses(workcopy, m
     assert service.mesh_status(wd)["status"] == "unavailable" and service.mesh_preview(wd) == {}
     r = service.apply_params(wd, mesh={"enabled": True, "target": 500})
     assert r["status"] == "needs_input" and r["message"] == service.NO_MESH
+
+
+def test_real_mesh_applies_with_params_status_keeps_settings_and_restore_goes_back(workcopy, monkeypatch):
+    """真的 mesh 模組：與動畫參數一次套用；狀態帶回設定（停用時也有面數與配置可顯示）；版本還原回到套用前的輸出。"""
+    wd = workcopy("synth_a")
+    _real_sync(monkeypatch)
+    assert service.apply_params(wd)["status"] == "ok"  # 首次發佈：沒有網格
+    before = (wd / "spine" / "character.json").read_bytes()
+    st = service.mesh_status(wd)
+    assert st["status"] == "ok" and st["enabled"] is False and st["target"] == 2000 and st["mode"] == "adaptive"
+    r = service.apply_params(wd, changes={"happy": {"energy": 1.3}},
+                             mesh={"enabled": True, "target": 500, "mode": "uniform", "per_part": {}})
+    assert r["status"] == "ok", r
+    m = r["mesh"]
+    assert m["enabled"] and m["target"] == 500 and m["mode"] == "uniform" and m["triangles"] > 0 and m["vertices"] > 0
+    assert '"mesh"' in (wd / "spine" / "character.json").read_text(encoding="utf-8")
+    assert r["params"]["happy"]["energy"] == 1.3 and service.mesh_preview(wd)
+    back = service.restore(wd)
+    assert back["status"] == "ok", back
+    assert (wd / "spine" / "character.json").read_bytes() == before
+    assert service.mesh_status(wd)["enabled"] is False and service.get_params(wd)["happy"]["energy"] == 1.0

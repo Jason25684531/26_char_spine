@@ -1326,7 +1326,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if part is None or self._mesh_loading:
             return
         per_part = {k: dict(v) for k, v in self._mesh_value("per_part").items()}
-        per_part.setdefault(part, {})[field] = value
+        # 兩個欄位都帶：核心存成 {enabled, density}，套用後才比得出「已套用」
+        per_part.setdefault(part, {"enabled": self.checkMeshPart.isChecked(), "density": self.spinMeshDensity.value() / 100})
+        per_part[part][field] = value
         self._set_mesh("per_part", per_part)
 
     def _load_mesh(self):
