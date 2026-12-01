@@ -301,9 +301,13 @@ def cloud_gate(prov, purpose=CLOUD_PURPOSE, provider=gen_repair.IMAGE_GEN_TOOL):
 
 
 def _extend_contour(rgba, vis, amodal, front, st, pal):
-    """完整輪廓補上 See-through 圖層畫到、被前面部件擋住、顏色是自己材質、而且和輪廓相連的地方。
-    amodal.png 是 prepare 交付的圖層範圍：人工修補圖在手臂橫過吉他處留了缺口時，輪廓也跟著缺。"""
+    """完整輪廓補上 See-through 圖層畫到、被前面部件擋住、顏色是自己材質、和輪廓相連、而且在輪廓凸包內的地方。
+    amodal.png 是 prepare 交付的圖層範圍：人工修補圖在手臂橫過吉他處留了缺口時，輪廓也跟著缺。
+    限在凸包內：只補輪廓上的缺口，不往外長（實測頭的圖層在花冠後面畫了一圈，往外長出兩隻像耳朵的肉色塊）。"""
     base = vis | (amodal if amodal is not None else False)
+    hull = np.zeros(vis.shape, np.uint8)
+    cv2.fillPoly(hull, [cv2.convexHull(np.argwhere(base)[:, ::-1].astype(np.int32))], 1)
+    front = front & hull.astype(bool)
     ext = np.zeros(vis.shape, bool)
     for s, _, c in st:
         if s == "seethrough":
