@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -81,7 +82,8 @@ def test_stale_neighbours_are_listed_not_written_and_expand_writes_only_them(wor
 
 
 def test_neighbour_showing_empty_area_is_not_reported_as_pass(workcopy, monkeypatch, tmp_path):
-    """相鄰部件動畫會露出的那一圈沒有內容：只換 head 不能回報成沒問題，要指出部件與動畫並建議擴大。"""
+    """相鄰部件動畫會露出的那一圈沒有內容：只換 head 不能回報成沒問題，要指出部件與動畫並建議擴大；
+    而且不發布（final-consolidation 4.4：已發布的圖層與 Spine 檔不變，換上的圖留在候選區）。"""
     wd = workcopy("synth_b")
     monkeypatch.setattr(service.viewer_bridge, "sync", lambda wd, restore=False: {"status": "unchanged"})
     meta = load_json(wd / "metadata.json")
@@ -90,11 +92,45 @@ def test_neighbour_showing_empty_area_is_not_reported_as_pass(workcopy, monkeypa
     lay = np.array(Image.open(wd / "layers" / f"{gone['name']}.png").convert("RGBA"))
     lay[ring[gone["y"]:gone["y"] + lay.shape[0], gone["x"]:gone["x"] + lay.shape[1]]] = 0
     Image.fromarray(lay).save(wd / "layers" / f"{gone['name']}.png")
+    published = {p: _sha(p) for p in [*(wd / "layers").glob("*.png"), *(wd / "spine").rglob("*")] if p.is_file()}
     r = service.replace_part(wd, "head", _green(wd, tmp_path / "g.png", "head"))
-    bare = [d for d in r["steps"]["expose"]["check"]["defects"] if d["kind"] == "uncovered"]
-    assert bare and bare[0]["part"] == gone["name"], r
-    assert r["status"] == "warning" and gone["name"] in r["message"] and bare[0]["animation"] in r["message"], r
-    assert "一併更新" in r["next"]
+    assert r["status"] == "FAIL" and gone["name"] in r["message"] and "uncovered" in r["message"], r
+    assert any(a in r["message"] for a in ("idle", "happy")) and "一併更新" in r["message"], r
+    assert {p: _sha(p) for p in published} == published
+    blocked = list((wd / "candidates").glob("*/layers/head.png"))
+    assert blocked and (blocked[0].parent.parent / "defects.png").exists()
+
+
+def test_polluted_replacement_is_not_published_and_stays_as_a_candidate(workcopy, monkeypatch, tmp_path, capsys):
+    """spec part-purity-gate「換上的圖有污染」：替換圖含另一個部件的原圖像素 → 結束碼非 0、列出部件、缺陷類型與位置；
+    已發布的圖層、貼圖、Spine 檔雜湊不變；候選與缺陷標示圖留在候選區；交付不含候選。"""
+    from character_to_spine.deliver import deliver
+    monkeypatch.chdir(tmp_path)
+    wd = workcopy("synth_a")
+    meta = load_json(wd / "metadata.json")
+    parts = {e["name"]: e for e in meta["parts"] if "file" in e}
+    src = np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))
+    e = parts["arm_l"]
+    full = np.zeros_like(src)
+    lay = np.array(Image.open(wd / e["file"]).convert("RGBA"))
+    full[e["y"]:e["y"] + lay.shape[0], e["x"]:e["x"] + lay.shape[1]] = lay
+    near = cv2.dilate((full[..., 3] > 0).astype(np.uint8), np.ones((25, 25), np.uint8)) > 0
+    behind = [n for n in parts if parts[n]["z"] < e["z"]]
+    steal = near & np.any([np.array(Image.open(wd / "masks" / f"{n}.visible.png")) > 0 for n in behind], axis=0) & (src[..., 3] == 255)
+    assert steal.sum() > 100
+    full[steal] = src[steal]  # 把後面部件看得見的原圖像素一起貼進手臂
+    Image.fromarray(full).save(tmp_path / "polluted.png")
+    published = {p: _sha(p) for p in [*(wd / "layers").glob("*.png"), *(wd / "spine").rglob("*")] if p.is_file()}
+    assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={tmp_path / 'polluted.png'}"]) != 0
+    err = capsys.readouterr().err
+    assert "arm_l" in err and ("foreign" in err or "overfill" in err) and "位置" in err, err
+    assert {p: _sha(p) for p in published} == published
+    kept = list((wd / "candidates").glob("*"))
+    assert len(kept) == 1 and (kept[0] / "layers" / "arm_l.png").exists() and (kept[0] / "defects.png").exists()
+    assert {d["part"] for d in load_json(kept[0] / "defects.json")} == {"arm_l"}
+    out = tmp_path / "delivered"
+    deliver(wd, out)
+    assert not [p for p in out.rglob("*") if "candidates" in p.parts]
 
 
 def test_replace_with_a_smaller_layer_rebuilds_the_rig_for_it(workcopy, monkeypatch, tmp_path, capsys):
