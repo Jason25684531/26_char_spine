@@ -236,11 +236,18 @@ if (Test-Path -LiteralPath $ClaudeSkillRoot -PathType Container) { $targets += ,
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 
 function Backup-Skill($label, $path) {
-    # 整個資料夾（含 .venv）原樣複製；備份放在 Skill 資料夾外，Agent 不會把它當成另一個 Skill 載入
+    # 不含 .venv（太大、也不是 Skill 內容；原資料夾的 .venv 不動）；備份放在 Skill 資料夾外，Agent 不會把它當成另一個 Skill 載入
     $dst = Join-Path $BackupRoot "$stamp\$label\$Name"
-    $null = robocopy $path $dst /E /NFL /NDL /NJH /NJS /NP
+    $null = robocopy $path $dst /E /XD .venv /NFL /NDL /NJH /NJS /NP
     if ($LASTEXITCODE -ge 8) { Write-Host "備份 $path 失敗（robocopy 結束碼 $LASTEXITCODE），沒有更動"; exit 1 }
     Write-Host "已備份 $path → $dst"
+}
+
+$KeepBackups = 5
+function Remove-OldBackups {
+    # 只留最近 $KeepBackups 份；只刪名稱符合本腳本時間戳格式的資料夾，BackupRoot 裡其他東西不碰
+    $own = Get-ChildItem -LiteralPath $BackupRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d{8}-\d{6}-\d{3}$' } | Sort-Object Name
+    foreach ($old in @($own | Select-Object -SkipLast $KeepBackups)) { Remove-Item -LiteralPath $old.FullName -Recurse -Force; Write-Host "已刪除過舊的備份 $($old.FullName)" }
 }
 
 if ($Restore) {
@@ -254,6 +261,7 @@ if ($Restore) {
         if ($LASTEXITCODE -ge 8) { Write-Host "還原到 $($t[1]) 失敗（robocopy 結束碼 $LASTEXITCODE）"; exit 1 }
         Write-Host "已從 $from 還原到 $($t[1])"
     }
+    Remove-OldBackups
     exit 0
 }
 
@@ -264,6 +272,7 @@ foreach ($t in $targets) {
     if ($LASTEXITCODE -ge 8) { Write-Host "複製 Skill 到 $($t[1]) 失敗（robocopy 結束碼 $LASTEXITCODE）"; exit 1 }
     Write-Host "Skill 已安裝到 $($t[1])"
 }
+Remove-OldBackups
 
 if ($SeeThrough) {
     $code = Install-SeeThrough

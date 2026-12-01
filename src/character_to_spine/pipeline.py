@@ -74,6 +74,15 @@ def _files(*paths):
     return out
 
 
+def has_results(wd):
+    """工作目錄已有不能無聲覆寫的東西：骨架、圖層、metadata／rig，或 run_state 記過 analyze 之後的階段
+    （只做過 analyze 的 unsupported 專案沒有成果，可以直接重跑）。只有原圖與 parts.json 的資料夾不算。"""
+    wd = Path(wd)
+    state = load_json(wd / "run_state.json") if (wd / "run_state.json").is_file() else {}
+    return (any((wd / f).is_file() for f in ("spine/character.json", "metadata.json", "rig.json"))
+            or any(f.is_file() for f in (wd / "layers").rglob("*")) or bool(set(state) - {"analyze"}))
+
+
 def run(image, motion="happy", workdir=None, parts=None, preset=None,
         spine_exe=None, resume=False, engine="auto", references=(), viewer=False,
         before_stage=None, no_cache=False, quality="standard", guard=False):
@@ -90,13 +99,15 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
     state_path = wd / "run_state.json"
     saved = load_json(state_path) if state_path.exists() else {}
     state = saved if resume else {}
-    # 沒做完：run_state 只記到一半（中斷），或某個階段的輸出被刪了（c2s prepare 換圖後會刪驗收報告，等 --resume 接續）。
-    # 沒有 run_state 但有成果（逐步指令做的專案）視為已完整
+    # 沒做完：run_state 只記到一半（中斷），或某個階段的輸出被刪了（c2s prepare 換圖或 High Quality 會清掉驗收報告與品質報告，
+    # 等 --resume 接續）。沒有 run_state 但有成果（逐步指令做的專案）視為已完整
     interrupted = bool(saved) and not all(n in saved and (wd / out).exists() for n, out in STAGES)
-    guarded = guard and (wd / "spine" / "character.json").is_file()
+    guarded = guard and has_results(wd)
     if guarded and not resume:
-        raise Blocked(_refusal(wd, image, "這個工作目錄已有成果，c2s run 不會覆寫" +
-                               ("；它上一次中斷了，要接續請加 --resume" if interrupted else "")))
+        why = ("；它上一次中斷了，要接續請加 --resume" if any(n not in saved for n, _ in STAGES) else
+               "；它完成後被改動過（換圖或 High Quality 會清掉部分輸出），只補做被清掉的階段請加 --resume，整個重做請加 --regenerate（會先備份）"
+               if interrupted else "")
+        raise Blocked(_refusal(wd, image, "這個工作目錄已有成果，c2s run 不會覆寫" + why))
     sidecar = image.with_name(image.stem + ".parts.json")
     extra = {  # 各階段在前一階段之外，還會讀到的外部輸入。輪到該階段時才計算（前面的階段會寫出它們）
         # 工作目錄的 parts.json 是 analyze 寫出的正規化複本；只有沒有其他來源時它才是輸入

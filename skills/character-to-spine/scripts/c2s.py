@@ -4,7 +4,8 @@
 python scripts/c2s.py <c2s 參數...>      例：python scripts/c2s.py run hero.png
 
 找 c2s 的順序：環境變數 C2S_CLI（一條指令，開發時可寫成 python -m character_to_spine.cli）→ 安裝程式登記的
-%LOCALAPPDATA%/character-to-spine/cli.json（{"cli": "<c2s.exe 絕對路徑>", "version": "<版本>"}）→ 可攜版（本 Skill 往上三層內的 c2s.exe）。
+%LOCALAPPDATA%/character-to-spine/cli.json（{"cli": "<c2s.exe 絕對路徑>", "version": "<版本>"}）→ PoC 交付資料夾的固定位置
+（本 Skill 在 <根>/Skills/character-to-spine 時，可攜版是 <根>/APP/Portable/c2s.exe）。不會掃描其他資料夾：來源不明的 c2s.exe 不執行。
 """
 import json
 import os
@@ -15,8 +16,9 @@ import sys
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1]
-HOW = ("請先安裝 Character-to-Spine（安裝檔會一併安裝 c2s），或解壓可攜版並把本 Skill 放在可攜版資料夾內；"
-       "開發時可設定環境變數 C2S_CLI，例如 python -m character_to_spine.cli")
+HOW = ("請先安裝 Character-to-Spine APP（安裝檔會登記 %LOCALAPPDATA%/character-to-spine/cli.json），"
+       "或使用 PoC 交付資料夾的可攜版（Skills/character-to-spine 與 APP/Portable/c2s.exe 的相對位置不能變）；"
+       "也可以自行指定：設定環境變數 C2S_CLI 為 c2s.exe 的完整路徑（開發時可寫成 python -m character_to_spine.cli）")
 
 
 def skill_version(skill=SKILL):
@@ -39,10 +41,10 @@ def find_cli(skill=SKILL):
             return [reg["cli"]], reg.get("version"), str(registry())
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    for d in list(Path(skill).parents)[:3]:
-        for exe in [d / "c2s.exe", *sorted(d.glob("*/c2s.exe"))]:
-            if exe.is_file():
-                return [str(exe)], None, f"可攜版 {exe}"
+    skill = Path(skill).resolve()
+    exe = skill.parents[1] / "APP" / "Portable" / "c2s.exe"
+    if skill.parent.name == "Skills" and exe.is_file():
+        return [str(exe)], None, f"可攜版 {exe}"
     return None
 
 

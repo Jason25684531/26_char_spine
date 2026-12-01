@@ -251,7 +251,7 @@ def _dispatch(a, wd):
         if a.action == "sync":
             return viewer_bridge.sync(wd, restore=a.restore)
         return getattr(viewer_bridge, {"open": "open_viewer"}.get(a.action, a.action))(wd)
-    kept = pipeline.backup(wd) if a.regenerate and (wd / "spine" / "character.json").is_file() else None
+    kept = pipeline.backup(wd) if a.regenerate and pipeline.has_results(wd) else None
     out = pipeline.run(a.image, a.motion, a.workdir, a.parts, a.preset, spine_exe=a.spine_exe, resume=a.resume, engine=a.engine,
                        references=a.reference, viewer=a.viewer, no_cache=a.no_cache, quality=a.quality, guard=not a.regenerate)
     return {**out, "backup": kept} if kept else out
