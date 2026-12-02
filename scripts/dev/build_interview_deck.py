@@ -48,6 +48,12 @@ IMAGES = {
     "app_main": "docs/acceptance/v1.5.2/ui/screenshots/mesh_settings_core_without_mesh.png",
 }
 MESH_STATUS = char_img(HERO, "review/mesh_status.json")
+# 最終輪 Codex 雲端產圖的修復前後比較圖：<代號>_<部件>.png（三欄：原圖裁切｜上一版交付｜新版）
+FIX_DIR = "docs/v1.5.2/img/visual/final_ig"
+CODES = {"renwu_kaobei": "人物 拷贝", "zhuanchang2": "转场2", "yuzhongjiang": "预中奖", "ren": "人"}  # 長的代號先比對
+PART_TEXT = {"hair_back": "後髮", "guitar": "吉他", "body": "身體", "head": "頭部", "arm_l": "左手臂", "arm_r": "右手臂", "skirt": "裙子"}
+# 後髮、吉他最明顯；人 的 body、head 兩位審查者都判比交付版好，排在其他部件前面
+FIX_FIRST = ("renwu_kaobei_hair_back", "renwu_kaobei_guitar", "ren_hair_back", "ren_guitar", "ren_body", "ren_head")
 OUT_PPTX = "docs/v1.5.2/Interview-Presentation.pptx"
 KEYFRAMES = (0.05, 0.35, 0.6)  # 動畫關鍵影格在 GIF 中的位置（0～1）
 
@@ -200,8 +206,23 @@ def mesh_fact():
     return f"{d['target']:,}", f"{d['triangles']:,}"
 
 
+def fix_images():
+    """存在的修復前後比較圖：[(IMAGES 鍵, 圖說)]，FIX_FIRST 優先，其餘依檔名；缺的直接略過（比較圖由交付線另外產生）。"""
+    found = {p.stem: p for p in (ROOT / FIX_DIR).glob("*.png")} if (ROOT / FIX_DIR).is_dir() else {}
+    out = []
+    for stem in [s for s in FIX_FIRST if s in found] + sorted(set(found) - set(FIX_FIRST)):
+        code = next((c for c in CODES if stem.startswith(c + "_")), None)
+        if code is None:
+            continue
+        part = stem[len(code) + 1:]
+        IMAGES[f"fix:{stem}"] = f"{FIX_DIR}/{stem}.png"
+        out.append((f"fix:{stem}", f"{CODES[code]}　{PART_TEXT.get(part, part)}"))
+    return out
+
+
 def build() -> Deck:
     d = Deck()
+    fixes = fix_images()
 
     # 1 ---------------------------------------------------------------
     s = d.slide("Project Overview", "一張 2D 角色圖，自動變成 Spine 動畫",
@@ -298,7 +319,7 @@ def build() -> Deck:
                 "拆圖不是照多邊形硬切。我發現補圖出錯追到底，多半是某個像素歸錯了部件，所以改成每個看得見的像素只歸一個部件。"
                 "右邊是同一個部件放在三種背景上檢查，邊緣有沒有殘留別的顏色一眼就看得出來。"
                 "老實說，目前單獨看每個部件，美術品質還沒有全部通過目視。")
-    pic(s, f"exploded:{HERO}", 0.78, 1.7, 4.2, 4.85, caption="爆炸圖：部件分開排列")
+    pic(s, f"exploded:{HERO}", 0.78, 1.7, 4.2, 4.85, caption="部件分開排列圖（框出各部件範圍）")
     for i, (key, cap) in enumerate([("part_checker", "透明格"), ("part_dark", "深色底"), ("part_white", "白底")]):
         pic(s, key, 5.4 + i * 2.45, 1.7, 2.3, 2.5, caption=cap, frame=True)
     txt(s, 5.4, 4.55, 7.2, 0.35, "同一個部件，三種背景檢查邊緣", 12, color=GREY)
@@ -306,13 +327,21 @@ def build() -> Deck:
         box(s, 5.4 + i * 3.7, 5.1, 3.5, 1.4, [(head, 15, True, NAVY), (body, 12, False, GREY)], fill=LIGHT)
 
     # 7 ---------------------------------------------------------------
-    s = d.slide("Occlusion Reconstruction", "被擋住的地方，逐區域挑最好的補法",
-                "左圖綠色是原圖保留的像素，紫色是補出來的。原圖看得見的像素完全不動。"
-                "補圖有好幾種來源，我讓每一塊缺口各自比較，要比補之前好才採用，所以結果不會比原本差。"
-                "複雜的遮擋區目前還補不好，這些會列進人工補畫清單，由美術接手。")
-    pic(s, "fill_range", 0.78, 1.7, 5.0, 4.85, caption="補圖範圍示意：綠＝原圖保留　紫＝補圖")
+    s = d.slide("Occlusion Reconstruction", "被擋住的地方：本機補法，加上 Codex 雲端產圖",
+                "補圖有好幾種來源，每一塊缺口各自比較，要比補之前好才採用。原圖看得見的像素不動。"
+                "最後一輪我加了 Codex ImageGen：只把單一部件、被遮範圍塗成洋紅的圖送去產圖，回來後在本機對位融合，"
+                "看得見的原圖像素一律保留，再過純度關卡，最後由兩位獨立審查者目視。"
+                "左邊是修復前後：補上了被遮住的後髮與琴面，但仍有接縫需要人工修整。"
+                "兩位審查者都判定比上一版交付好，但單獨看仍不合格，所以這些部件仍在人工補畫清單上。")
+    left = fixes[:2]
+    if left:  # 每張比較圖：三欄（原圖裁切｜上一版交付｜新版），上排透明格、下排深灰底
+        h = 4.85 / len(left) - 0.35
+        for i, (key, cap) in enumerate(left):
+            pic(s, key, 0.78, 1.7 + i * (h + 0.35), 5.2, h, caption=f"{cap}：原圖裁切｜上一版交付｜新版")
+    else:
+        pic(s, "fill_range", 0.78, 1.7, 5.0, 4.85, caption="補圖範圍示意：綠＝原圖保留　紫＝補圖")
     txt(s, 6.3, 1.7, 6.3, 0.35, "補圖來源，依序嘗試", 13, bold=True)
-    ladder = ["邊緣延伸", "See-through 候選", "左右鏡射", "本機補圖模型", "生成圖（需同意）", "人工補畫"]
+    ladder = ["邊緣延伸", "See-through 候選", "左右鏡射", "本機補圖模型", "Codex 產圖", "人工補畫"]
     prev = None
     for i, name in enumerate(ladder):
         last = i == len(ladder) - 1
@@ -322,11 +351,11 @@ def build() -> Deck:
             arrow(s, prev, sp)
         prev = sp
     for i, (head, body) in enumerate([
-        ("只補會露出的那一圈", "先算動畫實際會露出哪裡，不整塊憑空重建"),
-        ("逐區域選候選", "每塊缺口各自比較，勝過補之前才採用"),
-        ("補不好就交給人", "列入人工補畫清單，不縮小動作把缺陷藏起來"),
+        ("Codex ImageGen 的角色（需同意）", "只送單一部件的洋紅標記圖去產圖；本機對位融合，看得見的原圖像素一律保留"),
+        ("之後的把關", "純度關卡擋下混進別的部件的像素，再由兩位獨立審查者目視"),
+        ("補上了被遮住的後髮與琴面", "仍有接縫需人工修整；審查者判比上一版好，單獨看仍不合格（FAIL）"),
     ]):
-        box(s, 6.3, 4.2 + i * 0.8, 6.35, 0.7, [(head + "　", 13, True, NAVY), (body, 11, False, GREY)], fill=WHITE, border=LINE,
+        box(s, 6.3, 4.1 + i * 0.85, 6.35, 0.78, [(head, 13, True, NAVY), (body, 10.5, False, GREY)], fill=WHITE, border=LINE,
             align=PP_ALIGN.LEFT, anchor=MSO_ANCHOR.MIDDLE)
 
     # 8 ---------------------------------------------------------------
@@ -396,7 +425,7 @@ def build() -> Deck:
         ("v1.4.1", "品質補強", ["部件交界的細縫檢查", "補圖來源鏈＋本機補圖模型", "每段動畫各自的驗收結論"]),
         ("v1.5.0", "接上 Spine 3.8.99", ["輸出 Spine 3.8.99 JSON＋Atlas", "官方 Viewer 即時預覽與同步", "環境檢查指令"]),
         ("v1.5.1", "給美術用", ["Windows 桌面 APP", "只改速度：107.7 → 1.05 秒", "只修一個部件", "共用專案鎖"]),
-        ("v1.5.2", "PoC（進行中）", ["區域級混合重建", "Mesh 100～10,000 面", "輕量 Skill、固定指令", "既有成果不被誤覆寫"]),
+        ("v1.5.2", "PoC RC（發布候選）", ["區域級混合重建", "Mesh 100～10,000 面", "輕量 Skill、固定指令", "既有成果不被誤覆寫"]),
     ]
     for i, (ver, theme, items) in enumerate(vers):
         x = 0.78 + i * 3.0
@@ -411,11 +440,11 @@ def build() -> Deck:
 
     # 12～13 -----------------------------------------------------------
     for page, pair in enumerate((CHARS[:2], CHARS[2:]), 1):
-        s = d.slide(f"Visual Showcase {page}/2", "面試四張的實際成果：原圖、爆炸圖、動畫關鍵影格",
-                    "這是面試四張圖的實際成果，每一列是一個角色：左邊原圖，中間是拆開的部件，右邊是 Happy 動畫的三個影格。"
+        s = d.slide(f"Visual Showcase {page}/2", "面試四張的實際成果：原圖、部件分開排列圖、動畫關鍵影格",
+                    "這是面試四張圖的實際成果，每一列是一個角色：左邊原圖，中間是拆開的部件分開排列、框出各部件範圍，右邊是 Happy 動畫的三個影格。"
                     "右邊的影格是 Python 模擬的預覽，不是 Spine 算圖。"
                     "部件單獨看還有需要人工補畫的地方，我沒有修飾，直接放目前的輸出。")
-        for col, (head, x, w) in enumerate([("原圖", 0.78, 2.5), ("爆炸圖", 3.5, 2.5), ("Happy 動畫預覽（模擬）關鍵影格", 6.25, 6.4)]):
+        for col, (head, x, w) in enumerate([("原圖", 0.78, 2.5), ("部件分開排列圖", 3.5, 2.5), ("Happy 動畫預覽（模擬）關鍵影格", 6.25, 6.4)]):
             txt(s, x, 1.5, w, 0.3, head, 11, bold=True, color=GREY, align=PP_ALIGN.CENTER)
         for row, c in enumerate(pair):
             y = 1.9 + row * 2.55
@@ -427,6 +456,20 @@ def build() -> Deck:
                 sep = s.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(0.78), Inches(y - 0.08), Inches(12.65), Inches(y - 0.08))
                 sep.line.color.rgb = LINE
                 sep.line.width = Pt(0.75)
+
+    # 修復前後（最終輪）：沒有比較圖就不放這一頁 -------------------------
+    shown = (fixes[2:] or fixes)[:4]
+    if shown:
+        s = d.slide("Visual Showcase：修復前後", "最終輪 Codex 雲端產圖混合補圖：原圖裁切｜上一版交付｜新版",
+                    "這一頁是最後一輪的修復前後。每張圖三欄：左邊是原圖裁切，中間是上一版交付的部件，右邊是換上的新版；上排透明格、下排深灰底。"
+                    "補上了被遮住的後髮與琴面，但仍有接縫需要人工修整。"
+                    "兩位獨立審查者判定新版比上一版交付好，但單獨看仍不合格，所以我照實列為還要人工補畫。")
+        cols = 2 if len(shown) > 1 else 1
+        w, h = (11.77 - 0.3 * (cols - 1)) / cols, (2.1 if len(shown) > 2 else 4.6)
+        for i, (key, cap) in enumerate(shown):
+            pic(s, key, 0.78 + (i % cols) * (w + 0.3), 1.55 + (i // cols) * (h + 0.4), w, h, caption=cap)
+        txt(s, 0.78, 6.6, 11.77, 0.35, "兩位獨立審查者：比上一版交付好，單獨看仍不合格（FAIL）；仍有接縫需人工修整。", 11.5, bold=True, color=ORANGE,
+            align=PP_ALIGN.CENTER)
 
     # 14 --------------------------------------------------------------
     s = d.slide("Deliverables", "這次交付了什麼",
