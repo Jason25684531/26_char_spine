@@ -14,8 +14,15 @@ from .animation_builder import duration
 from .validator import validate
 
 SUMMARY = "驗收摘要.md"
-WORD = {"PASS": "通過", "FAIL": "未通過", "BLOCKED": "受限", "NOT_TESTED": "未測試"}
-EDITOR_ONLY = {"spine_import", "spine_roundtrip", "spine_editable"}  # 需要 Spine 編輯器的項目：環境限制，不算角色未通過
+WORD = {"PASS": "通過", "FAIL": "待優化", "BLOCKED": "待處理", "NOT_TESTED": "尚未檢查"}  # 只是給人看的字，判定值照舊
+EDITOR_ONLY = {"spine_import", "spine_roundtrip", "spine_editable"}  # 需要 Spine 編輯器的項目：環境限制，不算角色待優化
+# 每個待優化的檢查項目接一句下一步；沒列到的看驗收報告
+NEXT = {"exposure_scope": "補圖後改過動作或圖層順序，重新生成（--resume --regenerate）",
+        "visual_review": "目視確認補過的部件並記錄判定",
+        "layer_cleanliness": "清掉部件邊緣的雜點後換上",
+        "seams": "加大相鄰部件的重疊後重新生成",
+        "animations": "動畫太短時調低速度",
+        "animation_quality": "照 report/repair_priority.md 的順序補畫或調整"}
 
 
 def _original(wd):
@@ -75,18 +82,20 @@ def deliver(workdir, dest=None):
 
 
 def _summary(wd, skel, v, names):
-    """一份不必再開其他 JSON 就能判斷是否通過的摘要：未通過的項目寫在第一段。"""
+    """一份不必再開其他 JSON 就看得懂的摘要：待優化的項目與下一步寫在第一段。交付與否由使用者判斷，摘要不下結論。"""
     meta = load_json(wd / "metadata.json")
     manual = [e for e in meta["parts"] if e["status"] == "needs_manual"]
     per_anim = v.get("animations", {})
     bad = [c for c in v["checks"] if c["status"] in ("FAIL", "BLOCKED") and c["check"] not in EDITOR_ONLY | {"manual_repairs"}]
     anims = {n: a for n, a in per_anim.items() if a["status"] in ("FAIL", "BLOCKED")}
-    problems = ([f"{e['name']} 需要人工補畫" for e in manual]
-                + [f"{n} 動畫：{'、'.join(a['reasons']) or WORD[a['status']]}" for n, a in anims.items()]
-                + [f"{c['check']}：{c['detail']}" for c in bad])
+    problems = ([f"{e['name']}：補畫被遮住的地方（素材在工作目錄 manual/{e['name']}/，步驟見 repair_tasks.md）" for e in manual]
+                + [f"{n} 動畫：{'、'.join(a['reasons']) or WORD[a['status']]}（下一步：照 report/repair_priority.md 的順序處理）"
+                   for n, a in anims.items()]
+                + [f"{c['check']}：{c['detail']}（下一步：{NEXT.get(c['check'], '看 validation_report.json 的說明處理')}）"
+                   for c in bad])
     limited = any(c["status"] != "PASS" for c in v["checks"] if c["check"] in EDITOR_ONLY)
-    head = ("**未通過。** " + "；".join(problems) if problems else
-            "**通過。** 品質檢查沒有未通過的項目" + ("（需要 Spine 編輯器的項目無法在這台電腦檢查）" if limited else ""))
+    head = (f"**待優化 {len(problems)} 項。** " + "；".join(problems) if problems else
+            "**沒有待優化的項目。**" + ("（需要 Spine 編輯器的項目無法在這台電腦檢查）" if limited else ""))
     lines = [f"# 驗收摘要：{wd.name}", "", head, "", "## 基本資料", "", f"- 角色：{wd.name}",
              f"- 版本：Character-to-Spine {__version__}，Spine {skel['skeleton'].get('spine')} JSON", "", "## 動畫", ""]
     lines += [f"- {n}：{duration(a)} 秒（{WORD[per_anim.get(n, {}).get('status', 'NOT_TESTED')]}）" for n, a in skel["animations"].items()]

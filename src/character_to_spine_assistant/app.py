@@ -45,6 +45,14 @@ MODEL_DEFAULT = "預設（由該 AI 決定）"  # AI 設定的模型清單第一
 LAYOUT_VERSION = 1  # 分隔條的組成改變時遞增：舊的位置不再套用，改用預設版面
 STATUS_TEXT = {"ok": "成功", "PASS": "成功", "unchanged": "成功（沒有變更）", "FAIL": "失敗", "BLOCKED": "無法執行",
                "needs_input": "需要補資料", "cancelled": "已取消", "warning": "完成，但有提醒"}
+QUALITY_TEXT = {"FAIL": "待優化", "BLOCKED": "待處理"}  # 品質檢查找到要改善的地方：不是程式失敗
+WARN = "#ffb74d"  # 提醒色（尚未套用、有待優化）；錯誤紅只給真正的失敗
+
+
+def _findings(result, kind):
+    """品質檢查跑完並找到要改善的地方（檢查本身當掉時沒有 checks，照失敗處理）。"""
+    return kind == "check" and "checks" in result and result.get("status") in QUALITY_TEXT
+
 
 QSS = """
 * { color: #e6e6e6; }
@@ -617,7 +625,7 @@ class MainWindow(QtWidgets.QMainWindow):
         bottom_lay.setContentsMargins(0, 0, 0, 0)
         top_lay.addWidget(self.scrollPreview, 1)
         top_lay.addWidget(_label("素材預覽；實際動畫在 Skeleton Viewer 播放。紅框＝品質檢查找到問題的位置", "hint", wrap=True))
-        bottom_lay.addWidget(_label("部件（取消勾選＝在預覽中隱藏；選取＝標示該部件；⚠＝有問題）", "section", wrap=True))
+        bottom_lay.addWidget(_label("部件（取消勾選＝在預覽中隱藏；選取＝標示該部件；⚠＝待優化，選取後看建議）", "section", wrap=True))
         self.listParts = QtWidgets.QListWidget(objectName="listParts")
         self.listParts.setMinimumHeight(60)
         self.listParts.currentItemChanged.connect(lambda *_: self._on_part_selected())
@@ -739,7 +747,7 @@ class MainWindow(QtWidgets.QMainWindow):
         row.addWidget(self.btnRepair)
         row.addStretch(1)
         lay.addLayout(row)
-        lay.addWidget(_label("候選（選一個看前後比較；未通過的不能套用）", "section", wrap=True))
+        lay.addWidget(_label("候選（選一個看前後比較；待優化的不能套用）", "section", wrap=True))
         self.listCandidates = QtWidgets.QListWidget(objectName="listCandidates")
         self.listCandidates.setViewMode(QtWidgets.QListView.IconMode)
         self.listCandidates.setFlow(QtWidgets.QListView.LeftToRight)
@@ -764,7 +772,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.labelCandidate = _label("", "labelCandidate", wrap=True)
         lay.addWidget(self.labelCandidate)
         self.btnApplyCandidate = QtWidgets.QPushButton("套用這個候選", objectName="btnApplyCandidate")
-        self.btnApplyCandidate.setToolTip("用選取的候選取代這個部件並同步 Viewer；未通過檢查的候選不能套用")
+        self.btnApplyCandidate.setToolTip("用選取的候選取代這個部件並同步 Viewer；待優化的候選不能套用")
         self.btnApplyCandidate.clicked.connect(self.apply_candidate)
         lay.addWidget(self.btnApplyCandidate)
         lay.addWidget(_label("套用後要回到前一版，按下方「版本還原」。", "hint", wrap=True))
@@ -1552,8 +1560,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.progress.setValue(0)  # 閒置時不留滿格，結果看右邊的文字
         self.labelStatus.setText("就緒")
         self.labelElapsed.setText(f"上次用時 {int(time.time() - self._t0)} 秒")
-        self._show_result(result)
-        retry = result.get("status") in ("FAIL", "BLOCKED", "cancelled")
+        self._show_result(result, job.kind)
+        retry = result.get("status") in ("FAIL", "BLOCKED", "cancelled") and not _findings(result, job.kind)
         self._retry = (job.kind, job.fn, after) if retry else None
         self.btnRetry.setVisible(retry)
         for name, step in (result.get("steps") or {}).items():
@@ -1574,14 +1582,16 @@ class MainWindow(QtWidgets.QMainWindow):
             if self.checkAuto.isChecked() and not self.debounce.isActive():
                 self._auto_fire()
 
-    def _show_result(self, result):
+    def _show_result(self, result, kind=None):
         """主畫面只放白話：原始訊息與技術細節進「進階紀錄」。"""
         status = result.get("status", "FAIL")
-        ok = status in OK
-        self.labelResult.setText(STATUS_TEXT.get(status, status))
-        self.labelResult.setStyleSheet(f"color:{'#8fd18f' if ok else '#ffb74d' if status == 'cancelled' else '#ff8a80'}; font-weight:600;")
+        ok, found = status in OK, _findings(result, kind)
+        shown = QUALITY_TEXT[status] if found else STATUS_TEXT.get(status, status)
+        self.labelResult.setText(shown)
+        self.labelResult.setStyleSheet(f"color:{'#8fd18f' if ok else WARN if status == 'cancelled' or found else '#ff8a80'}; font-weight:600;")
+        self.labelError.setStyleSheet(f"color:{WARN};" if found else "")  # 空字串＝回到 QSS 的錯誤紅
         raw = result.get("message", "")
-        self._log(f"{STATUS_TEXT.get(status, status)}：{raw}" + (f"（下一步：{result['next']}）" if result.get("next") else ""))
+        self._log(f"{shown}：{raw}" + (f"（下一步：{result['next']}）" if result.get("next") else ""))
         if "Traceback" in str(result.get("detail", "")):
             message, nxt = service.UNEXPECTED, service.UNEXPECTED_NEXT
         else:
@@ -1782,14 +1792,18 @@ class MainWindow(QtWidgets.QMainWindow):
         items = service.explain_checks(checks, parts)
         untested = sum(c.get("status") == "NOT_TESTED" for c in checks)
         if items:
-            self.labelError.setText(f"品質檢查發現 {len(items)} 個需要處理的地方：\n" + "\n".join(f"・{i['text']}" for i in items)
-                                    + (f"\n另有 {untested} 項這次沒有檢查到（不影響預覽與匯出）" if untested else ""))
+            count = {s: sum(i["status"] == s for i in items) for s in QUALITY_TEXT}
+            head = "、".join(f"{word} {count[s]} 項" for s, word in QUALITY_TEXT.items() if count[s])
+            self.labelError.setText(f"{head}（照每一項的建議處理後，再按「品質檢查」）：\n"
+                                    + "\n".join(f"・{i['text']}" for i in items)
+                                    + (f"\n另有 {untested} 項尚未檢查（不影響預覽與匯出）" if untested else ""))
+            self.labelError.setStyleSheet(f"color:{WARN};")
             self.labelError.show()
             mark, state = self.stage_marks["validate"]
             mark.setText("!")
-            mark.setStyleSheet("color:#ffb74d;")
-            state.setText("有待處理")
-            state.setStyleSheet("color:#ffb74d;")
+            mark.setStyleSheet(f"color:{WARN};")
+            state.setText(QUALITY_TEXT["FAIL" if count["FAIL"] else "BLOCKED"])
+            state.setStyleSheet(f"color:{WARN};")
 
     # ---------- 部件 ----------
     def _selected_part(self):
@@ -1829,7 +1843,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if not part:
             issue = "先在左側部件清單選一個部件"
         elif found:
-            issue = "\n".join(f"・{service.explain_defect(d)}" for d in found) + "\n預覽中的紅框是問題位置。"
+            issue = ("\n".join(f"・{service.explain_defect(d)}" for d in found) + "\n預覽中的紅框是待優化的位置。"
+                     "\n建議：按「重新補圖」或「重新拆圖」再做一次；仍不理想時，補圖來源選「人工替換」換上修好的 PNG。")
         else:
             issue = "上次品質檢查沒有發現這個部件的問題。" if self.defects or self._checked else "還沒有這個部件的品質檢查結果，按「品質檢查」。"
         self.labelPartIssue.setText(issue)
@@ -1838,7 +1853,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.listCandidates.clear()
         if part and self.workdir:
             for c in self.candidates.get(part, []) + service.part_candidates(self.workdir, part):
-                state = "可以套用" if c["ok"] and c.get("png") else "已通過" if c["ok"] else f"未通過：{c['reason']}"
+                state = "可以套用" if c["ok"] and c.get("png") else "已通過" if c["ok"] else f"待優化：{c['reason']}"
                 item = QtWidgets.QListWidgetItem(f"{c['label']}\n{state}")
                 if c.get("png"):
                     item.setIcon(QtGui.QIcon(str(c["png"])))
@@ -1863,7 +1878,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.previewAfter.set_image(c.get("png") if c else None, "這個候選沒有圖檔" if c else "選一個候選")
             empty = "這個部件還沒有候選：補圖來源選「人工替換」後按「重新補圖」加入。" if part and not self.listCandidates.count() else ""
             self.labelCandidate.setText(empty if c is None else
-                                        f"未通過：{c['reason']}（不能套用）" if not c["ok"] else
+                                        f"待優化：{c['reason']}（不能套用；換一張或重新補圖）" if not c["ok"] else
                                         "可以套用" if c.get("png") else "自動補圖的紀錄，沒有可以套用的圖檔")
         self._update_enabled()
 

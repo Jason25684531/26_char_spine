@@ -113,6 +113,21 @@ def test_docs_reference_existing_skill_files(doc):
         assert (SKILL / ref).is_file(), f"{doc.name} 提到不存在的 {ref}"
 
 
+def test_report_format_is_short_and_says_to_optimize():
+    """使用者要求：回報結論先行、5 點內、表格；否定用語改「待優化」並附下一步；不寫能不能交付（由使用者判斷）。"""
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    fmt = text.split("## 回報格式", 1)[1].split("\n## ", 1)[0]
+    for must in ("結論先行", "5", "待優化", "待處理", "尚未檢查", "下一步", "繁體中文", "希望對你有幫助", "好的"):
+        assert must in fmt, must
+    example = fmt.split("```", 2)[1]
+    rows = [ln for ln in example.splitlines() if ln.startswith("| ") and "---" not in ln]
+    assert 2 <= len(rows) <= 6, rows  # 表頭＋最多 5 列
+    assert "待優化" in example.strip().splitlines()[0], example  # 第一句就說有幾項待優化
+    for banned in ("可交付", "交付前還需", "不能交付", "未通過", "FAIL"):
+        assert banned not in example, banned
+    assert "逐項列出" not in text and "可交付" not in text and "交付前還需" not in text
+
+
 def test_skill_paths_are_single_quoted():
     """C1 S-06：PowerShell 會展開雙引號裡的 $() 與反引號，Skill 指引的路徑一律用單引號。"""
     for doc in (SKILL / "SKILL.md", *sorted((SKILL / "references").glob("*.md"))):

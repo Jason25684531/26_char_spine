@@ -487,8 +487,8 @@ def generate(workdir_or_image, motions=("happy",), engine="auto", viewer=True, p
     raw = "；".join(f"{c['check']}：{c['status']}" + (f"（{c['detail']}）" if c.get("detail") else "") for c in bad)
     problems = "、".join(dict.fromkeys(e["problem"] for e in explain_checks([{**c, "name": c["check"]} for c in bad])))
     if (wd / "spine" / "character.json").exists():
-        issue = f"有 {len(bad)} 項檢查沒有通過或無法執行：{problems}" if bad else "驗收沒有完成"
-        return {**r, "status": "warning", "message": f"角色已生成，但{issue}{note}", "next": "按「品質檢查」查看逐項結果",
+        issue = f"有 {len(bad)} 項待優化或待處理：{problems}" if bad else "驗收尚未完成"
+        return {**r, "status": "warning", "message": f"角色已生成，{issue}{note}", "next": "按「品質檢查」查看逐項結果",
                 "detail": raw}
     return {**r, "status": "FAIL", "message": "生成失敗：" + (problems or str(r.get("message", r["status"]))) + note,
             "next": "按「品質檢查」查看原因", "detail": raw}
@@ -582,7 +582,7 @@ def speed_note(workdir, motion, speed):
     if not anim:
         return ""
     length = duration(anim) * get_params(wd).get(motion, {}).get("speed", 1.0) / speed
-    return (f"此速度下 Happy 為 {length:.1f} 秒，低於品質檢查的 {HAPPY_MIN_SECONDS} 秒（品質檢查會判未通過）"
+    return (f"此速度下 Happy 為 {length:.1f} 秒，低於品質檢查的 {HAPPY_MIN_SECONDS} 秒（品質檢查會列為待優化，請把速度調低）"
             if length < HAPPY_MIN_SECONDS - 1e-6 else "")
 
 
@@ -696,7 +696,7 @@ def check(workdir, parts=None, motions=None):
     checks += [{"name": f"viewer.{k}", "status": c["status"], "detail": c.get("detail", "")} for k, c in vv["checks"].items()]
     sts = [c["status"] for c in checks]
     status = "FAIL" if "FAIL" in sts else "BLOCKED" if "BLOCKED" in sts else "PASS"
-    out = {"status": status, "message": {"PASS": "全部通過", "BLOCKED": "部分項目無法檢查", "FAIL": "有未通過的項目"}[status],
+    out = {"status": status, "message": {"PASS": "全部通過", "BLOCKED": "有待處理的項目（缺工具或需要人工確認）", "FAIL": "有待優化的項目"}[status],
            "checks": checks, "mode": q["mode"], "defects": q["defects"]}
     if status != "PASS":
         out["next"] = "；".join(f"{c['name']}：{c['detail']}" for c in checks if c["status"] != "PASS")
@@ -847,7 +847,7 @@ def defects(workdir):
 
 def explain_defect(d):
     """一個缺陷 → 一句白話（不含類型代號與數值）。"""
-    text = DEFECT_TEXT.get(d.get("kind"), "這個部件有需要處理的地方")
+    text = DEFECT_TEXT.get(d.get("kind"), "這個部件待優化")
     src = d.get("from")
     src = [src] if isinstance(src, str) else src if isinstance(src, list) else []
     if src:
@@ -1054,7 +1054,7 @@ def cache_put(key, doc):
 UNEXPECTED = "發生未預期的問題，這次操作沒有完成"
 UNEXPECTED_NEXT = "再試一次；一直發生時，展開「進階紀錄」把內容提供給技術人員"
 NO_NETWORK = "無法連線到下載網站：請確認網路連線後，再按「下載並安裝 Viewer／Java」"
-STATUS_WORD = {"FAIL": "未通過", "BLOCKED": "需要處理", "NOT_TESTED": "這次沒有檢查", "PASS": "通過"}
+STATUS_WORD = {"FAIL": "待優化", "BLOCKED": "待處理", "NOT_TESTED": "尚未檢查", "PASS": "通過"}
 REGEN = "按「一鍵生成角色」重新產生"
 APPLY = "按「套用參數並同步 Viewer」"
 # 品質檢查項目 → (部位, 問題, 建議怎麼做)；建議只指向介面上有的按鈕與滑桿
@@ -1131,9 +1131,9 @@ def explain_checks(checks, parts=()):
     for c in checks:
         if c.get("status") not in ("FAIL", "BLOCKED"):
             continue
-        where, problem, action = CHECK_TEXT.get(c.get("name"), ("整體", "有一項檢查沒有通過", REGEN))
+        where, problem, action = CHECK_TEXT.get(c.get("name"), ("整體", "有一項檢查待優化", REGEN))
         named = [p for p in parts if _code(p).search(str(c.get("detail", "")))]
         part = "、".join(map(part_label, named)) or where
         out.append({"check": c.get("name"), "status": c["status"], "part": part, "problem": problem, "action": action,
-                    "text": f"{part}：{problem}。建議：{action}"})
+                    "text": f"{part}{'（待處理）' if c['status'] == 'BLOCKED' else ''}：{problem}。建議：{action}"})
     return out

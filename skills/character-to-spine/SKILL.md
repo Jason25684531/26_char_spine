@@ -48,7 +48,7 @@ python '<SKILL_DIR>/scripts/c2s.py' <子命令> [參數]
 
 - 角色圖片只在本機處理。**只有使用者明確同意後**才可以交給雲端服務（Codex 內建 `image_gen`，見 `references/generative-repair.md`）。原圖不可修改。
 - 永久素材放在圖片旁：`<圖名>.parts.json`、遮罩、人工修補圖 `<圖名>.overrides/`。`output/<圖名>/` 只放可重建的產物。
-- 回報狀態只用 PASS／FAIL／BLOCKED／NOT_TESTED，以 `validation_report.json` 的每一項為準，不要看結束碼就說成功。`BLOCKED`、`NOT_TESTED` 不是完成。
+- 狀態以 `validation_report.json` 的每一項（PASS／FAIL／BLOCKED／NOT_TESTED）為準，不要看結束碼就說成功。`BLOCKED`、`NOT_TESTED` 不是完成。給使用者看時照「回報格式」的用語對照換成白話。
 - 預覽 GIF 是 **Python Simulation Preview**，不是 Spine 算圖，回報時要這樣稱呼。
 - 被遮住的區域只補了**交付動畫會露出的那一圈**：補圖只對這次產生的動畫有效，新增動作、改圖層順序之後要 `c2s run <圖片> --resume --regenerate`（調幅度用 `c2s update`，它會自己重算），回報時要說明。
 - `needs_manual` 的部件要列給使用者，不能說已修好。不要為了讓露出消失而縮小動作或改圖層順序。
@@ -72,16 +72,43 @@ python '<SKILL_DIR>/scripts/c2s.py' <子命令> [參數]
 6. **修正**：改 parts.json 後 `c2s run <圖片> --resume --regenerate --viewer`。同一個問題最多改三輪，仍不行就改用 `mask`，或列為人工修補並說明。
 7. **彙整與獨立驗收**（回報前，不可省略）：
    - 執行 `python '<SKILL_DIR>/scripts/summary.py' output/<圖名>`，整體狀態、各檢查項目、逐動作結論、人工補畫清單都以它的輸出為準。
-   - 啟動一個獨立的 Subagent（乾淨的上下文），只給它 `references/qa-checklist.md` 的完整內容與輸出資料夾的絕對路徑，不要告訴它你的看法。它判「不通過」或「不確定」的每一項都要列進回報；你不同意時兩邊都寫出來。
+   - 啟動一個獨立的 Subagent（乾淨的上下文），只給它 `references/qa-checklist.md` 的完整內容與輸出資料夾的絕對路徑，不要告訴它你的看法。把它的完整結果存成 `output/<圖名>/report/independent_qa.md`；它判「不通過」或「不確定」的每一項都算待優化，要進回報（超過 5 項時照「回報格式」第 4 點）；你不同意時兩邊都寫出來。
    - 宿主不能啟動 Subagent 時，寫明「未做獨立驗收：宿主不支援 Subagent」，並自己照清單逐項檢查、標明是自我檢查。
-8. **回報**：用使用者提問的語言寫，固定包含：
-   - 整體狀態、`validation_report.json` 每一項與逐動作結論（照 `summary.py`），Viewer 的狀態（顯示中／BLOCKED 與原因）。
-   - 獨立驗收者的結果，或未做的原因。
-   - 交付資料夾的位置（`deliver.path`）與裡面的 `驗收摘要.md`；工作目錄裡的 `validation_report.json`、`report/visual_check.png`。
-   - 這次產生了哪些動畫，以及「補圖只對這些動畫有效」（`exposure_scope`）。
-   - 需要人工補畫的部件：依 `report/repair_priority.md` 的順序，附 `report/repair_<部件>.png`、`manual/<部件>/` 與 `repair_tasks.md` 的位置。原因裡寫了「把幅度降到約 ×N 就不會露出」時照實轉述，由使用者決定，你不要自己降。
-   - 修好後的匯回方式：把修好的 PNG 給你，你執行 `c2s prepare --replace <部件>=<修好的.png>`。
-   - 你看到、但自動檢查沒抓到的問題。
+8. **回報**：照下方「回報格式」寫。
+
+## 回報格式
+
+使用者的要求：直接給答案，結論先行，條列或表格，5 點內說完，白話。細節都在報告檔裡，回報只給路徑。
+
+1. **第一句是結論**：做完了什麼（哪些動畫、Viewer 是否顯示中），有幾項待優化。不寫「可以交付」或「不能交付」這類判定，交付與否由使用者決定。不寒暄、不拍馬屁：開頭不寫「好的」「沒問題」「這是一個好問題」，結尾不寫「希望對你有幫助」「有其他問題歡迎詢問」。
+2. **一張小表**：項目｜狀態｜下一步，最多 5 列。每個待優化、待處理、尚未檢查的項目都要有一句具體的下一步（例如「補畫被吉他擋住的胸口：素材在 `manual/body/`」）。
+3. **附註最多一行**，只寫這次用得到的：預覽 GIF 是 Python Simulation Preview，不是 Spine 算圖；補圖只對這次的動畫有效（`exposure_scope`）；修好的 PNG 交給你，你用 `c2s prepare --replace <部件>=<修好的.png>` 換上。
+4. **最後一行是檔案位置**：交付資料夾（`deliver.path`，內有 `驗收摘要.md`）。項目超過 5 個時，列最優先的（照 `report/repair_priority.md` 的順序），最後一列寫「另有 N 項，見 `<檔案>`」（`驗收摘要.md`、`repair_tasks.md` 或 `report/independent_qa.md`）。
+5. **用語**：用使用者提問的語言，預設繁體中文。給人看的狀態照下表換字；`validation_report.json` 與 c2s 輸出的值不變。
+
+| 內部狀態 | 回報寫 | 要附上 |
+|---|---|---|
+| PASS | 通過 | 不用列，除非使用者問 |
+| FAIL／未通過／不通過 | 待優化 | 下一步怎麼做 |
+| BLOCKED | 待處理 | 卡在哪裡、需要使用者做什麼 |
+| NOT_TESTED | 尚未檢查 | 為什麼沒檢查、怎麼補檢查 |
+
+換字不能換掉事實：待優化、待處理、尚未檢查的項目不可省略，也不可說成已完成。`needs_manual` 的部件、獨立驗收者判不通過或不確定的項目、Viewer 沒有顯示的原因、未做獨立驗收的原因都要在表裡。數值通過與目視通過分開寫。原因裡寫了「把幅度降到約 ×N 就不會露出」時照實轉述，由使用者決定，你不要自己降。你看到、但自動檢查沒抓到的問題也算待優化。程式錯誤、檔案讀不到、操作被拒絕不是待優化：直接說發生什麼事與怎麼解決。
+
+範例：
+
+```
+Idle、Happy 已生成，Viewer 顯示中；2 項待優化、1 項待處理。
+
+| 項目 | 狀態 | 下一步 |
+|---|---|---|
+| 身體（body） | 待優化 | 補畫被吉他擋住的胸口：素材在 manual/body/ |
+| Happy 手臂與身體交界 | 待優化 | 加大 arm_l 與 body 的重疊後重新生成 |
+| Spine 匯入 | 待處理 | 這台是試用版 Spine，需要正式版才能檢查 |
+
+預覽 GIF 是 Python Simulation Preview；補圖只對 Idle、Happy 有效。
+檔案：output/hero/deliver/（驗收摘要.md）
+```
 
 ## 何時讀參考資料
 

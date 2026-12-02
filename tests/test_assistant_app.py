@@ -954,6 +954,38 @@ def test_quality_check_result_updates_problem_markers(win, monkeypatch):
     assert not win.listParts.item(0).icon().isNull() and win.listParts.item(1).icon().isNull()
 
 
+def test_quality_findings_read_as_to_optimize_with_a_suggestion_each(win, monkeypatch):
+    """品質檢查找到要改善的地方不是程式失敗：顯示「待優化」（提醒色，不是錯誤紅），每一項附建議；真正的工作失敗仍是「失敗」。"""
+    checks = [{"name": "animations", "status": "FAIL", "detail": "happy 長度 1.2 秒"},
+              {"name": "spine_import", "status": "BLOCKED", "detail": "試用版"},
+              {"name": "seams", "status": "NOT_TESTED", "detail": ""}]
+    monkeypatch.setattr(service, "check", lambda wd: {"status": "FAIL", "message": "有待優化的項目", "checks": checks})
+    win.btnCheck.click()
+    assert wait(lambda: win.job is None)
+    assert win.labelResult.text() == "待優化" and "#ffb74d" in win.labelResult.styleSheet()
+    text = win.labelError.text()
+    assert text.startswith("待優化 1 項、待處理 1 項") and "另有 1 項尚未檢查" in text, text
+    assert not [w for w in ("失敗", "未通過", "不通過", "沒有通過") if w in text], text
+    bullets = [ln for ln in text.splitlines() if ln.startswith("・")]
+    assert len(bullets) == 2 and all("建議：" in ln for ln in bullets) and "（待處理）" in bullets[1], bullets
+    assert "#ffb74d" in win.labelError.styleSheet()
+    assert win.stage_marks["validate"][1].text() == "待優化" and win.btnRetry.isHidden()
+    win._start("viewer", lambda p, c: 1 / 0)  # 真正的工作失敗：照舊是錯誤紅與原因
+    assert wait(lambda: win.job is None)
+    assert win.labelResult.text() == "失敗" and "#ff8a80" in win.labelResult.styleSheet()
+    assert "未預期" in win.labelError.text() and "#ffb74d" not in win.labelError.styleSheet()
+    assert not win.btnRetry.isHidden()
+
+
+def test_check_that_crashed_is_still_a_failure(win, monkeypatch):
+    """品質檢查本身當掉（沒有 checks）不是「待優化」。"""
+    monkeypatch.setattr(service, "check", lambda wd: {"status": "FAIL", "message": service.UNEXPECTED,
+                                                      "next": service.UNEXPECTED_NEXT})
+    win.btnCheck.click()
+    assert wait(lambda: win.job is None)
+    assert win.labelResult.text() == "失敗" and "未預期" in win.labelError.text()
+
+
 def _part_calls(monkeypatch, gate=None):
     seen = []
 
@@ -1523,7 +1555,7 @@ def test_many_quality_check_results_scroll_in_place_without_squeezing_other_bloc
     win.btnCheck.click()
     assert wait(lambda: win.job is None)
     settle()
-    assert "40 個" in win.labelError.text() and not win.labelError.visibleRegion().isEmpty()
+    assert "待優化 40 項" in win.labelError.text() and not win.labelError.visibleRegion().isEmpty()
     assert _blocks(win) == before
     win.btnLog.click()  # 進階紀錄展開：與檢查結果分用同一個區塊，其他區塊不變
     settle()

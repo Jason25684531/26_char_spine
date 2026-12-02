@@ -35,7 +35,7 @@
    以上次同步的值為基準逐參數比較：只有一邊（正式檔或工作目錄）改的參數直接採用那一邊，在 Assistant 刪掉參數＝回到預設。
    結束碼 2、`needs_input`：兩邊都改了同一個參數且值不同（通常是美術在 Assistant 調的），訊息只列這些衝突的鍵與兩邊的值。照原話告訴使用者並問要哪一個：保留就 `c2s update -w output/hero --viewer --keep-workdir`（`--keep-workdir` 只決定衝突的鍵用工作目錄的值，並寫進正式檔）；照正式檔就 `c2s update -w output/hero --viewer --from-source`（全部照正式檔，工作目錄的修改都丟掉）。不要自己選。
    要把參數清回預設：`c2s update -w output/hero --reset happy.speed happy.energy`（正式檔與工作目錄都清）；全部清掉用 `--reset --all`。只寫 `--reset`、只寫 `--all` 或兩者都給會被拒絕，參數不變。
-3. 回報調整前後的倍率與動畫長度。加大後出現露出或穿插時照實說，不要自己把倍率改回去。速度只改時間，Happy 太短時品質檢查會判未通過，照實回報。
+3. 回報調整前後的倍率與動畫長度。加大後出現露出或穿插時照實說，不要自己把倍率改回去。速度只改時間，Happy 太短時品質檢查會列為待優化，照實回報並建議把速度調低。
 
 ## (c) 只修正一個部件
 
@@ -75,7 +75,7 @@
 - `spine/`：`character.json`、`character.atlas`、全部貼圖頁、`images/`（Spine 3.8.99；Skeleton Viewer 直接開 `spine/character.json`）
 - `layers/`：分層 PNG
 - `preview/`：每段動畫一個預覽 GIF（Python Simulation Preview）
-- 原始角色圖、`visual_check.png`（視覺驗收總覽）、`驗收摘要.md`（白話的通過／未通過、需要人工補畫的部位、檔案清單）
+- 原始角色圖、`visual_check.png`（視覺驗收總覽）、`驗收摘要.md`（白話的待優化項目與下一步、需要人工補畫的部位、檔案清單）
 
 目的地不是空資料夾、也不是上一次的交付資料夾時會拒絕，請換一個。再交付到同一個資料夾時只換掉上一次交付放的檔案；美術自己放進去的（例如存在裡面的 .spine 專案）不動，結果的 `kept` 會列出來，照實告訴使用者。
 

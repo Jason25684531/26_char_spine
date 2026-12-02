@@ -823,7 +823,7 @@ def _write_repair_tasks(wd, missing_required, manual, entries, meta):
     if ai:
         lines += ["## 已用生成圖或參考圖補上被遮住的區域", "",
                   "原始看得見的像素沒有改變；來源、Prompt 與量測值見 overrides 目錄的 `provenance.json`。", ""]
-        seen = {None: "尚未目視判定", "pass": "目視通過", "unsure": "目視不確定，待確認", "fail": "目視不通過"}
+        seen = {None: "尚未目視判定", "pass": "目視通過", "unsure": "目視不確定，待確認", "fail": "目視待優化：換一張補圖或改人工補畫"}
         lines += [f"- `{e['name']}`：{e['status']}（{e.get('repair_source')}），{seen[(e.get('review') or {}).get('verdict')]}"
                   + ("" if e.get("raw_verified", True) else "，**來源未驗證**（在生成工具的輸出目錄找不到相同的檔案）") for e in ai] + [""]
     auto = [e for e in entries if e["status"] == "auto_repaired"]

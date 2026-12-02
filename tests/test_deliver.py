@@ -70,8 +70,10 @@ def test_summary_states_failures_in_first_paragraph(workcopy):
     e.update(status="needs_manual", reason="測試：需要人工補畫")
     (wd / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
     deliver(wd)
-    first = (wd / "deliver" / SUMMARY).read_text(encoding="utf-8").split("\n\n")[1]
-    assert "未通過" in first and "arm_l" in first, first
+    text = (wd / "deliver" / SUMMARY).read_text(encoding="utf-8")
+    first = text.split("\n\n")[1]
+    assert first.startswith("**待優化 ") and "arm_l" in first and "manual/arm_l/" in first, first  # 每項附下一步
+    assert not [w for w in ("未通過", "不通過", "可交付", "交付前") if w in text], text  # 不寫交付判定，由使用者判斷
 
 
 def test_cli_and_assistant_produce_identical_folders_with_cjk_space_destination(workcopy, tmp_path, monkeypatch, capsys):
