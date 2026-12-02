@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from character_to_spine import (C2SError, NeedsInput, ProjectBusy, __version__, gen_repair, incremental, load_json, pipeline,
+from character_to_spine import (C2SError, NeedsInput, ProjectBusy, __version__, incremental, load_json, pipeline,
                                 project_lock, save_json, seethrough, spine38_runtime, viewer_bridge)
 from character_to_spine.animation_builder import MOTIONS, duration
 from character_to_spine.deliver import deliver
@@ -201,6 +201,20 @@ def remember(workdir, image=None):
                       "time": datetime.now().isoformat(timespec="seconds")}, *rows][:20]
     save_json(_config_path(), cfg)
     return {"status": "ok", "message": "已加入最近專案"}
+
+
+def window_layout():
+    """主視窗的分隔條位置（APP 存的內容由 APP 自己檢查）；不是物件就當作沒有。"""
+    raw = _config().get("layout")
+    return raw if isinstance(raw, dict) else {}
+
+
+@_safe
+def save_window_layout(layout):
+    cfg = _config()
+    cfg["layout"] = layout
+    save_json(_config_path(), cfg)
+    return {"status": "ok", "message": "已記住版面"}
 
 
 def _apply_tools():
@@ -634,20 +648,6 @@ def repair_part(workdir, part, progress=None, cancelled=None, expand=False, qual
     return _part_job(wd, part, [], f"已重新補圖 {part}", progress, cancelled, expand, quality)
 
 
-def advanced_ai(workdir):
-    """(能不能用, 原因)。進階 AI＝把這個角色的圖送到雲端生成補圖：要有這個角色的雲端處理同意紀錄，
-    而且 Assistant 要有可呼叫的雲端影像生成服務。"""
-    wd = Path(workdir)
-    try:
-        prov = gen_repair.load_provenance(gen_repair.overrides_dir(wd, load_json(wd / "parts.json")))
-    except (OSError, ValueError, KeyError, TypeError):
-        prov = {}
-    if not (prov.get("cloud_consent") or {}).get("granted"):
-        return False, "這個角色沒有同意把圖片送到雲端處理的紀錄"
-    # shortcut: Assistant 還沒有呼叫雲端影像生成的程式；之後在 agent.py 接上 Codex 圖像生成時改成實際偵測
-    return False, "這台電腦的 Assistant 目前沒有可用的雲端影像生成服務"
-
-
 def check_candidate(workdir, part, png):
     """(能不能套用, 原因)：用核心放人工修補圖的同一個檢查（讀得到、不是全透明、尺寸能定位）。"""
     wd = Path(workdir)
@@ -975,14 +975,14 @@ def _int_in(v, key):
 
 
 def provider_settings():
-    """設定檔是外部資料：不合法的值改用預設。"""
+    """設定檔是外部資料：不合法的值改用預設。自動選擇會輪流用兩家，一家的模型名稱另一家不認得：一律用各 AI 的預設模型。"""
     raw = _config().get("ai")
     raw = raw if isinstance(raw, dict) else {}
     out = dict(AI_DEFAULTS)
     if raw.get("provider") in PROVIDERS:
         out["provider"] = raw["provider"]
     out.update({k: raw[k] for k in AI_LIMITS if _int_in(raw.get(k), k)})
-    if isinstance(raw.get("model"), str) and MODEL_NAME.fullmatch(raw["model"]):
+    if out["provider"] != "auto" and isinstance(raw.get("model"), str) and MODEL_NAME.fullmatch(raw["model"]):
         out["model"] = raw["model"]
     return out
 

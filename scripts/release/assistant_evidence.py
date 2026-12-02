@@ -810,12 +810,12 @@ def main(argv=None):
         dlg.comboProvider.setCurrentIndex(dlg.comboProvider.findData("claude"))
         dlg.spinTimeout.setValue(300)
         dlg.spinRetries.setValue(2)
-        dlg.editModel.setText("bad model!")
+        dlg.comboModel.setEditText("bad model!")
         dlg.accept()  # 不合法的模型名稱：不儲存、留在對話框並顯示原因
         r["invalid_model_error"] = dlg.labelSaveError.text()
         r["invalid_shot"] = shot(dlg, "provider_invalid_model.png")
         r["saved_after_invalid"] = service.provider_settings()
-        dlg.editModel.setText("sonnet")
+        dlg.comboModel.setEditText("sonnet")
         r["edit_shot"] = shot(dlg, "provider_edit.png")
         dlg.accept()
         r["saved"] = service.provider_settings()
@@ -825,12 +825,12 @@ def main(argv=None):
         dlg2.resize(640, 420)
         show(dlg2)
         r["reopened"] = {"provider": dlg2.comboProvider.currentData(), "timeout": dlg2.spinTimeout.value(),
-                         "retries": dlg2.spinRetries.value(), "model": dlg2.editModel.text(), "screenshot": shot(dlg2, "provider_reopened.png")}
+                         "retries": dlg2.spinRetries.value(), "model": dlg2.comboModel.currentText(), "screenshot": shot(dlg2, "provider_reopened.png")}
         r["config_file"] = json.loads(Path(os.environ["C2S_ASSISTANT_CONFIG"]).read_text(encoding="utf-8")).get("ai")
         dlg2.comboProvider.setCurrentIndex(dlg2.comboProvider.findData("auto"))
         dlg2.spinTimeout.setValue(600)
         dlg2.spinRetries.setValue(1)
-        dlg2.editModel.setText("")
+        dlg2.comboModel.setEditText("")
         dlg2.accept()
         win.ai = service.provider_settings()
         win._set_agent(dlg2.found())

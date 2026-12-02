@@ -76,6 +76,40 @@ def test_broken_provider_config_falls_back_to_defaults(own_config):
     assert service.provider_settings() == {"provider": "auto", "timeout": 600, "retries": 1, "model": ""}
 
 
+def test_auto_provider_never_carries_a_model_name_to_either_ai(own_config):
+    """自動選擇會輪流用兩家：一家的模型名稱另一家不認得，所以自動選擇一律用各 AI 的預設模型。"""
+    own_config.mkdir()
+    (own_config / "assistant.json").write_text(json.dumps({"ai": {"provider": "auto", "model": "gpt-5"}}))  # 舊版存的
+    assert service.provider_settings()["model"] == ""
+    assert service.save_provider_settings("auto", 600, 1, "opus")["status"] == "ok"
+    assert service.provider_settings()["model"] == ""
+
+
+def test_codex_models_lists_picker_entries_in_catalog_order():
+    """Codex 模型目錄 → 給人選的模型：visibility 不是 list 的（Codex 自己內部用的）不列，依 priority 排序。"""
+    catalog = {"models": [{"slug": "gpt-b", "visibility": "list", "priority": 2},
+                          {"slug": "codex-auto-review", "visibility": "hide", "priority": 3},
+                          {"slug": "gpt-a", "visibility": "list", "priority": 1},
+                          {"slug": "bad & name", "visibility": "list", "priority": 4},
+                          {"slug": "gpt-c"}]}
+    assert agent.codex_models(json.dumps(catalog)) == ["gpt-a", "gpt-b", "gpt-c"]
+    for broken in ("", "not json", "[]", '{"models": 3}', '{"models": [1, {"slug": 2}, {"visibility": "list"}]}'):
+        assert agent.codex_models(broken) == [], broken
+
+
+def test_detect_lists_codex_models_from_its_cache_and_claude_aliases_from_its_help(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    assert agent.detect(fake_run([], []))["codex"]["models"] == []  # 沒有模型目錄：只能選預設或自己輸入
+    (tmp_path / "codex").mkdir()
+    (tmp_path / "codex" / "models_cache.json").write_text(
+        json.dumps({"models": [{"slug": "gpt-x", "visibility": "list"}]}), encoding="utf-8")
+    log = []
+    found = agent.detect(fake_run([], log))
+    assert found["codex"]["models"] == ["gpt-x"]
+    assert found["claude"]["models"] == ["fable", "opus", "sonnet"]  # claude --help 的 --model 說明列出的別名
+    assert agent_calls(log) == []  # 列模型不啟動 AI、不另外執行指令
+
+
 def test_consent_is_remembered_per_agent():
     assert not service.consented(["claude"])
     service.give_consent(["claude"])

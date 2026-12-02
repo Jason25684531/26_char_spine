@@ -681,11 +681,6 @@ def test_part_repair_cancelled_returns_to_before(workcopy, monkeypatch):
     assert _tree(wd) == before
 
 
-def test_advanced_ai_unavailable_without_consent_and_says_why(workcopy):
-    ok, why = service.advanced_ai(workcopy("synth_a"))
-    assert not ok and "同意" in why
-
-
 def test_candidate_that_cannot_be_placed_is_refused_with_reason(workcopy, tmp_path):
     from PIL import Image
     wd = workcopy("synth_a")

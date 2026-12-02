@@ -40,7 +40,9 @@ KIND_PLAIN = {"viewer": "正在開啟預覽", "check": "正在檢查畫面", "re
 PARAM_STATE = {"pending": ("尚未套用", "#ffb74d"), "processing": ("處理中", "#c9d1de"), "applied": ("已套用", "#8fd18f"),
                "failed": ("失敗", "#ff8a80"), "cancelled": ("已取消", "#9a9a9a")}
 MESH_DEFAULTS = {"enabled": False, "target": 2000, "mode": "adaptive", "per_part": {}}  # mesh.configure 的參數與預設
-REPAIR_SOURCES = {"local": "本機", "ai": "進階 AI", "manual": "人工替換"}
+REPAIR_SOURCES = {"local": "本機", "manual": "人工替換"}
+MODEL_DEFAULT = "預設（由該 AI 決定）"  # AI 設定的模型清單第一項：不指定模型（空字串）
+LAYOUT_VERSION = 1  # 分隔條的組成改變時遞增：舊的位置不再套用，改用預設版面
 STATUS_TEXT = {"ok": "成功", "PASS": "成功", "unchanged": "成功（沒有變更）", "FAIL": "失敗", "BLOCKED": "無法執行",
                "needs_input": "需要補資料", "cancelled": "已取消", "warning": "完成，但有提醒"}
 
@@ -398,15 +400,19 @@ class ProviderDialog(QtWidgets.QDialog):
         (t_lo, t_hi), (r_lo, r_hi) = service.AI_LIMITS["timeout"], service.AI_LIMITS["retries"]
         self.spinTimeout = QtWidgets.QSpinBox(objectName="spinTimeout", minimum=t_lo, maximum=t_hi, value=s["timeout"], suffix=" 秒")
         self.spinRetries = QtWidgets.QSpinBox(objectName="spinRetries", minimum=r_lo, maximum=r_hi, value=s["retries"], suffix=" 次")
-        self.editModel = QtWidgets.QLineEdit(s["model"], objectName="editModel")
-        self.editModel.setPlaceholderText("留空＝使用該 AI 的預設模型")
+        # 模型：可從偵測到的清單選，也可自己輸入清單以外的名稱；清單隨「使用哪個 AI」切換
+        self.comboModel = QtWidgets.QComboBox(objectName="comboModel", editable=True)
+        self.comboModel.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
+        self.comboModel.setEditText(s["model"])
+        self._models_for = s["provider"]  # 清單目前是哪個 AI 的：換 AI 時，另一家的模型名稱不帶過去
+        self.comboProvider.currentIndexChanged.connect(lambda *_: self._fill_models())
         form.addRow("使用哪個 AI", self.comboProvider)
         form.addRow("等待上限", self.spinTimeout)
         form.addRow("失敗時重試", self.spinRetries)
-        form.addRow("模型名稱（選填）", self.editModel)
+        form.addRow("模型", self.comboModel)
         lay.addLayout(form)
-        lay.addWidget(_label("選 Claude Code 或 Codex 時只用那一個，失敗也不會改用另一個；「自動選擇」才會依序嘗試。"
-                             "圖片第一次交給 AI 前會先詢問你。", "hint", wrap=True))
+        lay.addWidget(_label("選 Claude Code 或 Codex 時只用那一個，失敗也不會改用另一個；「自動選擇」才會依序嘗試，"
+                             "並使用各 AI 的預設模型。圖片第一次交給 AI 前會先詢問你。", "hint", wrap=True))
         lay.addWidget(_label("各 AI 的狀態", "section"))
         self.status = {}
         for key in agent.AGENTS:
@@ -420,7 +426,7 @@ class ProviderDialog(QtWidgets.QDialog):
         lay.addLayout(row)
         self.labelSaveError = _label("", "labelError", wrap=True)
         lay.addWidget(self.labelSaveError)
-        self.editModel.textChanged.connect(lambda _t: self.labelSaveError.clear())
+        self.comboModel.editTextChanged.connect(lambda _t: self.labelSaveError.clear())
         box = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel)
         box.button(QtWidgets.QDialogButtonBox.Save).setText("儲存")
         box.button(QtWidgets.QDialogButtonBox.Cancel).setText("取消")
@@ -436,13 +442,39 @@ class ProviderDialog(QtWidgets.QDialog):
             info = (self._found or {}).get(key, {})
             lab.setText(("✔ " if info.get("available") else "✖ ") + (info.get("detail") or f"{AGENT_NAMES[key]}：尚未檢查"))
             lab.setStyleSheet(f"color:{'#8fd18f' if info.get('available') else '#ffb74d'};")
+        self._fill_models()
+
+    def _model(self):
+        text = self.comboModel.currentText().strip()
+        return "" if text == MODEL_DEFAULT else text
+
+    def _fill_models(self):
+        """第一項是「預設」（空字串），其後是偵測到的模型；目前的值不在清單裡也照樣留在輸入框。"""
+        key, value = self.comboProvider.currentData(), self._model()
+        names = [] if key == "auto" else (self._found or {}).get(key, {}).get("models") or []
+        if key != self._models_for and value not in names:
+            value = ""
+        self._models_for = key
+        self.comboModel.blockSignals(True)
+        self.comboModel.clear()
+        self.comboModel.addItem(MODEL_DEFAULT, "")
+        for name in names:
+            self.comboModel.addItem(name, name)
+        i = self.comboModel.findData(value)
+        self.comboModel.setCurrentIndex(max(i, 0))
+        if i < 0:
+            self.comboModel.setEditText(value)  # 清單外的名稱（自己輸入的或舊設定）
+        self.comboModel.blockSignals(False)
+        self.comboModel.setEnabled(key != "auto")
+        self.comboModel.setToolTip("「自動選擇」時每個 AI 都用它自己的預設模型；要指定模型，先選 Claude Code 或 Codex"
+                                   if key == "auto" else "從清單選，或直接輸入清單以外的模型名稱")
 
     def found(self):
         return self._found
 
     def accept(self):
         r = service.save_provider_settings(self.comboProvider.currentData(), self.spinTimeout.value(),
-                                           self.spinRetries.value(), self.editModel.text())
+                                           self.spinRetries.value(), self._model())
         if not _ok(r):
             self.labelSaveError.setText(f"{r.get('message', '')}：{r.get('next', '')}")
             return
@@ -477,13 +509,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self._checked = False  # 這個專案在這次開啟後跑過品質檢查
         self.candidates = {}  # 部件 -> 使用者加入的人工替換候選（只在記憶體）
         self._applied = None  # (部件, 套用前的圖層)：前後比較用
-        self._ai_repair = (False, "請先開啟專案")
         self.debounce = QtCore.QTimer(self, singleShot=True, interval=AUTO_SYNC_MS)  # 自動同步的停手計時
         self.debounce.timeout.connect(self._auto_fire)
         self.mesh = {}  # service.mesh_status：已套用的網格設定與實際面數
         self.mesh_pending = {}  # enabled／target／mode／per_part -> 值：網格設定改了但還沒套用
         self._mesh_loading = False  # 把已套用的值放回控制項時，不算使用者修改
         self._build()
+        self._restore_layout()
         self._refresh_recent()
         self._set_project(None)
         self._detect_agent()
@@ -496,14 +528,20 @@ class MainWindow(QtWidgets.QMainWindow):
         root.setSpacing(8)
         self.setCentralWidget(central)
         root.addWidget(self._build_top())
+        # 各區塊以分隔條隔開、可拖拉；拖不到看不見（不可收合，各區塊有最小尺寸）。內容變多的區塊在自己裡面捲動
         split = QtWidgets.QSplitter(Qt.Horizontal, objectName="splitMain")
         split.setChildrenCollapsible(False)
         split.addWidget(self._build_left())
         split.addWidget(self._build_right())
         split.setStretchFactor(0, 4)
         split.setStretchFactor(1, 5)
-        root.addWidget(split, 1)
-        root.addWidget(self._build_status())
+        self.splitRoot = QtWidgets.QSplitter(Qt.Vertical, objectName="splitRoot")
+        self.splitRoot.setChildrenCollapsible(False)
+        self.splitRoot.addWidget(split)
+        self.splitRoot.addWidget(self._build_status())
+        self.splitRoot.setStretchFactor(0, 1)  # 視窗變大時多的高度給上方工作區
+        root.addWidget(self.splitRoot, 1)
+        self.splits = (self.splitRoot, split, self.splitLeft)
         self.statusBar().showMessage("拖入 PNG／JPG 角色圖片或專案資料夾即可開始")
 
     def _build_top(self):
@@ -570,14 +608,26 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preview = PreviewLabel()
         self.scrollPreview = QtWidgets.QScrollArea(objectName="scrollPreview", widgetResizable=True)
         self.scrollPreview.setWidget(self.preview)
-        lay.addWidget(self.scrollPreview, 4)
-        lay.addWidget(_label("素材預覽；實際動畫在 Skeleton Viewer 播放。紅框＝品質檢查找到問題的位置", "hint", wrap=True))
-        lay.addWidget(_label("部件（取消勾選＝在預覽中隱藏；選取＝標示該部件；⚠＝有問題）", "section", wrap=True))
+        self.scrollPreview.setMinimumHeight(120)
+        self.splitLeft = QtWidgets.QSplitter(Qt.Vertical, objectName="splitLeft")  # 預覽｜部件清單
+        self.splitLeft.setChildrenCollapsible(False)
+        top, bottom = QtWidgets.QWidget(), QtWidgets.QWidget()
+        top_lay, bottom_lay = QtWidgets.QVBoxLayout(top), QtWidgets.QVBoxLayout(bottom)
+        top_lay.setContentsMargins(0, 0, 0, 0)
+        bottom_lay.setContentsMargins(0, 0, 0, 0)
+        top_lay.addWidget(self.scrollPreview, 1)
+        top_lay.addWidget(_label("素材預覽；實際動畫在 Skeleton Viewer 播放。紅框＝品質檢查找到問題的位置", "hint", wrap=True))
+        bottom_lay.addWidget(_label("部件（取消勾選＝在預覽中隱藏；選取＝標示該部件；⚠＝有問題）", "section", wrap=True))
         self.listParts = QtWidgets.QListWidget(objectName="listParts")
         self.listParts.setMinimumHeight(60)
         self.listParts.currentItemChanged.connect(lambda *_: self._on_part_selected())
         self.listParts.itemChanged.connect(self._on_part_toggled)
-        lay.addWidget(self.listParts, 2)
+        bottom_lay.addWidget(self.listParts, 1)
+        self.splitLeft.addWidget(top)
+        self.splitLeft.addWidget(bottom)
+        self.splitLeft.setStretchFactor(0, 2)
+        self.splitLeft.setStretchFactor(1, 1)
+        lay.addWidget(self.splitLeft, 1)
         return panel
 
     def _build_right(self):
@@ -965,15 +1015,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnLog.toggled.connect(self._toggle_log)
         row2.addWidget(self.btnLog)
         lay.addLayout(row2)
+        # 品質檢查結果、錯誤原因與進階紀錄在這個區塊裡捲動：內容再多也不會把上方的區塊擠小
         self.labelError = _label("", "labelError", wrap=True)
         self.labelError.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.labelError.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.labelError.hide()
-        lay.addWidget(self.labelError)
+        scroll = QtWidgets.QScrollArea(objectName="scrollResult", widgetResizable=True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setMinimumHeight(40)
+        scroll.setWidget(self.labelError)
+        lay.addWidget(scroll, 1)
         self.textLog = QtWidgets.QPlainTextEdit(objectName="textLog", readOnly=True)
         self.textLog.setMaximumBlockCount(2000)
-        self.textLog.setFixedHeight(100)
+        self.textLog.setMinimumHeight(60)
         self.textLog.hide()
-        lay.addWidget(self.textLog)
+        lay.addWidget(self.textLog, 1)
+        # 最小高度先留好進階紀錄的位置：展開紀錄時分隔條不必讓出空間，上方區塊不會被擠小
+        panel.setMinimumHeight(panel.minimumSizeHint().height() + self.textLog.minimumHeight() + lay.spacing())
         return panel
 
     # ---------- Agent ----------
@@ -1049,7 +1107,6 @@ class MainWindow(QtWidgets.QMainWindow):
             self._checked = False
         self.workdir = info.get("workdir")
         self.defects = info.get("defects") or []
-        self._ai_repair = service.advanced_ai(self.workdir) if self.workdir else (False, "請先開啟專案")
         self.image = info.get("image")
         has = self.workdir is not None
         self.labelProject.set_full(info.get("name") or Path(self.workdir).name if has else "（未開啟）",
@@ -1759,15 +1816,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnAdvanced.setText("進階資訊 ▾" if on else "進階資訊 ▸")
 
     def _update_repair_note(self):
-        """品質模式與補圖來源各自獨立；不能用的來源停用並說明原因。"""
-        ai_ok, ai_why = self._ai_repair
-        self.comboSource.model().item(list(REPAIR_SOURCES).index("ai")).setEnabled(ai_ok)
-        if not ai_ok and self.comboSource.currentData() == "ai":
-            self.comboSource.setCurrentIndex(0)
-        notes = [] if ai_ok else [f"進階 AI 無法使用：{ai_why}。本機與人工替換照常可用。"]
-        if self.comboSource.currentData() == "manual":
-            notes.append("人工替換：按「重新補圖」選修好的 PNG，它會先成為候選，確認後再套用。")
-        self.labelRepairNote.setText("\n".join(notes))
+        """品質模式與補圖來源各自獨立。"""
+        manual = self.comboSource.currentData() == "manual"
+        self.labelRepairNote.setText("人工替換：按「重新補圖」選修好的 PNG，它會先成為候選，確認後再套用。" if manual else "")
+        self.labelRepairNote.setVisible(manual)  # 沒有說明時不佔一行空白
 
     def _show_part_info(self):
         """選取的部件：白話問題說明、收合的工程資訊、候選清單。"""
@@ -1830,7 +1882,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if source == "local":
             self._part_work(service.repair_part, part)
-        elif source == "manual":
+        else:
             pngs, _ = QtWidgets.QFileDialog.getOpenFileNames(self, f"選擇取代「{service.part_label(part)}」的 PNG", "", "PNG (*.png)")
             for png in pngs:
                 ok, why = service.check_candidate(self.workdir, part, png)
@@ -1839,8 +1891,6 @@ class MainWindow(QtWidgets.QMainWindow):
             if pngs:
                 self._show_part_info()
                 self.listCandidates.setCurrentRow(len(self.candidates[part]) - 1)
-        else:
-            self.statusBar().showMessage(f"進階 AI 無法使用：{self._ai_repair[1]}", 10000)
 
     def apply_candidate(self):
         part, c = self._selected_part(), self._candidate()
@@ -1960,7 +2010,21 @@ class MainWindow(QtWidgets.QMainWindow):
             if job is not None:
                 job.cancel()
                 job.wait()
+        if not self.automated:  # 驗收用的自動執行不改使用者的版面
+            service.save_window_layout({"version": LAYOUT_VERSION, **{s.objectName(): s.sizes() for s in self.splits}})
         super().closeEvent(event)
+
+    def _restore_layout(self):
+        """上次關閉時各分隔條兩側的大小。存大小而不存 saveState()：Qt 會接受只有開頭對的 saveState 並改掉版面（實測），
+        大小清單可以完整檢查。設定檔是外部資料：版本不合或內容不對的就用預設版面。"""
+        saved = service.window_layout()
+        if saved.get("version") != LAYOUT_VERSION:
+            return
+        for s in self.splits:
+            sizes = saved.get(s.objectName())
+            if (isinstance(sizes, list) and len(sizes) == s.count()
+                    and all(isinstance(v, int) and not isinstance(v, bool) and 0 < v < 100000 for v in sizes)):
+                s.setSizes(sizes)
 
 
 def _environment():

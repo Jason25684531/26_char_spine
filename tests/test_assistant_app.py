@@ -687,15 +687,56 @@ def test_provider_dialog_saves_choice_and_shows_status(calls, qapp):
     dlg.comboProvider.setCurrentIndex(dlg.comboProvider.findData("codex"))
     dlg.spinTimeout.setValue(120)
     dlg.spinRetries.setValue(2)
-    dlg.editModel.setText("gpt-5")
+    dlg.comboModel.setEditText("gpt-5")
     dlg.accept()
     assert service.provider_settings() == {"provider": "codex", "timeout": 120, "retries": 2, "model": "gpt-5"}
     dlg = app.ProviderDialog(None, found)
-    dlg.editModel.setText("bad & model")
+    dlg.comboModel.setEditText("bad & model")
     dlg.accept()
     assert dlg.result() != QtWidgets.QDialog.Accepted and "模型名稱" in dlg.labelSaveError.text()
-    dlg.editModel.setText("gpt-5")  # 改了就不再顯示舊的錯誤
+    dlg.comboModel.setEditText("gpt-5")  # 改了就不再顯示舊的錯誤
     assert dlg.labelSaveError.text() == ""
+
+
+DEFAULT_MODEL = "預設（由該 AI 決定）"
+
+
+def test_provider_dialog_model_list_follows_the_chosen_ai(calls, qapp):
+    found = {"claude": {"available": True, "detail": "可以使用", "models": ["fable", "opus", "sonnet"]},
+             "codex": {"available": True, "detail": "可以使用", "models": ["gpt-a", "gpt-b"]}}
+    dlg = app.ProviderDialog(None, found)
+    combo = dlg.comboModel
+
+    def items():
+        return [combo.itemText(i) for i in range(combo.count())]
+    assert items() == [DEFAULT_MODEL] and not combo.isEnabled() and "預設模型" in combo.toolTip()  # 自動選擇
+    dlg.comboProvider.setCurrentIndex(dlg.comboProvider.findData("codex"))
+    assert items() == [DEFAULT_MODEL, "gpt-a", "gpt-b"] and combo.isEnabled() and combo.isEditable()
+    combo.setCurrentIndex(2)
+    dlg.comboProvider.setCurrentIndex(dlg.comboProvider.findData("claude"))
+    assert items() == [DEFAULT_MODEL, "fable", "opus", "sonnet"] and combo.currentText() == DEFAULT_MODEL  # 不帶到另一家
+    combo.setCurrentIndex(2)
+    dlg.accept()
+    assert service.provider_settings()["model"] == "opus"
+
+    service.save_provider_settings("codex", 600, 1, "my-model")
+    dlg = app.ProviderDialog(None, found)
+    assert dlg.comboModel.currentText() == "my-model"  # 清單外的舊設定照樣顯示
+    dlg.refresh()  # 重新檢查也不會清掉
+    assert dlg.comboModel.currentText() == "my-model"
+    dlg.accept()
+    assert service.provider_settings()["model"] == "my-model"
+    dlg = app.ProviderDialog(None, found)
+    dlg.comboModel.setCurrentIndex(0)
+    dlg.accept()
+    assert service.provider_settings()["model"] == ""
+
+    dlg = app.ProviderDialog(None, {**found, "codex": {"available": True, "detail": "可以使用"}})  # 偵測不到清單
+    dlg.comboProvider.setCurrentIndex(dlg.comboProvider.findData("codex"))
+    assert [dlg.comboModel.itemText(i) for i in range(dlg.comboModel.count())] == [DEFAULT_MODEL]
+    dlg.comboModel.setEditText("gpt-typed")  # 還是可以自己輸入
+    dlg.accept()
+    assert service.provider_settings() == {"provider": "codex", "timeout": 600, "retries": 1, "model": "gpt-typed"}
 
 
 def _needs_parts(monkeypatch, calls):
@@ -960,13 +1001,17 @@ def test_quality_mode_reaches_the_core_and_is_independent_of_source(win, monkeyp
     assert [s[:3] for s in seen] == [("repair_part", "head", "high"), ("resplit_part", "head", "standard")]
 
 
-def test_advanced_ai_disabled_with_reason_when_no_consent(win, monkeypatch):
-    monkeypatch.setattr(service, "advanced_ai", lambda wd: (False, "這個角色沒有同意把圖片送到雲端處理的紀錄"))
-    win.open_project(WD)
-    model = win.comboSource.model()
-    flags = {win.comboSource.itemData(i): model.item(i).isEnabled() for i in range(win.comboSource.count())}
-    assert flags == {"local": True, "ai": False, "manual": True}
-    assert "同意" in win.labelRepairNote.text()
+def test_repair_sources_are_local_and_manual_only_with_no_cloud_option_or_note(win, monkeypatch):
+    """雲端產圖（進階 AI）已拿掉：補圖來源只有本機與人工替換，畫面上也沒有它不能用的提示。"""
+    seen = _part_calls(monkeypatch)
+    assert [win.comboSource.itemText(i) for i in range(win.comboSource.count())] == ["本機", "人工替換"]
+    win.listParts.setCurrentRow(1)
+    win.comboSource.setCurrentIndex(win.comboSource.findData("manual"))
+    win.comboSource.setCurrentIndex(win.comboSource.findData("local"))
+    win.btnRepair.click()
+    assert wait(lambda: win.job is None and seen)
+    texts = _screen_texts(win) + [w.toolTip() for w in win.findChildren(QtWidgets.QWidget)]
+    assert not [t for t in texts if "進階 AI" in t or "雲端影像" in t]
 
 
 def test_part_job_shows_progress_elapsed_cancel_and_retry(win, monkeypatch):
@@ -1254,7 +1299,8 @@ def test_every_dialog_control_reaches_the_backend_or_changes_the_view(backend, m
         return d
     for make, prep in ((env, env_prep), (provider, lambda d, n: None)):
         names, idle, disabled = _exercise(make, prep, backend)
-        assert names and idle == [] and disabled == {}, (make.__name__, idle, disabled)
+        # 「自動選擇」時模型固定用各 AI 的預設：停用並在提示裡說明
+        assert names and idle == [] and set(disabled) <= {"comboModel"} and all(disabled.values()), (make.__name__, idle, disabled)
 
 
 def test_blocked_repair_result_becomes_a_candidate_that_cannot_be_applied(win, monkeypatch, views, tmp_path):
@@ -1446,3 +1492,73 @@ def test_blocked_part_repair_never_says_updated_when_asking_about_neighbours(win
     win.btnRepair.click()
     assert wait(lambda: win.job is None and asked)
     assert "已更新" not in asked[0] and "沒有套用" in asked[0], asked[0]
+
+
+# ---------- 版面：分隔條 ----------
+
+BLOCKS = ("scrollPreview", "listParts", "scrollRight", "btnGenerate", "scrollResult", "btnLog")  # 各區塊的代表元件
+SPLITS = ("splitRoot", "splitMain", "splitLeft")
+
+
+def _shown(win, size=(1440, 900)):  # 1440×900：一般啟動的預設大小
+    win.resize(*size)
+    win.show()
+    settle()
+    return win
+
+
+def _blocks(win):
+    """各區塊在主視窗上的位置與大小。"""
+    out = {}
+    for name in BLOCKS:
+        w = win.findChild(QtWidgets.QWidget, name)
+        out[name] = app.QtCore.QRect(w.mapTo(win, app.QtCore.QPoint(0, 0)), w.size())
+    return out
+
+
+def test_many_quality_check_results_scroll_in_place_without_squeezing_other_blocks(win, monkeypatch):
+    checks = [{"name": "animations", "status": "FAIL", "detail": f"happy 長度 {i} 秒"} for i in range(40)]
+    monkeypatch.setattr(service, "check", lambda wd: {"status": "FAIL", "message": "有未通過的項目", "checks": checks})
+    before = _blocks(_shown(win))
+    win.btnCheck.click()
+    assert wait(lambda: win.job is None)
+    settle()
+    assert "40 個" in win.labelError.text() and not win.labelError.visibleRegion().isEmpty()
+    assert _blocks(win) == before
+    win.btnLog.click()  # 進階紀錄展開：與檢查結果分用同一個區塊，其他區塊不變
+    settle()
+    after = _blocks(win)
+    assert not win.textLog.visibleRegion().isEmpty() and after.pop("scrollResult").height() >= 40
+    assert after == {k: v for k, v in before.items() if k != "scrollResult"}
+
+
+def test_splitter_positions_are_remembered_after_closing(calls, qapp):
+    w = _shown(app.MainWindow())
+    for name in SPLITS:
+        s = w.findChild(QtWidgets.QSplitter, name)
+        a, b = s.sizes()
+        s.setSizes([a - 60, b + 60])
+    moved = {n: w.findChild(QtWidgets.QSplitter, n).sizes() for n in SPLITS}
+    w.close()
+    w = _shown(app.MainWindow())
+    assert {n: w.findChild(QtWidgets.QSplitter, n).sizes() for n in SPLITS} == moved
+    w.close()
+
+
+@pytest.mark.parametrize("layout", ["壞掉", {"version": 99, "splitRoot": [100, 100]},
+                                    {"version": 1, "splitRoot": "AAAA/w==", "splitMain": [0, -5], "splitLeft": [1, 2, 3]},
+                                    {"version": 1, "splitRoot": [True, 9], "splitMain": [1e9, 3], "splitLeft": None}])
+@pytest.mark.parametrize("size", [(1440, 900), (1100, 720)])
+def test_broken_saved_layout_opens_with_default_layout_and_every_block_visible(calls, qapp, layout, size):
+    w = _shown(app.MainWindow(), size)
+    want = _blocks(w)
+    w.close()
+    cfg = Path(os.environ["C2S_ASSISTANT_CONFIG"])
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(json.dumps({"layout": layout}, ensure_ascii=False), encoding="utf-8")
+    w = _shown(app.MainWindow(), size)
+    rects = list(_blocks(w).values())
+    w.close()
+    assert dict(zip(BLOCKS, rects)) == want
+    assert all(r.width() >= 15 and r.height() >= 15 for r in rects), rects
+    assert not [(a, b) for i, a in enumerate(rects) for b in rects[i + 1:] if a.intersects(b)]

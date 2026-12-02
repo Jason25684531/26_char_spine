@@ -71,7 +71,6 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 | `part_image(workdir, part)` | `(單一部件的 RGBA 圖層, 它在原圖上的左上角 (x, y))`；沒有這個部件的圖層時 `(None, (0, 0))` |
 | `part_candidates(workdir, part)` | 自動補圖替這個部件試過的來源：`[{label, ok, reason, raw}]`，依嘗試順序；第一個 `ok` 的是目前採用的。`label` 是白話來源名稱，`raw` 是 metadata 原始紀錄（進階紀錄用） |
 | `check_candidate(workdir, part, png)` | `(能不能套用, 原因)`：用核心放人工修補圖的同一個檢查（讀得到、不是全透明、尺寸能定位）；UI 在呼叫 `replace_part` 前先用它 |
-| `advanced_ai(workdir)` | `(能不能用, 原因)`。進階 AI＝把圖送雲端生成補圖，要有這個角色的雲端處理同意紀錄，而且 Assistant 要有可呼叫的雲端影像生成服務。v1.5.2 的 Assistant 還沒接上雲端影像生成，一律回 `(False, 原因)` |
 | `defects(workdir)` | 上次完整品質檢查（`quality/quality_report.json` 的 `check.defects`）留下的缺陷清單，每項至少有 `part`、`kind`；沒有或讀不到時是 `[]`。UI 據此在部件清單標記問題部件 |
 | `explain_defect(d)` | 一個缺陷 → 一句白話（不含類型代號與數值），例如「這個部件裡混進了別的部件的畫面（看起來是頭髮），出現在 Happy 動畫」；說明表是 `DEFECT_TEXT` |
 
@@ -97,13 +96,18 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 
 下載時沒有網路（連不上、逾時、curl 失敗）一律回白話的 FAIL（`NO_NETWORK`），不當成未預期的錯誤。
 
-設定檔：`%APPDATA%\character-to-spine\assistant.json`（環境變數 `C2S_ASSISTANT_CONFIG` 可改位置）。只存選擇（最近專案、工具路徑、輸出位置、AI 設定、送圖同意），不存任何 Token 或金鑰。
+設定檔：`%APPDATA%\character-to-spine\assistant.json`（環境變數 `C2S_ASSISTANT_CONFIG` 可改位置）。只存選擇（最近專案、工具路徑、輸出位置、AI 設定、送圖同意、主視窗版面），不存任何 Token 或金鑰。
+
+| 函式 | 回傳 |
+|---|---|
+| `window_layout()` | 設定檔的 `layout`（主視窗各分隔條兩側的大小）；不是物件時 `{}`。內容由 UI 檢查：`version` 不是 app.py 的 `LAYOUT_VERSION`，或某個分隔條的值不是個數相符的正整數清單，就用預設版面 |
+| `save_window_layout(layout)` | 寫入 `layout`。UI 在關閉視窗時存 `{version, splitRoot, splitMain, splitLeft}`；`--selftest`／`--screenshot` 不存 |
 
 ## AI 設定、送圖同意、解析快取
 
 | 函式 | 回傳 |
 |---|---|
-| `provider_settings()` | `{provider: auto/claude/codex, timeout 30～3600 秒, retries 0～5, model}`；設定檔中不合法的值用預設（auto、600、1、""） |
+| `provider_settings()` | `{provider: auto/claude/codex, timeout 30～3600 秒, retries 0～5, model}`；設定檔中不合法的值用預設（auto、600、1、""）。`provider` 是 auto 時 `model` 一律是 `""`（自動選擇會輪流用兩家，一家的模型名稱另一家不認得） |
 | `save_provider_settings(provider, timeout, retries, model)` | 驗證後寫入；模型名稱只允許英數字與 `. _ - : [ ]`（原樣放進 CLI 參數） |
 | `consented(agents)`／`give_consent(agents)` | 使用者是否同意過把圖片交給這些 Agent（送往其雲端服務）；UI 第一次送圖前詢問，不同意就不呼叫任何 Agent |
 | `analysis_key(image, provider, model, prompt_version, settings="")` | 快取鍵＝圖片內容 SHA-256＋寬高＋分析設定（使用者補充）＋提示版本＋Provider＋模型＋`PARTS_SCHEMA_VERSION`＋核心版本 |
@@ -122,7 +126,9 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 
 | 函式 | 回傳 |
 |---|---|
-| `detect(names=AGENTS)` | `{名稱: {installed, available, path, version, detail}}`；`available`＝已安裝且以該 CLI 自己的非互動指令確認已登入（`claude auth status`、`codex login status`），只看結束碼與 `loggedIn`，輸出不保存 |
+| `detect(names=AGENTS)` | `{名稱: {installed, available, path, version, detail, models}}`；`available`＝已安裝且以該 CLI 自己的非互動指令確認已登入（`claude auth status`、`codex login status`），只看結束碼與 `loggedIn`，輸出不保存。`models`（能執行時才有）＝`models(名稱)` |
+| `models(name)` | 這個 AI 可選的模型名稱（不含「預設」），「AI 設定」的模型下拉選單用。Codex：讀它自己存在本機的模型目錄 `<CODEX_HOME 或 使用者家目錄\.codex>\models_cache.json`（不連網、不啟動模型、不執行指令），讀不到回 `[]`。Claude Code 沒有不花額度就列出模型的指令：回 `CLAUDE_MODELS`（`claude --help` 的 `--model` 說明列出的別名 fable、opus、sonnet） |
+| `codex_models(text)` | Codex 模型目錄 JSON（`models_cache.json` 或 `codex debug models` 的輸出，`{"models": [{slug, visibility, priority}]}`）→ `visibility` 是 `list` 的 `slug`，依 `priority` 排序；`hide` 的（Codex 內部用，例如 `codex-auto-review`）與含不合法字元的不列；讀不懂回 `[]` |
 | `make_parts(image, workdir=None, hint="", which=None, timeout=600, model=None, retries=0, refresh=False)` | Agent 只讀圖、從標準輸出回 parts.json 內容 → 在暫存資料夾以核心 analyze 驗證 → 本機寫 `<圖片>.parts.json` 並存入解析快取。`which`：None＝自動（依序嘗試可用的）；指定時只用它，失敗不改用另一家。快取命中不呼叫 Agent；`refresh=True`（「重新解析」）略過快取。逾時立即停止、不自動重試。沒有輸出或沒通過驗證＝FAIL，舊檔不動；超出支援範圍時訊息寫出原因。回 `{status, message, next, parts_file, workdir, agent, agent_calls（含失敗重試）, cache: hit/miss, detail（給進階紀錄）}` |
 | `adjust_motion(workdir, text, which=None, timeout=300, motion=None)` | `motion`＝介面選取的動畫，需求沒點名其他動畫時只改它。請 Agent 把描述換成參數，不寫檔；`{status, message, changes（[{motion, name, value（夾在範圍內）}]）, updates, agent, agent_calls}`。也接受 `model`、`retries`。之後由 UI 呼叫 `apply_params(changes=updates)` |
 

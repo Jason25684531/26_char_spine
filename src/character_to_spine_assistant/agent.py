@@ -1,6 +1,7 @@
 """Agent Adapter：以官方非互動模式呼叫 Claude Code（claude -p）或 Codex（codex exec）。不讀取也不保存任何 Token。
 兩個 Agent 一律只讀：結果從標準輸出讀回，由本機程式驗證後寫檔（Agent 拿不到圖片資料夾的寫入權限）。"""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,8 @@ LOGIN = {"claude": ["auth", "status"], "codex": ["login", "status"]}  # 各 CLI 
 INSTALL_HELP = {"claude": "到 Claude Code 官網安裝並登入後，按「重新檢查」",
                 "codex": "到 Codex 官網安裝並登入後，按「重新檢查」"}
 LOGIN_HELP = "開啟它登入一次後，回到這裡按「重新檢查」"
+# Claude Code 沒有不花額度就列出模型的指令：用 `claude --help` 的 --model 說明列出的別名（2.1.334 實測）
+CLAUDE_MODELS = ("fable", "opus", "sonnet")
 NO_WINDOW = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}  # 安裝版不跳出命令列視窗
 UNSAFE = set('&|<>^%"' + chr(13) + chr(10))  # npm 安裝的 claude／codex 是 .cmd，argv 會經過 cmd.exe 解析
 
@@ -64,8 +67,33 @@ def _logged_in(r):
         return True
 
 
+def codex_models(text):
+    """Codex 模型目錄 JSON（models_cache.json 或 codex debug models 的輸出，{"models": [{slug, visibility, priority}]}）
+    → 給人選的模型名稱，依 priority 排序。visibility 不是 list 的是 Codex 內部用的（例如 codex-auto-review），不列出；
+    名稱含不能放進指令的字元也不列。讀不懂就回空清單。"""
+    try:
+        rows = json.loads(text).get("models")
+    except (ValueError, AttributeError):
+        return []
+    rows = [m for m in rows if isinstance(m, dict) and isinstance(m.get("slug"), str) and m["slug"]
+            and service.MODEL_NAME.fullmatch(m["slug"]) and m.get("visibility", "list") == "list"] if isinstance(rows, list) else []
+    return [m["slug"] for m in sorted(rows, key=lambda m: m["priority"] if isinstance(m.get("priority"), int) else 999)]
+
+
+def models(name):
+    """這個 AI 可選的模型（不含「預設」）。Codex 讀它自己存在本機的模型目錄（不連網、不啟動模型；
+    CODEX_HOME 或使用者家目錄的 .codex），讀不到回空清單；Claude Code 用 CLI 說明裡的別名。"""
+    if name == "claude":
+        return list(CLAUDE_MODELS)
+    try:
+        return codex_models((Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "models_cache.json")
+                            .read_text(encoding="utf-8"))
+    except OSError:
+        return []
+
+
 def detect(run=subprocess.run, which=None, names=AGENTS):
-    """{名稱: {installed, available（已安裝且已登入）, path, version, detail（白話）}}。"""
+    """{名稱: {installed, available（已安裝且已登入）, path, version, detail（白話）, models（能執行時：可選的模型）}}。"""
     which = which or shutil.which
     out = {}
     for name in names:
@@ -82,7 +110,7 @@ def detect(run=subprocess.run, which=None, names=AGENTS):
                          "detail": f"{label} 已安裝但無法執行：重新安裝後按「重新檢查」"}
             continue
         ok = _logged_in(_probe(run, [path, *LOGIN[name]]))
-        out[name] = {"installed": True, "available": ok, "path": path, "version": ver,
+        out[name] = {"installed": True, "available": ok, "path": path, "version": ver, "models": models(name),
                      "detail": f"{label}（{ver}）：可以使用" if ok else f"{label} 已安裝但尚未登入：{LOGIN_HELP}"}
     return out
 
