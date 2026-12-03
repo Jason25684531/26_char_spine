@@ -302,6 +302,24 @@ def test_v152_clean_build_puts_app_in_poc_and_nothing_forbidden(v152):
         assert [p for p in d.rglob("*.zip") if "_internal" not in p.parts] == []
 
 
+def test_v152_waits_while_scanner_holds_freshly_unzipped_portable(v152, monkeypatch):
+    """專案資料夾內剛解開的檔案會被掃描約 5 秒，期間改名回 PermissionError；等它放手再改名。"""
+    import os
+    import time
+    commit, out = v152
+    real, calls = os.rename, []
+
+    def rename(src, dst):
+        calls.append(src)
+        if len(calls) <= 2:
+            raise PermissionError(5, "存取被拒。", str(src))
+        return real(src, dst)
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    assemble_v152.assemble(commit, out / "characters", audit=_clean_audit)
+    assert next((_dirs(out)[1] / "APP" / "Portable").rglob("c2s.exe"), None)
+
+
 def test_v152_failed_package_audit_keeps_app_out_of_poc(v152):
     commit, out = v152
     s = assemble_v152.assemble(commit, out / "characters",

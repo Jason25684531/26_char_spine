@@ -19,9 +19,11 @@ security/findings.json 沒有未解決的 Critical／High、PoC 內容掃描乾�
 """
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 
@@ -79,6 +81,18 @@ def _manifest():
     return out
 
 
+def rename(src, dst, wait=120):
+    """os.rename；防毒或專案資料夾的檔案監看正在讀剛寫好的檔案時 Windows 回 PermissionError（WinError 5），等它放手再試，最多 wait 秒。"""
+    end = time.monotonic() + wait
+    while True:
+        try:
+            return os.rename(src, dst)
+        except PermissionError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(1)
+
+
 def stage_app(build, app):
     """APP-Internal/APP（Setup、Portable/）與 APP-Internal/Skills/character-to-spine；回傳問題清單。"""
     if not build:
@@ -88,7 +102,7 @@ def stage_app(build, app):
     problems += _stage(build.get("portable"), tmp, "portable")
     if tmp.is_dir():
         tops = list(tmp.iterdir())
-        (tops[0] if len(tops) == 1 and tops[0].is_dir() else tmp).rename(app / "APP" / "Portable")
+        rename(tops[0] if len(tops) == 1 and tops[0].is_dir() else tmp, app / "APP" / "Portable")
         shutil.rmtree(tmp, ignore_errors=True)
         if not next((app / "APP" / "Portable").rglob("c2s.exe"), None):
             problems.append("Portable 內沒有 c2s.exe")

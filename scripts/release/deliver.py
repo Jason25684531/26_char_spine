@@ -25,7 +25,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -169,18 +168,6 @@ def old_app_commit(out, staged, commit):
     return f"setup-{sha[:12]}"
 
 
-def _rename(src, dst, wait=120):
-    """os.rename；防毒正在掃描剛寫好的檔案時 Windows 回 PermissionError（WinError 5），等它放手再試，最多 wait 秒。"""
-    end = time.monotonic() + wait
-    while True:
-        try:
-            return os.rename(src, dst)
-        except PermissionError:
-            if time.monotonic() >= end:
-                raise
-            time.sleep(1)
-
-
 def install(staged, out, work, commit):
     """把暫存的三份交付物換上；舊 APP 另存一次。有程式正從交付資料夾執行就停下，什麼都不動。"""
     staged, out, work = Path(staged), Path(out), Path(work)
@@ -193,17 +180,17 @@ def install(staged, out, work, commit):
     done = []  # 已完成的改名，出錯時倒著還原
     try:
         for src, dst in [(out / n, aside / n) for n in NAMES if (out / n).exists()] + [(staged / n, out / n) for n in NAMES]:
-            _rename(src, dst)
+            v152.rename(src, dst)
             done.append((src, dst))
     except OSError as e:
         for src, dst in reversed(done):
-            _rename(dst, src)
+            v152.rename(dst, src)
         aside.rmdir()
         raise SystemExit(f"換上新交付物時出錯，已全部還原：{e}") from e
     app, prev = aside / NAMES[0] / "APP", work / f"delivery_prev_{old}" / "APP"
     if app.is_dir() and old != commit[:7] and not prev.exists():
         prev.parent.mkdir(parents=True, exist_ok=True)
-        _rename(app, prev)
+        v152.rename(app, prev)
     shutil.rmtree(aside)
     return {"old_app": old, "old_app_saved_to": prev.relative_to(work).as_posix() if prev.is_dir() else None}
 
@@ -213,7 +200,7 @@ def _skill(commit, dst):
     tar = subprocess.run(["git", "-C", str(ROOT), "archive", commit, "skills/character-to-spine"], capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
         t.extractall(dst / "_archive", filter="data")
-    _rename(dst / "_archive" / "skills" / "character-to-spine", dst / "character-to-spine")
+    v152.rename(dst / "_archive" / "skills" / "character-to-spine", dst / "character-to-spine")
     shutil.rmtree(dst / "_archive")
 
 

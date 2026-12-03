@@ -149,7 +149,7 @@ def test_rename_gives_up_after_time_limit_with_original_error(tmp_path, monkeypa
     clock = iter(range(0, 10 ** 6, 30))
     monkeypatch.setattr(time, "monotonic", lambda: next(clock))
     with pytest.raises(PermissionError, match="存取被拒"):
-        deliver._rename(src, tmp_path / "b")
+        deliver.v152.rename(src, tmp_path / "b")
     assert src.is_dir()
 
 
