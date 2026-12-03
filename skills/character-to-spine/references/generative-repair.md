@@ -2,9 +2,22 @@
 
 > v1.3.0 起預設不使用雲端生成：只有使用者主動要求時才照本文件操作。一般流程先用本機 See-through（見 `references/seethrough.md`）。
 
-## 流程（使用者主動要求時，且有內建 image_gen）
+## 用 Codex 產圖補單一部件（c2s imagegen，優先用這個）
 
-v1.3.0 起預設不使用。只有使用者主動要求或已明確同意用雲端生成時才做，而且只用在本機方法補不好的部件：v1.4.1 起 `c2s run` 先依序試完本機來源（See-through 圈內、成對鏡射、本機補圖模型），都沒通過、而且已有許可、次數還沒用完的部件列在輸出的 `needs_generation`（部件與 `gen_inputs/<部件>.png`）與 `repair_tasks.md`；沒有許可時看 `missing_parts.json` 的 `needs_manual`。`c2s run` 之後，`gen_inputs/<部件>.png` 標成洋紅的只有動畫會露出的那一圈，生成工具只需要補那一圈；匯入時也只判定那一圈。只有你的工具清單裡真的有內建 `image_gen` 時才做；沒有（例如在 Claude Code）就跳過本文件，照 SKILL.md 的流程回報人工補畫清單。不要改用 CLI、API Key、付費 API 或其他模型，也不要叫使用者選模型。
+實測：送整張角色會被整個重畫；**只送單一部件、要補的地方塗洋紅**，產完交給本機對位，效果最好。
+
+1. **同意**：先問「要不要讓我把〈部件〉這一張標記圖（只有這個部件，被遮住的地方塗洋紅）交給 Codex 的 image_gen（雲端，用你已登入的 ChatGPT 帳號）補畫？」使用者明確同意才執行 `c2s consent <圖片>`。不同意就停，列人工補畫。
+2. **準備**：`c2s imagegen prepare <工作目錄> --part <部件>`。它在使用者資料目錄的隔離資料夾（`%LOCALAPPDATA%\character-to-spine\imagegen\<代號>\`）放 `input.png`（只有這個部件看得見的像素、白底、要補的地方洋紅）與 `prompt.txt`，資料夾裡只有這兩個檔；對位資料留在 `<工作目錄>/imagegen/`。輸出的 `next` 寫好接下來兩條路的指令。
+3. **產圖**（只送這一張，不送專案、原始碼或其他圖；一次只產一張）：
+   - **Codex**（你的工具清單有內建 `image_gen`）：用 `view_image` 開 `input.png`，照 `prompt.txt` 以它為編輯目標呼叫 `image_gen` 一次。不要讀、列出或上傳隔離資料夾以外的檔案。產出的圖在 `$CODEX_HOME/generated_images/<本工作階段>/`（沒設 `CODEX_HOME` 時是使用者家目錄的 `.codex`），取這次產出的那一張。
+   - **Claude Code**（沒有內建 `image_gen`）：`c2s imagegen run <代號>`。它在隔離資料夾以唯讀沙箱呼叫 `codex exec`，取回產出的圖。資料夾在 git 工作樹或 c2s 專案裡、或多了別的檔時，程式會拒絕執行：照訊息重新 `prepare`，不要自己搬檔或改用其他資料夾。找不到 Codex CLI、沒登入、額度用完：照實告訴使用者，列人工補畫，不要改用 API Key 或其他模型。
+4. **對位與替換**：`c2s imagegen apply <工作目錄> --part <部件> --image <產出的圖>`。本機對位融合（原圖看得見的像素不改，只把生成內容放進洋紅的地方），再走 `c2s prepare --replace` 同一條替換與發布關卡。stderr 的 `fuse` 是對位數值（`visible_mae_raw` 越小越準）。
+5. **結果**：結束碼 0 是已換上，仍要開 `layer_preview.png` 目視。被關卡擋下（`BLOCKED`、`沒有發布`）時已發布的版本不變：把 `defects` 與 `candidates/<時間>/defects.png` 照實告訴使用者，列為待優化。不要改門檻、不要調顏色讓它通過、不要手動把候選複製進專案。
+6. 同一個部件最多產 3 次；換提示詞前先看產出的圖哪裡不對。
+
+## 流程（舊：整張或局部標記圖，使用者主動要求時，且有內建 image_gen）
+
+v1.3.0 起預設不使用。只有使用者主動要求或已明確同意用雲端生成時才做，而且只用在本機方法補不好的部件：v1.4.1 起 `c2s run` 先依序試完本機來源（See-through 圈內、成對鏡射、本機補圖模型），都沒通過、而且已有許可、次數還沒用完的部件列在輸出的 `needs_generation`（部件與 `gen_inputs/<部件>.png`）與 `repair_tasks.md`；沒有許可時看 `missing_parts.json` 的 `needs_manual`。`c2s run` 之後，`gen_inputs/<部件>.png` 標成洋紅的只有動畫會露出的那一圈，生成工具只需要補那一圈；匯入時也只判定那一圈。只有你的工具清單裡真的有內建 `image_gen` 時才做；沒有（例如在 Claude Code）就改用上一節的 `c2s imagegen run`，Codex CLI 也沒有時照 SKILL.md 的流程回報人工補畫清單。不要改用 API Key、付費 API 或其他模型，也不要叫使用者選模型。
 
 每個部件都照這個循環做：**觀察 → 診斷 → 換策略 → 生成 → 驗證 → 撤回或採用**。次數由 c2s 記在 `provenance.json`，中斷也算一次，不會因為重開對話而歸零。
 

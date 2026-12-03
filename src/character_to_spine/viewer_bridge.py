@@ -253,6 +253,15 @@ def _save_published(spine, rels):
         shutil.copy2(spine / r, pub / r)
 
 
+INPUTS = "inputs"  # 這一版的輸入（rig.json、animations.json、layers/）：還原時一起放回，之後 c2s export 才匯出還原的那一版
+
+
+def _copy_inputs(src, dst, rels):
+    for r in rels:
+        (dst / r).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src / r, dst / r)
+
+
 _DESKTOPS = {}  # 桌面名稱 → handle；不關閉：Viewer 還沒連上桌面前 handle 關掉，桌面就會被系統回收
 WINDOW_WAIT = 30  # 秒：等 Viewer 視窗出現的上限（JVM 冷啟動、隔離桌面的軟體 OpenGL）；視窗一出現就回傳
 
@@ -336,10 +345,14 @@ def _start_on_desktop(cmd, cwd, env, desktop, job=None):
 
 def remember(wd):
     """舊版程式發佈的專案還沒有 .published：spine/ 仍是 Viewer 顯示的那一版時存一份。要改寫 spine/ 的操作（export）前呼叫。"""
-    spine = Path(wd) / "spine"
-    files = _state(wd).get("published", {}).get("files", {})
+    wd = Path(wd)
+    spine = wd / "spine"
+    published = _state(wd).get("published", {})
+    files = published.get("files", {})
     if not (spine / PUBLISHED).is_dir() and _matches(spine, files):
         _save_published(spine, files)
+        if _inputs(wd) == published.get("inputs"):  # 輸入已被改過就不存：存了會是別一版的輸入
+            _copy_inputs(wd, spine / PUBLISHED / INPUTS, published["inputs"])
 
 
 def _keep_published(spine, keep, files):
@@ -352,6 +365,8 @@ def _keep_published(spine, keep, files):
     for r in files:
         (keep / r).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(spine / PUBLISHED / r, keep / r)
+    if (spine / PUBLISHED / INPUTS).is_dir():
+        shutil.copytree(spine / PUBLISHED / INPUTS, keep / INPUTS)
 
 
 def _prune_history(spine):
@@ -430,6 +445,7 @@ def _sync(wd, state):
         return {"status": "FAIL", "changes": changes, "detail": f"發佈中途失敗，已還原上一版：{e}", "history": str(keep)}
     _keep_published(spine, keep, files)
     _save_published(spine, _order(spine, names))
+    _copy_inputs(wd, spine / PUBLISHED / INPUTS, inputs)
     _prune_history(spine)
     state["published"] = {"inputs": inputs, "time": datetime.now().isoformat(timespec="seconds"),
                           "files": {r: _sha(spine / r) for r in _order(spine, names)}}
@@ -460,8 +476,11 @@ def _restore(wd, state):
         _commit(spine, [(stage / r, r) for r in rels], keep, rels)
     except Exception as e:  # 已還原到還原前的狀態
         return {"status": "FAIL", "detail": f"還原中途失敗，已回到還原前：{e}"}
+    saved_inputs = [p.relative_to(src / INPUTS).as_posix() for p in (src / INPUTS).rglob("*") if p.is_file()]
+    _copy_inputs(src / INPUTS, wd, saved_inputs)  # 輸入也回到那一版：之後 c2s export 匯出的才是還原的版本
     os.replace(src, src.with_name(src.name + ".restored"))  # 下次還原取更早一版
     _save_published(spine, rels)
+    _copy_inputs(wd, spine / PUBLISHED / INPUTS, saved_inputs)
     _prune_history(spine)
     state["published"] = {"inputs": load_json(src.with_name(src.name + ".restored") / "inputs.json"),
                           "time": datetime.now().isoformat(timespec="seconds"), "files": {r: _sha(spine / r) for r in rels}}

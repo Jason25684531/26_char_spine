@@ -1,198 +1,135 @@
-"""spec: handoff-export（精簡交付資料夾＋驗收摘要；CLI、Assistant、c2s run 共用）。"""
-import hashlib
-import json
+"""scripts/release/deliver.py：用暫存資料夾裡的小型假交付物測 --check 與寫入前的保護。"""
+import os
 import shutil
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from character_to_spine import cli, load_json
-from character_to_spine.deliver import SUMMARY, deliver
-from character_to_spine_assistant import service
+sys.path.insert(0, str(Path(__file__).parents[1] / "scripts" / "release"))
+import assemble_v151  # noqa: E402
+import deliver  # noqa: E402
 
-ROOT = Path(__file__).parents[1]
-
-
-def _main_checkout():
-    """output/ 不進版控：在 git 工作樹裡跑時到主要的 checkout 找。"""
-    git = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT,
-                         capture_output=True, text=True).stdout.strip()
-    return Path(git).parent if git else ROOT
+C_OLD, C_NEW = "4c63ecb" + "0" * 33, "f1a9672" + "0" * 33
+SETUP = "Character-to-Spine-Assistant-v1.5.2-Setup.exe"
 
 
-V150 = next((r / "output" / "v1.5.0" / "acceptance" / "01_magician" for r in (ROOT, _main_checkout())
-             if (r / "output" / "v1.5.0" / "acceptance" / "01_magician").is_dir()), ROOT / "missing")
+def _w(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data) if isinstance(data, bytes) else path.write_text(data, encoding="utf-8")
 
 
-def _files(d):
-    return {p.relative_to(d).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(Path(d).rglob("*")) if p.is_file()}
+def _deliverables(root, commit, app=b"app-new", skill="1.5.2"):
+    """三份交付物的最小版面：版本標記放在真實交付物的同一個位置。"""
+    poc, dm, itv = (root / n for n in deliver.NAMES)
+    skill_md = f'---\nmetadata:\n  version: "{skill}"\n---\n'
+    _w(poc / "README.md", f"發布狀態：**PoC RC**　release commit：{commit}\n")
+    _w(poc / "APP" / SETUP, app)
+    _w(poc / "APP" / "Portable" / "c2s.exe", app)
+    _w(poc / "Skills" / "character-to-spine" / "SKILL.md", skill_md)
+    _w(poc / "CHANGELOG.md", "# Changelog\n\n## 1.5.2 PoC\n")
+    _w(dm / "README.md", f"發布狀態：**PoC RC**　release commit：{commit}\n")
+    _w(dm / "BUILD_MANIFEST.json", f'{{"release_commit": "{commit}"}}')
+    _w(dm / "Build" / "Build-Manifest.json", f'{{"commit": "{commit}"}}')
+    _w(dm / "Build" / SETUP, app)
+    _w(dm / "Build" / "skill" / "character-to-spine" / "SKILL.md", skill_md)
+    _w(dm / "Source" / "COMMIT.txt", commit + "\n")
+    _w(dm / "Source" / "CHANGELOG.md", "# Changelog\n\n## 1.5.2 PoC\n")
+    _w(dm / "Acceptance" / "gates.json", f'{{"release_commit": "{commit}"}}')
+    _w(dm / "Interview-Presentation" / "Interview-Presentation.pdf", b"slides")
+    _w(itv / "Presentation" / "Interview-Presentation.pdf", b"slides")
+    for n in deliver.NAMES:
+        assemble_v151.write_sums(root / n)
+    return root
 
 
-def _allowed(wd, out):
-    """交付資料夾只能有這些：spine/ 的 JSON、Atlas、貼圖頁與 images/，layers/，每段動畫一個預覽，原圖、總覽圖、摘要。"""
-    skel = load_json(wd / "spine" / "character.json")
-    for rel in _files(out):
-        top = rel.split("/")[0]
-        ok = (rel in ("spine/character.json", "spine/character.atlas", "visual_check.png", SUMMARY)
-              or (top == "spine" and rel.count("/") == 1 and rel.startswith("spine/character") and rel.endswith(".png"))
-              or (rel.startswith("spine/images/") and rel.endswith(".png")) or (top == "layers" and rel.endswith(".png"))
-              or (top == "preview" and rel.split("/")[1].split("_python")[0] in skel["animations"])
-              or ("/" not in rel and rel.endswith((".png", ".jpg", ".jpeg"))))
-        assert ok, rel
-    assert sum(1 for r in _files(out) if r.startswith("preview/")) == len(skel["animations"])
-    originals = [r for r in _files(out) if "/" not in r and r not in ("visual_check.png", SUMMARY)]
-    assert len(originals) == 1, originals
+def test_consistent_deliverables_pass(tmp_path):
+    expected = _deliverables(tmp_path / "expected", C_NEW)
+    actual = _deliverables(tmp_path / "actual", C_NEW)
+    assert deliver.check(actual, C_NEW, expected) == []
 
 
-def test_deliver_is_lean_readonly_and_summary_lists_the_files(workcopy, tmp_path):
-    wd = workcopy("synth_a")
-    shutil.rmtree(wd / "deliver", ignore_errors=True)  # c2s run 已產生過一份
-    before = _files(wd)
-    r = deliver(wd)
-    out = wd / "deliver"
-    assert r["status"] == "ok" and Path(r["path"]) == out
-    _allowed(wd, out)
-    assert {k: v for k, v in _files(wd).items() if not k.startswith("deliver/")} == before  # 不動工作目錄其他檔案
-    text = (out / SUMMARY).read_text(encoding="utf-8")
-    for rel in _files(out):
-        if rel != SUMMARY:
-            assert rel in text, rel
-    assert "synth_a" in text and "happy" in text and "idle" in text and "arm_l" in text
-    assert deliver(wd)["status"] == "ok"  # 重做一次：覆蓋上一次的交付資料夾
+def test_check_catches_new_app_with_old_skill(tmp_path):
+    expected = _deliverables(tmp_path / "expected", C_NEW)
+    actual = _deliverables(tmp_path / "actual", C_NEW, skill="1.5.1")
+    problems = "\n".join(deliver.check(actual, C_NEW, expected))
+    assert "Skills/character-to-spine" in problems  # 內容和這次該交付的不同
+    assert "1.5.1" in problems and "1.5.2" in problems  # 版本標記並列
 
 
-def test_summary_states_failures_in_first_paragraph(workcopy):
-    wd = workcopy("synth_a")
-    meta = load_json(wd / "metadata.json")
-    e = next(e for e in meta["parts"] if e["name"] == "arm_l")
-    e.update(status="needs_manual", reason="測試：需要人工補畫")
-    (wd / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
-    deliver(wd)
-    text = (wd / "deliver" / SUMMARY).read_text(encoding="utf-8")
-    first = text.split("\n\n")[1]
-    assert first.startswith("**待優化 ") and "arm_l" in first and "manual/arm_l/" in first, first  # 每項附下一步
-    assert not [w for w in ("未通過", "不通過", "可交付", "交付前") if w in text], text  # 不寫交付判定，由使用者判斷
+def test_check_catches_stale_commit_markers(tmp_path):
+    """Developer-Master 還停在舊 commit：每個標記都列出來。"""
+    actual = _deliverables(tmp_path / "actual", C_NEW)
+    dm = actual / deliver.NAMES[1]
+    _w(dm / "BUILD_MANIFEST.json", f'{{"release_commit": "{C_OLD}"}}')
+    _w(dm / "Source" / "COMMIT.txt", C_OLD + "\n")
+    deliver.write_sums(dm)
+    problems = "\n".join(deliver.check(actual, C_NEW))
+    assert "BUILD_MANIFEST" in problems and "COMMIT.txt" in problems and "4c63ecb" in problems
 
 
-def test_cli_and_assistant_produce_identical_folders_with_cjk_space_destination(workcopy, tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    wd = workcopy("synth_a")
-    a = tmp_path / "交付 資料夾" / "CLI 版"
-    assert cli.main(["export", "-w", str(wd), "--to", str(a)]) == 0
-    assert json.loads(capsys.readouterr().out)["deliver"]["path"] == str(a)
-    r = service.export_assets(wd, tmp_path / "交付 資料夾" / "Assistant 版")
-    assert r["status"] == "ok" and set(r["files"]) == set(_files(a))
-    assert _files(a) == _files(r["path"])
+def test_check_catches_sums_mismatch_and_self_listing(tmp_path):
+    actual = _deliverables(tmp_path / "actual", C_NEW)
+    poc = actual / deliver.NAMES[0]
+    _w(poc / "CHANGELOG.md", "# Changelog\n\n## 1.5.2 PoC（改過）\n")
+    sums = poc / deliver.SUMS
+    sums.write_text(sums.read_text(encoding="utf-8") + f"{'0' * 64}  {deliver.SUMS}\n", encoding="utf-8")
+    problems = "\n".join(deliver.check(actual, C_NEW))
+    assert "雜湊不符：CHANGELOG.md" in problems and "把自己列進清單" in problems
 
 
-def test_run_reports_the_delivery_folder(synth, tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    assert cli.main(["run", str(synth("synth_b")[0]), "-w", str(tmp_path / "w")]) == 0
-    out = json.loads(capsys.readouterr().out)
-    assert Path(out["deliver"]["path"]) == tmp_path / "w" / "deliver" and (tmp_path / "w" / "deliver" / SUMMARY).exists()
+def test_check_catches_same_file_differing_between_deliverables(tmp_path):
+    actual = _deliverables(tmp_path / "actual", C_NEW)
+    itv = actual / deliver.NAMES[2]
+    _w(itv / "Presentation" / "Interview-Presentation.pdf", b"old slides")
+    deliver.write_sums(itv)
+    assert any("Interview-Presentation" in p for p in deliver.check(actual, C_NEW))
 
 
-def test_refuses_to_overwrite_a_folder_it_did_not_make(workcopy, tmp_path):
-    wd = workcopy("synth_a")
-    mine = tmp_path / "我的資料夾"
-    mine.mkdir()
-    (mine / "重要.txt").write_text("x", encoding="utf-8")
-    with pytest.raises(Exception, match="不是空的"):
-        deliver(wd, mine)
-    assert (mine / "重要.txt").exists()
+def test_write_sums_never_lists_itself(tmp_path):
+    d = _deliverables(tmp_path / "a", C_NEW) / deliver.NAMES[0]
+    deliver.write_sums(d)
+    deliver.write_sums(d)
+    assert deliver.SUMS not in (d / deliver.SUMS).read_text(encoding="utf-8")
+    assert deliver.sums_problems(d) == []
 
 
-def test_redelivering_keeps_the_artists_own_files(workcopy, tmp_path):
-    """審查情境：美術把 .spine 專案存在交付資料夾裡，再匯出一次就被整個資料夾刪掉。
-    現在只移除上一次交付放進去的檔案（摘要的檔案清單），其他檔案不動，並在結果裡說明。"""
-    wd = workcopy("synth_a")
-    out = tmp_path / "交付"
-    deliver(wd, out)
-    (out / "hero.spine").write_bytes(b"artist project")
-    (out / "notes").mkdir()
-    (out / "notes" / "待辦.txt").write_text("x", encoding="utf-8")
-    (out / "spine" / "character9.png").write_bytes(b"old page")  # 假裝上一次交付有這頁：列進摘要的檔案清單
-    with open(out / SUMMARY, "a", encoding="utf-8") as f:
-        f.write("- spine/character9.png\n")
-    r = deliver(wd, out)
-    assert (out / "hero.spine").read_bytes() == b"artist project" and (out / "notes" / "待辦.txt").exists()
-    assert not (out / "spine" / "character9.png").exists()  # 上一次交付放的、這次沒有的：移除
-    assert r["kept"] == ["hero.spine", "notes/待辦.txt"] and "hero.spine" in r["message"], r
-    assert set(r["files"]) == set(_files(out)) - {"hero.spine", "notes/待辦.txt"}
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 執行檔")
+def test_install_refuses_while_app_runs_from_portable(tmp_path):
+    out = _deliverables(tmp_path / "out", C_OLD, app=b"app-old")
+    staged = _deliverables(tmp_path / "staged", C_NEW)
+    portable = out / deliver.NAMES[0] / "APP" / "Portable"
+    base = Path(sys._base_executable)
+    for f in [base, *base.parent.glob("python3*.dll"), *base.parent.glob("vcruntime*.dll")]:
+        shutil.copy(f, portable / ("c2s.exe" if f == base else f.name))
+    before = deliver.tree(out)
+    proc = subprocess.Popen([str(portable / "c2s.exe"), "-c", "import time; time.sleep(60)"],
+                            env={**os.environ, "PYTHONHOME": sys.base_prefix})
+    try:
+        for _ in range(50):  # 等程序出現在系統程序清單
+            if deliver.running_from(out / deliver.NAMES[0]):
+                break
+            time.sleep(0.1)
+        with pytest.raises(SystemExit, match="正從交付資料夾執行"):
+            deliver.install(staged, out, tmp_path / "work", C_NEW)
+    finally:
+        proc.kill()
+        proc.wait()
+    assert deliver.tree(out) == before and (staged / deliver.NAMES[0]).is_dir()
+    assert not (tmp_path / "work").exists()
 
 
-def test_many_kept_files_list_only_the_first_five(workcopy, tmp_path):
-    """美術的 Spine 專案有數百張圖：「匯出完成」對話框只列前 5 個與總數，不會比螢幕還高。CLI 與 Assistant 同一句。"""
-    wd = workcopy("synth_a")
-    out = tmp_path / "匯出" / wd.name
-    deliver(wd, out)
-    (out / "art").mkdir()
-    for i in range(7):
-        (out / "art" / f"p{i}.png").write_bytes(b"x")
-    note = service.export_assets(wd, out.parent)["note"]
-    r = deliver(wd, out)
-    assert len(r["kept"]) == 7 and r["message"] == note, (r, note)
-    assert "art/p4.png" in note and "art/p5.png" not in note and "等 7 個" in note, note
-
-
-def test_pages_the_atlas_no_longer_names_are_removed_and_not_delivered(workcopy, tmp_path):
-    """頁數變少時 export 沒刪舊的 character2.png，deliver 又照檔名複製所有 character*.png：舊貼圖頁跟著交付。"""
-    from character_to_spine.spine_exporter import export
-    wd = workcopy("synth_a")
-    stale = wd / "spine" / "character2.png"
-    shutil.copyfile(wd / "spine" / "character.png", stale)
-    assert "spine/character2.png" not in deliver(wd, tmp_path / "a")["files"]  # 頁面清單取自 Atlas
-    export(wd)
-    assert not stale.exists()
-
-
-@pytest.mark.skipif(not V150.is_dir(), reason="沒有 v1.5.0 的驗收輸出")
-def test_v150_workdir_copy_delivers_and_viewer_accepts_it(tmp_path):
-    wd = tmp_path / "01_magician"
-    shutil.copytree(V150, wd)  # 只讀原本的資料夾
-    r = deliver(wd, tmp_path / "out")
-    assert r["status"] == "ok"
-    _allowed(wd, tmp_path / "out")
-    from character_to_spine import viewer_bridge
-    v = viewer_bridge.validate(tmp_path / "out")  # 交付的 spine/ 不需要資料夾以外的檔案
-    assert v["checks"]["atlas"]["status"] == "PASS" and v["checks"]["pages"]["status"] == "PASS"
-    if v["checks"]["viewer"]["status"] == "PASS":  # 有 Java 與 Viewer 時官方 runtime 也要解析成功
-        assert v["status"] == "PASS", v
-
-
-def test_export_with_nothing_changed_keeps_the_quality_report(workcopy):
-    from character_to_spine import save_json
-    from character_to_spine.spine_exporter import export
-    wd = workcopy("synth_a")
-    export(wd)
-    report = wd / "quality" / "quality_report.json"
-    report.parent.mkdir(exist_ok=True)
-    save_json(report, {"kept": True})
-    export(wd)  # 內容相同：c2s export --to 之後交付摘要仍讀得到品質報告
-    assert report.exists()
-    layer = next((wd / "layers").glob("*.png"))
-    from PIL import Image
-    img = Image.open(layer).convert("RGBA")
-    img.putpixel((img.width // 2, img.height // 2), (1, 2, 3, 255))
-    img.save(layer)
-    export(wd)  # 輸出變了：報告失效
-    assert not report.exists()
-
-
-def test_a_delivery_that_fails_midway_can_be_retried_into_the_same_folder(workcopy, tmp_path, monkeypatch):
-    """審查：重新交付先刪舊的驗收摘要，複製或驗證失敗後資料夾只剩檔案沒有摘要，之後每次都被拒絕為「不是交付資料夾」。"""
-    from character_to_spine import deliver as mod
-    validate = mod.validate
-    wd = workcopy("synth_a")
-    out = tmp_path / "交付"
-    deliver(wd, out)
-    (out / "hero.spine").write_bytes(b"artist project")
-    monkeypatch.setattr(mod, "validate", lambda *a, **k: (_ for _ in ()).throw(OSError("磁碟已滿")))
-    with pytest.raises(OSError):
-        deliver(wd, out)
-    monkeypatch.setattr(mod, "validate", validate)
-    r = deliver(wd, out)
-    assert r["status"] == "ok" and r["kept"] == ["hero.spine"], r
-    assert (out / SUMMARY).exists() and (out / "hero.spine").read_bytes() == b"artist project"
+def test_install_swaps_and_keeps_old_app_once(tmp_path):
+    out = _deliverables(tmp_path / "out", C_OLD, app=b"app-old")
+    work = tmp_path / "work"
+    deliver.install(_deliverables(tmp_path / "s1", C_NEW), out, work, C_NEW)
+    assert deliver.check(out, C_NEW) == []
+    prev = work / "delivery_prev_4c63ecb" / "APP"
+    assert (prev / SETUP).read_bytes() == b"app-old"
+    # 再換一次（APP 仍標成 4c63ecb 的舊建置）：既有備份不覆蓋
+    out2 = _deliverables(tmp_path / "out2", C_OLD, app=b"app-old-2")
+    deliver.install(_deliverables(tmp_path / "s2", C_NEW), out2, work, C_NEW)
+    assert (prev / SETUP).read_bytes() == b"app-old"
+    assert [p.name for p in work.iterdir()] == ["delivery_prev_4c63ecb"]

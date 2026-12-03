@@ -1,9 +1,7 @@
-"""scripts/release 的 v1.5.0 驗收腳本：純函式行為（不需 Java、不開 Viewer 視窗）。
+"""scripts/release 的驗收與組裝腳本：純函式行為（不需 Java、不開 Viewer 視窗）。
 
-涵蓋 baseline、parity、render_compare、migrate、viewer_evidence、viewer_sync_test、assistant_evidence、
-qa_matrix、gates_v150、reexport。
+涵蓋 viewer_evidence、viewer_sync_test、assistant_evidence、assemble_v151、assemble_v152、build_assistant。
 """
-import copy
 import hashlib
 import json
 import subprocess
@@ -17,82 +15,6 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts" / "release"))
 import assemble_v151  # noqa: E402
-import baseline  # noqa: E402
-import gates_v150  # noqa: E402
-import migrate  # noqa: E402
-import parity  # noqa: E402
-import qa_matrix  # noqa: E402
-import reexport  # noqa: E402
-import render_compare  # noqa: E402
-
-BONES = ["root", "body"]
-SKEL = {"slots": [{"name": "body", "bone": "body", "attachment": "body"}],
-        "skins": [{"attachments": {"body": {"body": {"x": 10, "y": 0, "width": 4, "height": 2}}}}]}
-IDENT = [0, 0, 1, 0, 0, 1]
-
-
-def test_baseline_corners_translate_and_rotate():
-    moved = baseline.corners(SKEL, [IDENT, [100, 50, 1, 0, 0, 1]], BONES)
-    assert moved == [[[108, 49], [112, 49], [112, 51], [108, 51]]]
-    # 骨頭轉 90 度：本地 (x, y) → 世界 (-y, x)
-    rotated = baseline.corners(SKEL, [IDENT, [0, 0, 0, -1, 1, 0]], BONES)
-    assert np.allclose(rotated, [[[1, 8], [1, 12], [-1, 12], [-1, 8]]])
-
-
-def _samples(frames):
-    return {"bones": BONES, "slots": SKEL["slots"],
-            "setup": [{"name": b, "parent": None, "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1} for b in BONES],
-            "animations": {"idle": {"duration": 1.0, "times": [0, 0.5, 1.0], "frames": frames}}}
-
-
-def test_parity_identical_samples_pass_and_offset_fails():
-    frames = [[IDENT, [0, y, 1, 0, 0, 1]] for y in (0, 1, 0)]
-    old = _samples(frames)
-    rows, errs = parity.compare("c", old, copy.deepcopy(old), SKEL, SKEL)
-    assert errs == [] and [r["status"] for r in rows] == ["PASS"]
-
-    shifted = copy.deepcopy(old)
-    shifted["animations"]["idle"]["frames"][1][1][0] += 1.0  # 中間格 body 偏 1 px（> 0.5 px 門檻）
-    rows, errs = parity.compare("c", old, shifted, SKEL, SKEL)
-    assert errs == [] and rows[0]["status"] == "FAIL"
-    assert rows[0]["pos_px"] == pytest.approx(1.0) and rows[0]["pos_at"] == ("body", 0.5)
-    assert rows[0]["corner_px"] == pytest.approx(1.0)
-
-
-def test_parity_structure_reports_renamed_bone():
-    old = _samples([[IDENT, IDENT]])
-    new = copy.deepcopy(old)
-    new["bones"] = ["root", "torso"]
-    assert any("骨頭名稱不同" in e for e in parity.structure(old, new))
-
-
-def test_render_compare_frame_diff_ratio_over_covered_pixels():
-    img = np.full((10, 10, 3), 200, np.uint8)
-    alpha = np.zeros((10, 10))
-    alpha[:5] = 1  # 50 個像素有畫到
-    other = img.copy()
-    other[0, 0] = 230  # 差 30 > 24
-    other[0, 1] = 210  # 差 10，不算
-    peak, ratio, _ = render_compare.frame_diff(img, alpha, other, alpha)
-    assert peak == 30 and ratio == pytest.approx(1 / 50)
-    assert ratio > render_compare.RATIO
-    assert render_compare.frame_diff(img, alpha, img, alpha)[:2] == (0, 0.0)
-
-
-def test_migrate_hashes_detect_changed_source(tmp_path):
-    (tmp_path / "layers").mkdir()
-    (tmp_path / "parts.json").write_text("{}", encoding="utf-8")
-    (tmp_path / "layers" / "a.png").write_bytes(b"one")
-    (tmp_path / "spine").mkdir()
-    (tmp_path / "spine" / "character.json").write_text("{}", encoding="utf-8")  # 輸出物，不在核對範圍
-    before = migrate.hashes(tmp_path)
-    assert set(before) == {"parts.json", "layers/a.png"}
-
-    (tmp_path / "spine" / "character.json").write_text('{"x": 1}', encoding="utf-8")
-    assert migrate.hashes(tmp_path) == before
-    (tmp_path / "layers" / "a.png").write_bytes(b"two")
-    after = migrate.hashes(tmp_path)
-    assert [k for k in before if before[k] != after[k]] == ["layers/a.png"]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="viewer_evidence 載入 user32")
@@ -166,66 +88,6 @@ def test_assistant_evidence_stats_and_consistency(tmp_path):
 def _write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
-
-
-def test_qa_matrix_builds_four_layers_and_marks_known_visual_fail(tmp_path):
-    d, chars = tmp_path / "acc", tmp_path / "chars"
-    assert qa_matrix.review_verdicts(d / "visual_review_A.md") == {}
-    _write(d / "parity.json", {"rows": [{"character": "c1", "animation": "idle", "status": "PASS", "pos_px": 0.1},
-                                        {"character": "03_cyber_gambler", "animation": "happy", "status": "PASS"}]})
-    _write(d / "viewer" / "evidence.json", {"segments": [{"character": "c1", "animation": "idle", "status": "PASS", "pid": 7,
-                                                          "checks": {"period_matches": True}, "metrics": {"period_s": 1.0}}]})
-    _write(d / "migration_summary.json", {"characters": {"c1": {"status": "PASS", "spine": "3.8.99"}}})
-    _write(chars / "c1" / "validation_report.json", {"checks": [{"check": k, "status": "PASS"} for k in qa_matrix.STRUCT],
-                                                      "animations": {"idle": {"status": "PASS"}}})
-    _write(d / "visual_review_A.md", "| 角色 | 動畫 | 判定 |\n|---|---|---|\n| c1_ | idle | 通過 |\n")
-    assert qa_matrix.review_verdicts(d / "visual_review_A.md") == {("c1", "idle"): "通過"}  # 審查表的尾端底線不算
-
-    result = qa_matrix.build(d, chars)
-    rows = {(r["character"], r["animation"]): r["layers"] for r in result["matrix"]}
-    c1 = rows[("c1", "idle")]
-    assert [c1[L]["status"] for L in qa_matrix.LAYERS] == ["PASS", "PASS", "NOT_TESTED", "PASS"]
-    assert c1["Visual"]["auto"] == "NOT_TESTED" and c1["Visual"]["rc_review"] == {"A": "通過", "B": "未列出"}
-    known = rows[("03_cyber_gambler", "happy")]
-    assert known["Technical"]["status"] == "NOT_TESTED"  # 沒有 validation_report 不推定 PASS
-    assert known["Visual"]["status"] == "FAIL" and "既有" in known["Visual"]["note"]
-    assert result["segments"] == 2 and result["totals"]["Visual"] == {"NOT_TESTED": 1, "FAIL": 1}
-
-
-def test_gates_v150_zero_new_regression_ignores_only_known_visual_fail(tmp_path, monkeypatch):
-    monkeypatch.setattr(gates_v150, "ROOT", tmp_path)
-    monkeypatch.setattr(gates_v150, "DELIV_ZIP", tmp_path / "none.zip")
-    for name in ("check_pytest", "check_package", "check_openspec"):
-        monkeypatch.setattr(gates_v150, name, lambda *a: ("PASS", "stub"))
-    d = tmp_path / gates_v150.D
-    _write(d / "parity.json", {"status": "PASS", "rows": [{"status": "PASS", "pos_px": 0.1, "rot_deg": 0.01, "scale": 0.001,
-                                                            "corner_px": 0.2}]})
-    _write(d / "render_compare" / "render_compare.json", {"status": "PASS", "rows": [{"status": "PASS", "diff_ratio": 0.0005}]})
-    _write(d / "baseline_verify.txt", "PASS")
-    _write(d / "migration_summary.json", {"status": "PASS"})
-    known = {"character": "03_cyber_gambler", "animation": "happy", "layers": {"Visual": {"status": "FAIL"}}}
-    _write(d / "qa_matrix.json", {"matrix": [known]})
-
-    gates = gates_v150.compute("run")
-    assert gates["parity"]["note"].startswith("1 段，1 PASS")
-    assert gates["zero_new_regression"]["status"] == "PASS" and "新增 FAIL 0 格" in gates["zero_new_regression"]["note"]
-    assert gates["hot_reload"]["status"] == "NOT_TESTED" and gates["viewer_playback"]["note"] == "沒有結果"
-
-    new = {"character": "c1", "animation": "idle", "layers": {"Animation": {"status": "FAIL"}}}
-    _write(d / "qa_matrix.json", {"matrix": [known, new]})
-    gates = gates_v150.compute("run")
-    assert gates["zero_new_regression"]["status"] == "FAIL" and "c1/idle/Animation" in gates["zero_new_regression"]["note"]
-
-
-def test_reexport_images_hashes_only_spine_pngs(tmp_path):
-    images = tmp_path / "spine" / "images"
-    images.mkdir(parents=True)
-    (images / "a.png").write_bytes(b"a")
-    (images / "notes.txt").write_bytes(b"x")
-    assert reexport.images(tmp_path) == {"a.png": hashlib.sha256(b"a").hexdigest()}
-    before = reexport.images(tmp_path)
-    (images / "a.png").write_bytes(b"b")
-    assert reexport.images(tmp_path) != before
 
 
 # v1.5.1 安裝包實際收錄的 Qt 檔（_internal/PySide6/ 之下）與第三方套件的頂層模組

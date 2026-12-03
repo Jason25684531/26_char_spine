@@ -132,7 +132,8 @@ def test_restore_previous_version(wd):
     r = vb.sync(wd, restore=True)
     assert r["status"] == "PASS"
     assert _digest(wd / "spine") == v1
-    assert vb.sync(wd)["status"] == "PASS"  # 輸入仍是新版：再同步會重新發佈
+    assert (wd / "animations.json").read_text(encoding="utf-8") == '{"idle": {}}'  # 輸入也回到那一版
+    assert vb.sync(wd)["status"] == "unchanged"  # 之後的匯出、同步都是還原的那一版
 
 
 class FakeProc:

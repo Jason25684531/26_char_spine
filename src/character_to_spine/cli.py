@@ -11,7 +11,7 @@ from .analyzer import analyze
 from .doctor import doctor
 from .animation_builder import MOTIONS, build_animations, parse_motions
 from . import gen_repair, incremental, repair_log
-from .image_processor import ENGINES, prepare
+from .image_processor import ENGINES, finished, prepare
 from .preview import write_previews
 from .deliver import deliver
 from .exposure import expose
@@ -89,7 +89,7 @@ def _parser():
     s.add_argument("--spine-exe", help="Spine.com 路徑（預設讀環境變數 SPINE_EXE 或自動尋找）")
 
     s = cmd("refine", "逐格檢查動畫品質並自動修正動作幅度（最多 3 輪），結束時 export")
-    s.add_argument("--motion", default="happy", type=_motions, help="idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
+    s.add_argument("--motion", type=_motions, help="不給時沿用專案現有的動畫；idle 一律包含；多個以逗號分隔：" + "、".join(MOTIONS))
     s.add_argument("--spine-exe")
     s.add_argument("--no-cache", action="store_true", help="重算露出圈時不讀也不寫 expose/cache/")
 
@@ -114,6 +114,11 @@ def _parser():
     s.add_argument("--max-seconds", type=float, default=600, help="allowed：同一個問題最多花幾秒（預設 600）")
 
     sub.add_parser("doctor", help="檢查 Python、套件、Codex、image_gen、Spine 與 Skill 安裝位置")
+    s = sub.add_parser("imagegen", help="用 Codex 內建 image_gen 補單一部件：prepare 建隔離資料夾、run 呼叫 codex、apply 本機對位後替換")
+    s.add_argument("action", choices=["prepare", "run", "apply"])
+    s.add_argument("target", help="prepare／apply：專案（工作目錄）；run：prepare 給的代號或隔離資料夾")
+    s.add_argument("--part", help="prepare／apply：部件名稱")
+    s.add_argument("--image", help="apply：產出的圖")
     s = cmd("spine", "Spine Editor 橋接：import 匯入成新版本專案、open 開啟最新專案、sync 熱更新單一部件圖片")
     s.add_argument("action", choices=["import", "open", "sync"])
     s.add_argument("--part", help="sync：要更新的部件名稱")
@@ -129,7 +134,7 @@ def _parser():
     g = s.add_mutually_exclusive_group()
     g.add_argument("--on", dest="enabled", action="store_const", const=True, help="開啟 Mesh")
     g.add_argument("--off", dest="enabled", action="store_const", const=False, help="關閉 Mesh（全部回到 region）")
-    s.add_argument("--target", type=int, help="全角色目標三角面數（100～10000）")
+    s.add_argument("--target", type=int, help="全角色目標三角面數（100～3000）")
     s.add_argument("--mode", choices=["adaptive", "uniform"], help="adaptive：靠輪廓與關節加密；uniform：均勻格點")
     s.add_argument("--part", action="append", default=[], metavar="NAME=密度", help="這個部件的相對密度（可重複），例如 部件名=2")
 
@@ -192,7 +197,7 @@ def _dispatch(a, wd):
         if a.rollback:
             gen_repair.rollback(wd, a.rollback)
         replace = dict(r.split("=", 1) for r in a.replace)
-        partial = replace and not gen and (wd / "expose" / "state.json").exists()  # 已裁過露出圈：只換指定部件，並接著輸出
+        partial = replace and not gen and finished(wd)  # 已完成的專案（Standard 或 High）：只換指定部件，並接著輸出
         if not replace:
             return prepare(wd, a.part, replace, gen, a.from_reference, a.strategy, a.engine, a.reference)
         with restore_on_error(wd):  # 換圖、露出圈、輸出任何一步失敗：與 Assistant 的替換部件同一套還原（含來源旁的 overrides）
@@ -277,7 +282,7 @@ def _mesh(a, wd):
     per_part = {**cur.get("per_part", {}),
                 **{n: {**cur.get("per_part", {}).get(n, {}), "density": float(d)} for n, d in (r.split("=", 1) for r in a.part)}}
     return mesh.configure(wd, cur.get("enabled", False) if a.enabled is None else a.enabled,
-                          cur.get("target", 2000) if a.target is None else a.target,
+                          mesh._target(cur) if a.target is None else a.target,  # 舊專案存的值超過上限：照上限
                           a.mode or cur.get("mode", "adaptive"), per_part)
 
 
@@ -290,6 +295,8 @@ def main(argv=None):
         for c in checks:
             print(f"[{c['status']}] {c['name']}：{c['detail']}" + (f"\n    → {c['fix']}" if c["fix"] else ""))
         return 1 if any(c["status"] == "FAIL" for c in checks) else 0
+    if a.command == "imagegen":
+        return _imagegen(a)
     wd = None
     # 不寫入工作目錄的指令：失敗也不留 c2s_error.log，成功也不刪別的指令留下的
     quiet = (a.command, getattr(a, "action", None)) in {("check", None), ("repair-log", "list"), ("repair-log", "allowed"),
@@ -337,6 +344,24 @@ def main(argv=None):
     if a.command in ("spine", "viewer", "prepare") and status == "BLOCKED":  # validate 的 BLOCKED 維持結束碼 0
         return 2
     return 2 if status in ("needs_input", "needs_parts") else 0
+
+
+def _imagegen(a):
+    """prepare、run 不改專案圖層；apply 融合後走 prepare --replace 同一條替換與發布關卡。"""
+    from . import imagegen
+    try:
+        if a.action != "run" and not a.part or a.action == "apply" and not a.image:
+            raise C2SError("prepare 需要 --part；apply 需要 --part 與 --image")
+        if a.action == "apply":
+            png, stats = imagegen.apply_fused(a.target, a.part, a.image)
+            print(json.dumps({"fuse": stats}, ensure_ascii=False), file=sys.stderr)
+            return main(["prepare", "-w", a.target, "--replace", f"{a.part}={png}"])
+        out = imagegen.prepare(a.target, a.part) if a.action == "prepare" else imagegen.run(a.target)
+    except C2SError as e:
+        print(json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False, indent=2), file=sys.stderr)
+        return 1
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0
 
 
 def _write_log(wd, argv, body):

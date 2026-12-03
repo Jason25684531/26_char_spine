@@ -12,7 +12,7 @@ from .deliver import deliver
 from .animation_builder import build_animations
 from . import hq
 from .exposure import expose
-from .image_processor import prepare
+from .image_processor import finished, prepare
 from .preview import write_previews
 from .quality import BLOCKING, PURITY_KINDS, check, refine
 from .report import report
@@ -233,14 +233,17 @@ def expose_part(wd, names, expand=False, quality="standard"):
     被擋下的圖層與缺陷標示圖先存到候選區 candidates/<時間>/（不在交易範圍內，還原時留著；交付不含它）。
     還沒裁過露出圈的專案（prepare 不是局部的）照全部重算。"""
     wd = Path(wd)
-    if not (wd / "expose" / "state.json").exists():
+    if not finished(wd):
         return expose(wd)
     _rerig_if_resized(wd, names)
-    r = expose(wd, only=names)
-    if expand and r["affected"]:
-        r = {**expose(wd, only=[*names, *r["affected"]]), "expanded": r["affected"]}
-    if quality == "high":
-        r["hq"] = _high(wd)
+    if not (wd / "expose" / "state.json").exists():  # High 專案：沒有露出圈，完整輪廓就是成品，只檢查換上的部件
+        r = {"status": "ok", "affected": []}
+    else:
+        r = expose(wd, only=names)
+        if expand and r["affected"]:
+            r = {**expose(wd, only=[*names, *r["affected"]]), "expanded": r["affected"]}
+        if quality == "high":
+            r["hq"] = _high(wd)
     r["check"] = check(wd, parts=[*names, *r["affected"]], quality=quality)
     written = {*names, *r.get("expanded", [])}
     # 露出卻沒有內容看所有相接的部件（沒擴大就會露出）；純度只看這次寫到的部件，沒動的鄰居原有的問題不擋這次替換

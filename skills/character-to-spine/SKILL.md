@@ -31,13 +31,14 @@ python '<SKILL_DIR>/scripts/c2s.py' <子命令> [參數]
 |---|---|
 | 新角色：生成並顯示 | `c2s run <圖片> --resume --viewer`。第一次結束碼 2：照「流程」第 2 步寫 parts.json 後，同一條指令再跑一次 |
 | 調整動畫參數（一個或多個：速度、幅度、頭髮擺動、彈性）後同步 | 把要改的值**一次全部**寫進圖片旁 `<圖名>.parts.json` 的 `motion_overrides`（`references/parts-format.md`），再 `c2s update --viewer`：只重做受影響的階段（只改速度約 1 秒），Viewer 只同步一次。只有一邊改的參數自動採用那一邊；結束碼 2 是兩邊（正式檔與工作目錄，例如在 Assistant 調的）都改了同一個參數且值不同：把訊息給使用者看，照使用者選的加 `--keep-workdir`（衝突的鍵用工作目錄的值）或 `--from-source`（全部照正式檔）再跑。要把參數清回預設用 `c2s update --reset happy.speed ...`，全部清掉用 `--reset --all`。交付前 `c2s validate` 更新驗收報告 |
-| Mesh 開關與密度 | `c2s mesh --on --target <面數>`（整個角色的面數，上限 10,000）；`--off` 關閉，`c2s mesh status` 查看目前設定 |
+| Mesh 開關與密度 | `c2s mesh --on --target <面數>`（整個角色的面數，上限 3,000）；`--off` 關閉，`c2s mesh status` 查看目前設定 |
 | 只修正一個部件 | `c2s prepare --replace <部件>=<修好的.png>`：只改寫這個部件並重新輸出。結果的 `affected` 列出相鄰部件、或結束碼 2 要求擴大時，告訴使用者，同意後加 `--expand` 再跑一次 |
 | 品質檢查 | `c2s check`（唯讀，不改任何檔案）。要修時照結果改 parts.json → `c2s run <圖片> --resume --regenerate --viewer`（先備份，只重做受影響的階段）→ 再 `c2s check` |
 | 還原到上一版 | `c2s viewer sync --restore` |
 | 交出成果 | `c2s export --to <資料夾>`：只含 `spine/`、`layers/`、`preview/`、原圖、總覽圖與 `驗收摘要.md`。`c2s run` 結束時也會在 `<工作目錄>/deliver/` 產生一份 |
 
 - 已有成果的角色，`c2s run` 會拒絕（`status` 為 `refused`，不改任何檔案），`commands` 列出各操作該用的指令，照它改用。只有使用者要加動作（`--motion happy,walk`）或你改了 parts.json 時才加 `--resume --regenerate`：先把現有成果備份到工作目錄的 `backups/<時間>/`，沒變的階段照樣跳過。
+- **用 Codex 產圖補單一部件被遮住的地方**（使用者同意上傳這一張標記圖之後）：`c2s imagegen prepare <工作目錄> --part <部件>`（隔離資料夾裡只有這個部件、要補的地方塗洋紅的 `input.png` 與 `prompt.txt`）→ 產圖（Codex：內建 `image_gen` 看 `input.png` 照 `prompt.txt` 產一張；Claude Code：`c2s imagegen run <代號>`）→ `c2s imagegen apply <工作目錄> --part <部件> --image <產出的圖>`（本機對位，再走替換與發布關卡；被擋下就照實回報待優化）。只送那一張圖，不給專案或其他圖；需要使用者已登入的 ChatGPT 帳號。細節見 `references/generative-repair.md` 開頭一節。
 - `c2s run`、`c2s prepare` 有 `--quality standard|high`，預設 standard；high 重建完整部件輪廓、遮擋處走候選階梯，較慢。
 - 角色原本有 Walk 或 Shake 時，`c2s run` 要帶同樣的 `--motion`（例如 `--motion happy,walk`）；少列的動畫會被移除。
 - Viewer 開著時，任何修改之後執行 `c2s viewer sync`（`c2s run … --viewer` 會自己做）。
@@ -46,7 +47,8 @@ python '<SKILL_DIR>/scripts/c2s.py' <子命令> [參數]
 
 ## 規則
 
-- 角色圖片只在本機處理。**只有使用者明確同意後**才可以交給雲端服務（Codex 內建 `image_gen`，見 `references/generative-repair.md`）。原圖不可修改。
+- 角色圖片只在本機處理。**只有使用者明確同意後**才可以交給雲端服務（Codex 內建 `image_gen`，見 `references/generative-repair.md`）。原圖不可修改。交給雲端的只能是 `c2s imagegen prepare` 在隔離資料夾做的那一張單一部件標記圖與它的提示詞，不給專案、原始碼或其他圖。
+- APP（Character-to-Spine Assistant）的「局部補圖、重新補圖、版本還原、人工替換」尚未開放（按鈕是灰色的）。使用者要這些功能時，改用上表的 c2s 指令替他完成，不要叫他去 APP 按。
 - 永久素材放在圖片旁：`<圖名>.parts.json`、遮罩、人工修補圖 `<圖名>.overrides/`。`output/<圖名>/` 只放可重建的產物。
 - 狀態以 `validation_report.json` 的每一項（PASS／FAIL／BLOCKED／NOT_TESTED）為準，不要看結束碼就說成功。`BLOCKED`、`NOT_TESTED` 不是完成。給使用者看時照「回報格式」的用語對照換成白話。
 - 預覽 GIF 是 **Python Simulation Preview**，不是 Spine 算圖，回報時要這樣稱呼。
@@ -116,7 +118,7 @@ Idle、Happy 已生成，Viewer 顯示中；2 項待優化、1 項待處理。
 - 使用者用一句話要求局部修改：`references/user-requests.md`。
 - 安裝、開啟、同步、還原 Viewer 或解讀它的狀態：`references/viewer.md`。
 - 回報前的獨立驗收：`references/qa-checklist.md`（交給驗收者）。
-- 使用者主動要求用雲端生圖補畫，而且你的工具清單裡有內建 `image_gen`：`references/generative-repair.md`；沒有就不要讀，照流程回報人工補畫清單。
+- 使用者主動要求用雲端生圖補畫（Codex 用內建 `image_gen`；Claude Code 用 `c2s imagegen run`，需要已安裝並以 ChatGPT 帳號登入的 Codex CLI）：`references/generative-repair.md`；兩者都沒有就不要讀，照流程回報人工補畫清單。
 - `c2s doctor` 的 See-through 為 PASS、有部件是 `st_repaired`，或某個部件補不起來：`references/seethrough.md`；問到它的授權：`references/seethrough-licenses.md`。
 - 分步執行、補圖來源鏈、拆補圖引擎與參考圖、Spine Editor 橋接、`--no-cache`：`references/advanced.md`。
 - 使用的 Agent（Claude Code／Codex）、雲端同意、做不到的事：`references/providers-and-limits.md`。

@@ -511,7 +511,8 @@ def apply_params(workdir, progress=None, cancelled=None, no_cache=False, changes
     return r
 
 
-MESH_RANGE = (100, 10000)
+# 範圍以核心為準；核心沒有網格功能時這個範圍用不到（網格區整個停用）
+MESH_RANGE = (_mesh.MIN_TARGET, _mesh.MAX_TARGET) if _mesh is not None else (100, 3000)
 NO_MESH = "這個版本的核心還沒有網格功能"
 
 
@@ -520,7 +521,7 @@ def _refuse_mesh(mesh):
         return {"status": "needs_input", "message": NO_MESH, "next": "更新到含網格功能的版本；其他功能照常可用"}
     target = mesh.get("target", 2000)
     if not MESH_RANGE[0] <= target <= MESH_RANGE[1]:
-        return {"status": "needs_input", "message": f"網格面數要在 100～10,000 之間（目前是 {target}）",
+        return {"status": "needs_input", "message": f"網格面數要在 {MESH_RANGE[0]:,}～{MESH_RANGE[1]:,} 之間（目前是 {target}）",
                 "next": "把面數調回範圍內再套用"}
     return None
 
@@ -738,7 +739,7 @@ def restore(workdir):
            "params": get_params(wd)}
     if stale:
         out.update(status="warning", message=f"只還原了 Viewer 顯示，圖層仍是新版：{'、'.join(stale)}",
-                   next="這一版沒有圖層紀錄；要撤回部件圖請再用「局部補圖」替換一次，否則下次套用參數會發佈目前的圖層")
+                   next="這一版沒有圖層紀錄；要撤回部件圖請選取它後按「重新拆圖」，否則下次套用參數會發佈目前的圖層")
     return out
 
 
@@ -1061,14 +1062,14 @@ APPLY = "按「套用參數並同步 Viewer」"
 CHECK_TEXT = {
     "bones": ("骨架", "骨架結構不完整", REGEN),
     "slots": ("圖層", "有圖層沒有接到骨架上", REGEN),
-    "image_references": ("部件圖片", "有部件圖片遺失、尺寸不符或是空白", "在部件清單選取它後按「局部補圖」換一張，或" + REGEN),
+    "image_references": ("部件圖片", "有部件圖片遺失、尺寸不符或是空白", "在部件清單選取它後按「重新拆圖」，或" + REGEN),
     "animations": ("動畫", "動畫長度不夠（例如 Happy 太短）", "把「動畫速度」調低後" + APPLY),
     "setup_pose": ("整體", "預設姿勢和原圖對不齊", REGEN),
-    "manual_repairs": ("部件", "有部件需要人工補畫", "補畫好後，在部件清單選取它並按「局部補圖」換上"),
-    "visual_review": ("補圖", "AI 補的圖還沒有人確認過", "在 Viewer 看一下補圖是否自然；不自然時按「局部補圖」換掉"),
+    "manual_repairs": ("部件", "有部件需要人工補畫", "依人工補畫清單交給美術補畫"),
+    "visual_review": ("補圖", "AI 補的圖還沒有人確認過", "在 Viewer 看一下補圖是否自然；不自然時記下部件交給美術補畫"),
     "exposure_scope": ("被遮住的地方", "動作改了以後，被遮住的地方露出來但還沒補好", APPLY + "重新計算"),
-    "layer_cleanliness": ("部件邊緣", "邊緣有零碎雜點或半透明殘邊", "在部件清單選取它後按「局部補圖」換上乾淨的圖"),
-    "absent_parts": ("部件", "畫面上看不到這些部位，它們不會動", "不需處理；要讓它動，補畫後按「局部補圖」"),
+    "layer_cleanliness": ("部件邊緣", "邊緣有零碎雜點或半透明殘邊", "在部件清單選取它後按「重新拆圖」"),
+    "absent_parts": ("部件", "畫面上看不到這些部位，它們不會動", "不需處理"),
     "animation_quality": ("動畫", "動作時出現破洞、縫隙或腳沉進地面", "把「動作幅度」調小後" + APPLY),
     "seams": ("部件交界", "部件交界處有細縫", "把「動作幅度」調小後" + APPLY),
     "spine_import": ("Spine 專案檔", "這台電腦的 Spine 無法自動匯入（例如試用版）", "不影響預覽與匯出；需要 .spine 檔時用 Spine 正式版開啟匯出的檔案"),

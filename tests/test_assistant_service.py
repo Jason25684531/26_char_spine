@@ -798,9 +798,9 @@ def test_mesh_target_out_of_range_is_refused_before_any_work(workcopy, monkeypat
     wd = workcopy("synth_a")
     seen = []
     _fake_mesh(monkeypatch, wd, seen)
-    for bad in (99, 10001):
+    for bad in (99, 3001):
         r = service.apply_params(wd, mesh={"enabled": True, "target": bad})
-        assert r["status"] == "needs_input" and "100" in r["message"] and "10,000" in r["message"], r
+        assert r["status"] == "needs_input" and "100" in r["message"] and "3,000" in r["message"], r
     assert seen == []
 
 

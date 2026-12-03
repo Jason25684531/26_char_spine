@@ -275,8 +275,8 @@ def test_status_preview_and_disable_restores_exact_output(workcopy):
 
 def test_unreachable_target_reports_actual_and_reason(workcopy):
     wd = workcopy("synth_a")
-    r = mesh.configure(wd, True, 10000)
-    assert r["triangles"] < 10000 and r["warnings"]
+    r = mesh.configure(wd, True, mesh.MAX_TARGET)
+    assert r["triangles"] < mesh.MAX_TARGET and r["warnings"]
     low = mesh.configure(wd, True, 100)
     assert low["triangles"] <= 100
 

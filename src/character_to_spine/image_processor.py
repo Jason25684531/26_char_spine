@@ -490,10 +490,17 @@ def prepare(workdir, only=None, replace=None, generated=None, reference=None, st
                 _read_override(png, canvas)
     odir = overrides_dir(wd, load_json(wd / "parts.json"))
     with exclusive(odir.with_name(odir.name + ".lock"), "這張圖的 overrides（補圖紀錄）"):  # 放在旁邊：被拒絕的操作不建立資料夾
-        if replace and (wd / "expose" / "state.json").exists():  # 已裁過露出圈的專案：局部替換只寫被替換的部件
+        if replace and finished(wd):  # 已完成的專案：局部替換只寫被替換的部件
             with _only_these(wd, set(replace)):
                 return _prepare(workdir, only, replace, generated, reference, strategy, engine, references)
         return _prepare(workdir, only, replace, generated, reference, strategy, engine, references)
+
+
+def finished(wd):
+    """已完成的專案：裁過露出圈（Standard），或 High 重建過（High 不裁露出圈、沒有 expose/state.json）。"""
+    wd = Path(wd)
+    return (wd / "expose" / "state.json").exists() or (
+        (wd / "metadata.json").exists() and load_json(wd / "metadata.json").get("quality") == "high")
 
 
 def _put_back(files, saved):
@@ -513,7 +520,7 @@ def _only_these(wd, names):
     metadata 紀錄與露出圈狀態放回原樣（prepare 會把它們重寫成整個被遮區都補上的草稿）。
     失敗時不寫回任何東西：呼叫端（workdir_snapshot.restore_on_error）把工作目錄還原。"""
     meta, state_path = load_json(wd / "metadata.json"), wd / "expose" / "state.json"
-    state = load_json(state_path)
+    state = load_json(state_path) if state_path.exists() else None  # High 專案沒有露出圈狀態
     others = [e["name"] for e in meta["parts"] if e["name"] not in names]
 
     def files():
@@ -525,10 +532,12 @@ def _only_these(wd, names):
     _put_back(files, saved)
     new, old = load_json(wd / "metadata.json"), {e["name"]: e for e in meta["parts"]}
     new["parts"] = [old.get(e["name"], e) if e["name"] in others else e for e in new["parts"]]
-    if "exposure_scope" in meta:
-        new["exposure_scope"] = meta["exposure_scope"]
+    for k in ("exposure_scope", "quality"):
+        if k in meta:
+            new[k] = meta[k]
     save_json(wd / "metadata.json", new)
-    save_json(state_path, {k: v for k, v in state.items() if k.rsplit(".", 1)[0] not in names})
+    if state is not None:
+        save_json(state_path, {k: v for k, v in state.items() if k.rsplit(".", 1)[0] not in names})
 
 
 def _prepare(workdir, only=None, replace=None, generated=None, reference=None, strategy=None, engine="auto", references=()):

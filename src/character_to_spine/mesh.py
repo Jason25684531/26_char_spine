@@ -19,7 +19,7 @@ from PIL import Image
 
 from . import NeedsInput, load_json, save_json
 
-MIN_TARGET, MAX_TARGET = 100, 10000  # 全角色三角面數（proposal 2026-12-01 17:50 修訂）
+MIN_TARGET, MAX_TARGET = 100, 3000  # 全角色三角面數（2026-12-03 面試前收斂：10000 → 3000）
 DEFAULT_TARGET = 2000
 MODES = ("adaptive", "uniform")
 MAX_BONES_PER_VERTEX = 4
@@ -447,6 +447,17 @@ def _settings(wd):
     return load_json(Path(wd) / "parts.json").get("mesh") or {}
 
 
+def _target(settings):
+    """舊專案可能存了超過上限的目標值（上限曾是 10000）：照上限做，不讓開啟、驗證、refine 出錯。"""
+    return min(settings.get("target", DEFAULT_TARGET), MAX_TARGET)
+
+
+def _clamp_note(settings):
+    t = settings.get("target", DEFAULT_TARGET)
+    return [f"專案存的目標 {t} 面超過上限 {MAX_TARGET}，照 {MAX_TARGET} 面產生（重新設定面數即可，例如 c2s mesh --target {MAX_TARGET}）"] \
+        if t > MAX_TARGET else []
+
+
 def _validate(enabled, target, mode, per_part):
     if not isinstance(target, int) or isinstance(target, bool) or not MIN_TARGET <= target <= MAX_TARGET:
         raise NeedsInput(f"Mesh 目標面數必須是 {MIN_TARGET}～{MAX_TARGET} 的整數，收到 {target!r}")
@@ -470,12 +481,12 @@ def attach(wd, rig, settings):
     meta = load_json(wd / "metadata.json")
     entries = {e["name"]: e for e in meta["parts"] if "file" in e and e["name"] in rig["attachments"]}
     per_part = settings.get("per_part") or {}
-    target, mode = settings["target"], settings.get("mode", "adaptive")
+    target, mode = _target(settings), settings.get("mode", "adaptive")
     world = _world(rig)
     origin = rig["origin"]
     roles = rig.get("roles", {})
     parents = {b["name"]: b.get("parent") for b in rig["bones"]}
-    warnings, plan = [], {}
+    warnings, plan = _clamp_note(settings), {}
     for name, e in entries.items():
         cfg = per_part.get(name, {})
         on = cfg.get("enabled", roles.get(name) not in RIGID_ROLES)
@@ -572,9 +583,10 @@ def _summary(wd, rig, settings):
         tris += p["triangles"]
         verts += p["vertices"]
     enabled = bool(settings.get("enabled"))
-    return {"status": "ok", "enabled": enabled, "target": settings.get("target", DEFAULT_TARGET),
+    return {"status": "ok", "enabled": enabled, "target": _target(settings),
             "mode": settings.get("mode", MODES[0]), "per_part": dict(settings.get("per_part") or {}),
-            "triangles": tris, "vertices": verts, "parts": parts, "warnings": list(rig.get("mesh_warnings", [])),
+            "triangles": tris, "vertices": verts, "parts": parts,
+            "warnings": list(dict.fromkeys([*_clamp_note(settings), *rig.get("mesh_warnings", [])])),
             "repair_needed": dict(rig.get("mesh_repair", {}))}
 
 

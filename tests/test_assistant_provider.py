@@ -346,7 +346,7 @@ def test_check_explanations_name_part_problem_and_action():
               {"name": "bones", "status": "PASS", "detail": ""}]
     out = service.explain_checks(checks, parts=["arm_l", "head"])
     assert [o["check"] for o in out] == ["layer_cleanliness", "animations"]
-    assert "左手臂" in out[0]["part"] and "「局部補圖」" in out[0]["action"]
+    assert "左手臂" in out[0]["part"] and "「重新拆圖」" in out[0]["action"]
     for o in out:
         assert not any(code in o["text"] for code in ("layer_cleanliness", "FAIL", "c2s"))
 

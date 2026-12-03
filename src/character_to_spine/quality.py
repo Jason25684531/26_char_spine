@@ -781,10 +781,13 @@ def _sync_exposure(wd, cache=True):
         expose(wd, cache=cache)
 
 
-def refine(workdir, motion="happy", spine_exe=None, cache=True, quality=None):
+def refine(workdir, motion=None, spine_exe=None, cache=True, quality=None):
     """自我修正迴圈。結束時 export 一次（含 Spine CLI 匯入）並寫出 quality/quality_report.json。
+    motion=None：沿用專案現有的動畫清單（沒有 animations.json 時為 happy）。
     cache=False：重算露出圈時不讀也不寫 expose/cache/（c2s run --no-cache）。"""
     wd = Path(workdir)
+    if motion is None:
+        motion = ",".join(load_json(wd / "animations.json")) if (wd / "animations.json").exists() else "happy"
     qdir = wd / "quality"
     shutil.rmtree(qdir, ignore_errors=True)
     tuning = {}  # 每次從 1 開始，重跑結果相同
