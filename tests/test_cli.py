@@ -261,7 +261,9 @@ def _fake_mesh(monkeypatch):
     import types
     import character_to_spine
     calls = []
+    from character_to_spine.mesh import _target
     mod = types.ModuleType("character_to_spine.mesh")
+    mod._target = _target  # 舊專案超過上限的目標值照上限
     mod.configure = lambda wd, enabled, target=2000, mode="adaptive", per_part=None: \
         calls.append(("configure", Path(wd), enabled, target, mode, per_part)) or {"status": "ok", "enabled": enabled}
     mod.status = lambda wd: calls.append(("status", Path(wd))) or {"status": "ok", "enabled": False}
@@ -283,7 +285,7 @@ def test_mesh_command_passes_settings_through_and_keeps_unchanged_ones(tmp_path,
     assert calls[-1] == ("configure", wd, True, 3000, "adaptive",
                          {"hair_back": {"enabled": True, "density": 2.0}, "arm_l": {"density": 0.5}})  # 只給密度不強制開啟（道具類維持 region）
     assert cli.main(["mesh", "-w", str(wd), "--off"]) == 0
-    assert calls[-1] == ("configure", wd, False, 4000, "uniform", {"hair_back": {"enabled": True, "density": 2.0}})
+    assert calls[-1] == ("configure", wd, False, 3000, "uniform", {"hair_back": {"enabled": True, "density": 2.0}})  # 存的 4000 超過上限 3000
     assert c2s("mesh", "--mode", "dense", cwd=tmp_path)[0] == 2  # argparse 拒絕
     assert cli.main(["mesh", "-w", str(wd), "--part", "arm_l"]) == 1
     assert "NAME=密度" in capsys.readouterr().err
