@@ -7,9 +7,9 @@
 - **透空的縫保持透明**：融合時，原圖本來就透空的縫（例如捲髮之間）不再補成白色或灰色。
 - **Skill 一律產圖**：使用者全面授權。所有角色的道具與後方頭髮，本機補不好、或 `layer_purity` 有 `foreign`／`overfill` 時，一律走 Codex 產圖；手臂、身體、頭、腿、裙子不產圖。Agent 在原始碼 repo 內啟動時停止，請使用者改從 repo 外啟動；repo 根目錄新增 `AGENTS.md`、`CLAUDE.md`。`c2s consent` 要在第一次 `c2s run` 之後才能執行，太早執行時給中文提示。
 - **APP**：High Quality 專案按「重新拆圖」只改指定部件；訊息裡含空白的路徑不再被截斷。
-- **交付**：`scripts/release/deliver.py` 改名時遇到防毒掃描會重試。
+- **交付**：`scripts/release/deliver.py` 與 `assemble_v152.py` 改名時遇到防毒或檔案監看鎖住剛寫好的檔案（專案資料夾內實測約 5 秒）會等它放手再試；原本組裝交付物連續兩次在這裡失敗。
 - **Poisson 融合實驗**：比較 OpenCV seamlessClone 三種設定，盲測審查判定沒有實質改善，不整合。
-- 已知待優化：換上的後髮沿頭部輪廓有一條斜接縫，初始姿勢下被頭擋住，動畫中沒有確認；APP 對 High Quality 專案仍顯示「修復細節」未完成；`assemble_v152.py` 改名沒有重試；不用 Codex 的本機補圖品質不變。
+- 已知待優化：換上的後髮沿頭部輪廓有一條斜接縫，初始姿勢下被頭擋住，動畫中沒有確認；APP 對 High Quality 專案仍顯示「修復細節」未完成；不用 Codex 的本機補圖品質不變。
 
 ### 面試前收斂（2026-12-03）
 - **指令只動它說要動的東西**：`c2s prepare --replace` 在 High Quality 專案上只換指定部件，其他圖層逐檔不變（原本會重做全部）；`c2s refine` 沒帶 `--motion` 時沿用專案現有的動畫，不再只剩 happy；`c2s viewer sync --restore` 之後匯出的是還原後的版本。新增 `tests/test_only_what_it_says.py` 用雜湊鎖住「其他檔不變」。
