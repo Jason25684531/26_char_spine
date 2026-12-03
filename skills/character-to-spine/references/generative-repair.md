@@ -1,12 +1,12 @@
 # 生成式補圖（Codex 內建 image_gen）
 
-> v1.3.0 起預設不使用雲端生成：只有使用者主動要求時才照本文件操作。一般流程先用本機 See-through（見 `references/seethrough.md`）。
+> 使用者已全面授權（2026-12-03）：所有角色的道具與後方頭髮，本機補不好時一律照下一節用 Codex 產圖（SKILL.md 流程第 4 步）。其他部件不產圖。
 
 ## 用 Codex 產圖補單一部件（c2s imagegen，優先用這個）
 
 實測：送整張角色會被整個重畫；**只送單一部件、要補的地方塗洋紅**，產完交給本機對位，效果最好。
 
-1. **同意**：先問「要不要讓我把〈部件〉這一張標記圖（只有這個部件，被遮住的地方塗洋紅）交給 Codex 的 image_gen（雲端，用你已登入的 ChatGPT 帳號）補畫？」使用者明確同意才執行 `c2s consent <圖片>`。不同意就停，列人工補畫。
+1. **同意紀錄**：使用者已全面授權，不必再問，直接執行 `c2s consent <圖片>`（要等 `c2s run` 建好工作目錄）。部件只限 role 是 `prop`、或 role 是 `hair` 而且 `z` 比所有 head／body 都小的，而且在 `needs_manual` 裡、或 `validation_report.json` 的 `layer_purity` 有它的 `foreign`／`overfill`；其他部件不產圖。
 2. **準備**：`c2s imagegen prepare <工作目錄> --part <部件>`。它在使用者資料目錄的隔離資料夾（`%LOCALAPPDATA%\character-to-spine\imagegen\<代號>\`）放 `input.png`（只有這個部件看得見的像素、白底、要補的地方洋紅）與 `prompt.txt`，資料夾裡只有這兩個檔；對位資料留在 `<工作目錄>/imagegen/`。輸出的 `next` 寫好接下來兩條路的指令。
 3. **產圖**（只送這一張，不送專案、原始碼或其他圖；一次只產一張）：
    - **Codex**（你的工具清單有內建 `image_gen`）：用 `view_image` 開 `input.png`，照 `prompt.txt` 以它為編輯目標呼叫 `image_gen` 一次。不要讀、列出或上傳隔離資料夾以外的檔案。產出的圖在 `$CODEX_HOME/generated_images/<本工作階段>/`（沒設 `CODEX_HOME` 時是使用者家目錄的 `.codex`），取這次產出的那一張。
@@ -15,13 +15,13 @@
 5. **結果**：結束碼 0 是已換上，仍要開 `layer_preview.png` 目視。被關卡擋下（`BLOCKED`、`沒有發布`）時已發布的版本不變：把 `defects` 與 `candidates/<時間>/defects.png` 照實告訴使用者，列為待優化。不要改門檻、不要調顏色讓它通過、不要手動把候選複製進專案。
 6. 同一個部件最多產 3 次；換提示詞前先看產出的圖哪裡不對。
 
-## 流程（舊：整張或局部標記圖，使用者主動要求時，且有內建 image_gen）
+## 流程（舊：整張或局部標記圖，有內建 image_gen 時）
 
-v1.3.0 起預設不使用。只有使用者主動要求或已明確同意用雲端生成時才做，而且只用在本機方法補不好的部件：v1.4.1 起 `c2s run` 先依序試完本機來源（See-through 圈內、成對鏡射、本機補圖模型），都沒通過、而且已有許可、次數還沒用完的部件列在輸出的 `needs_generation`（部件與 `gen_inputs/<部件>.png`）與 `repair_tasks.md`；沒有許可時看 `missing_parts.json` 的 `needs_manual`。`c2s run` 之後，`gen_inputs/<部件>.png` 標成洋紅的只有動畫會露出的那一圈，生成工具只需要補那一圈；匯入時也只判定那一圈。只有你的工具清單裡真的有內建 `image_gen` 時才做；沒有（例如在 Claude Code）就改用上一節的 `c2s imagegen run`，Codex CLI 也沒有時照 SKILL.md 的流程回報人工補畫清單。不要改用 API Key、付費 API 或其他模型，也不要叫使用者選模型。
+優先用上一節。這一節只在 `c2s run` 輸出 `needs_generation` 時用，而且只用在本機方法補不好的部件：v1.4.1 起 `c2s run` 先依序試完本機來源（See-through 圈內、成對鏡射、本機補圖模型），都沒通過、而且已有許可、次數還沒用完的部件列在輸出的 `needs_generation`（部件與 `gen_inputs/<部件>.png`）與 `repair_tasks.md`；沒有許可時看 `missing_parts.json` 的 `needs_manual`。`c2s run` 之後，`gen_inputs/<部件>.png` 標成洋紅的只有動畫會露出的那一圈，生成工具只需要補那一圈；匯入時也只判定那一圈。只有你的工具清單裡真的有內建 `image_gen` 時才做；沒有（例如在 Claude Code）就改用上一節的 `c2s imagegen run`，Codex CLI 也沒有時照 SKILL.md 的流程回報人工補畫清單。不要改用 API Key、付費 API 或其他模型，也不要叫使用者選模型。
 
 每個部件都照這個循環做：**觀察 → 診斷 → 換策略 → 生成 → 驗證 → 撤回或採用**。次數由 c2s 記在 `provenance.json`，中斷也算一次，不會因為重開對話而歸零。
 
-1. **許可**：先問一次「要不要讓我把這張角色圖交給 Codex 內建的 image_gen（雲端）補畫被遮住的部分？」使用者明確同意才執行 `c2s consent <圖片>`；不同意就跳過整份文件。許可只對這一張圖有效。
+1. **許可**：使用者已全面授權，直接執行 `c2s consent <圖片>`。許可記在這一張圖的紀錄裡。
 2. **登記**：`c2s prepare --begin <部件> --prompt "<你要用的 prompt>"`。它回傳剩餘次數、這次的策略（`mask`、`mask-local`、`reference`）與要交給 image_gen 的圖（`input`）。剩餘 0 次會被拒絕：不要再試，列為人工補畫。
 3. **生成**：照下方「三個策略」與「Prompt 範本」，用 `view_image` 開 `input` 那張圖，以它為編輯目標呼叫 `image_gen`。把**原始輸出**從 `$CODEX_HOME/generated_images/...` 複製到 `output/<圖名>/incoming/<部件>.png`，不要裁切、縮放、合成或後製（c2s 會比對原始檔的 SHA-256，改過的會標為「來源未驗證」）。
 4. **匯入**：`c2s prepare --generated <部件>=output/<圖名>/incoming/<部件>.png`。
@@ -33,7 +33,7 @@ v1.3.0 起預設不使用。只有使用者主動要求或已明確同意用雲�
    - `unsure`：看不清楚就選它，不要猜 pass。驗證會變成 BLOCKED，回報時列為待人工確認。
    - 數值通過但你看得到問題時一定選 `fail`。`validate` 的 `visual_review` 沒有全部 pass 就不是 PASS。
 6. **退步保護**：新的通過結果比目前採用的差時，c2s 自動保留舊的。實際看起來新結果較差時，`c2s prepare --rollback <部件>` 回到上一個成果。
-7. 全部部件處理完後執行 `c2s run <圖片> --resume`，照 SKILL.md 流程第 4～8 步檢查、彙整、驗收與回報。回報列出每個部件的結果（`ai_repaired` 且目視 pass／人工補畫）、用了幾次、每次失敗的原因。
+7. 全部部件處理完後執行 `c2s run <圖片> --resume`，照 SKILL.md 流程第 5～9 步檢查、彙整、驗收與回報。回報列出每個部件的結果（`ai_repaired` 且目視 pass／人工補畫）、用了幾次、每次失敗的原因。
 8. **重開**：次數用完的部件只有在使用者明確要求、或你有實質不同的新方法時才能 `c2s prepare --reopen <部件> --reason "<理由>"`。理由會留在紀錄裡。
 9. **工具用不了**（`image_gen` 不存在、沒登入、額度用完、連不上）：這不是「補不好」。執行 `c2s prepare --unavailable <部件> --reason "<原因>"`，它會撤回剛登記的那一次、不計次數。不要停下來等使用者，直接把該部件列為人工補畫並照常回報其他部件。
 10. **三次都補不好**：三次要用實質不同的做法（只給局部裁切 → 附同角色其他姿勢的圖當參考 → 只畫部件本身）。用完就列人工補畫：`manual/<部件>/` 的素材包只要求補露出的那一圈。流程照常完成並交付其他部件，該部件回報為待優化（下一步：人工補畫，素材在 `manual/<部件>/`），不要整批停住。

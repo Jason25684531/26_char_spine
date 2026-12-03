@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from . import cleanliness, load_json, save_json
+from . import cleanliness, load_json, material, save_json
 from .animation_builder import build_animations, duration
 from .exposure import MAX_SIDE, UNCOVERED_MAX, _grow, allowed_transparency, drafts, expose, rings, scope_fingerprint
 from .image_processor import write_reports
@@ -609,6 +609,8 @@ def purity(workdir, parts=None, quality=None):
             nearest, mean, known = _own_colours(s, mine_vis)
             near = lambda c: np.abs(s[..., :3] - c).max(axis=2) < PURITY_CONTRAST
             same &= ~(near(nearest) | (known & near(mean)))
+            if (pal := material.palette(s[..., :3], mine_vis)) is not None:
+                same = material.foreign(s[..., :3], same, pal)
         other = (own >= 0) & (own != i)
         hidden = (m > 0) if (m := _png(wd / "masks" / f"{n}.repair.png")) is not None else np.zeros(shape, bool)
         repair, target = hidden[win], target_outline(wd, e, quality, vis[n], hidden)[win]

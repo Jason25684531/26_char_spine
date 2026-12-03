@@ -64,10 +64,10 @@ def _fake_codex(tmp_path, monkeypatch, sid="0199aaaa-bbbb-cccc-dddd-eeeeeeeeeeee
     bindir.mkdir()
     script = bindir / "fake_codex.py"
     script.write_text(
-        "import sys, os, json, pathlib\n"
+        "import sys, os, io, json, pathlib\n"
         "from PIL import Image\n"
         "log = pathlib.Path(os.environ['FAKE_LOG'])\n"
-        "log.write_text(json.dumps({'argv': sys.argv[1:], 'stdin': sys.stdin.read(), 'cwd': os.getcwd()}), encoding='utf-8')\n"
+        "log.write_text(json.dumps({'argv': sys.argv[1:], 'stdin': io.TextIOWrapper(sys.stdin.buffer, encoding='utf-8').read(), 'cwd': os.getcwd()}), encoding='utf-8')\n"
         f"d = pathlib.Path(os.environ['CODEX_HOME']) / 'generated_images' / '{sid}'\n"
         "d.mkdir(parents=True, exist_ok=True)\n"
         "Image.new('RGB', (8, 8), (10, 20, 30)).save(d / 'exec-1.png')\n"
@@ -162,3 +162,21 @@ def test_fuse_puts_generated_pixels_only_into_fill(proj):
     base = imagegen._layer_canvas(proj, part)
     assert (fused[vis] == base[vis]).all()
     assert stats["offset"] == [0, 0] and stats["filled_px"] > 0
+
+
+def test_fuse_keeps_source_background_inside_fill_transparent(proj):
+    """補圖範圍裡原圖就透空的縫（捲髮之間看得到的背景）不是被擋住的內容：融合後維持透明。"""
+    part = _hidden_part(proj)
+    out = imagegen.prepare(proj, part)
+    fill = np.array(Image.open(proj / "imagegen" / f"{part}.fill.png")) > 0
+    ys, xs = np.nonzero(fill)
+    slit = fill & (np.arange(fill.shape[0])[:, None] == int(np.median(ys)))
+    src = np.array(Image.open(proj / "source_rgba.png").convert("RGBA"))
+    src[slit] = 0
+    Image.fromarray(src).save(proj / "source_rgba.png")
+    sent = np.array(Image.open(Path(out["folder"]) / "input.png").convert("RGB"))
+    gen = sent.copy()
+    gen[(sent == (255, 0, 255)).all(-1)] = (200, 40, 40)
+    fused, _ = imagegen.fuse(proj, part, Image.fromarray(gen))
+    assert slit.sum() > 0 and (fused[slit, 3] == 0).all()
+    assert (fused[fill & ~slit, 3] == 255).any()

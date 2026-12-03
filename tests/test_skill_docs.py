@@ -133,3 +133,17 @@ def test_skill_paths_are_single_quoted():
     for doc in (SKILL / "SKILL.md", *sorted((SKILL / "references").glob("*.md"))):
         text = doc.read_text(encoding="utf-8")
         assert not re.search(r'"<SKILL_DIR>', text), doc.name
+
+
+def test_imagegen_is_mandatory_for_safe_parts_and_repo_launch_is_refused():
+    """2026-12-03 使用者決定：所有角色一律走 Codex 產圖，但只限道具與後方頭髮；Agent 在本產品原始碼 repo 裡啟動要停止。"""
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    flow = text.split("## 流程（新角色）", 1)[1].split("## 回報格式", 1)[0]
+    assert "c2s consent" in flow and "c2s imagegen prepare" in flow
+    assert "prop" in flow and "needs_manual" in flow
+    step4 = flow.split("4. ", 1)[1].split("\n5. ", 1)[0]
+    assert "layer_purity" in step4, "本機補過但混入別的部件的道具／後髮也要產圖（人物 拷贝 的後髮與吉他）"
+    assert "使用者主動要求" not in text and "只有使用者明確同意後" not in text
+    assert "src/character_to_spine" in text
+    gen = (SKILL / "references" / "generative-repair.md").read_text(encoding="utf-8")
+    assert "只有使用者主動要求時" not in gen

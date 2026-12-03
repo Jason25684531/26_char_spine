@@ -210,8 +210,8 @@ def _dispatch(a, wd):
         prepare(wd)
         return out
     if a.command == "consent":
-        if a.image and not (wd / "parts.json").exists():
-            analyze(a.image, wd)
+        if not (wd / "parts.json").exists():
+            raise C2SError("要先跑一次 c2s run <圖片> 建好工作目錄（寫好 parts.json），才能記錄同意")
         return gen_repair.grant_consent(wd)
     if a.command == "rig":
         return build_rig(wd, a.preset)

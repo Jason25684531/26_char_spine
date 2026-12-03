@@ -121,6 +121,38 @@ def test_install_refuses_while_app_runs_from_portable(tmp_path):
     assert not (tmp_path / "work").exists()
 
 
+def _scanned(monkeypatch, busy):
+    """前 busy 次改名丟 PermissionError（防毒正在掃描），之後照常；不真的等。"""
+    real, calls = os.rename, []
+
+    def rename(src, dst):
+        calls.append(src)
+        if len(calls) <= busy:
+            raise PermissionError(5, "存取被拒。", str(src))
+        return real(src, dst)
+    monkeypatch.setattr(deliver.os, "rename", rename)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    return calls
+
+
+def test_install_retries_rename_while_antivirus_scans(tmp_path, monkeypatch):
+    out = _deliverables(tmp_path / "out", C_OLD, app=b"app-old")
+    calls = _scanned(monkeypatch, busy=2)
+    deliver.install(_deliverables(tmp_path / "s1", C_NEW), out, tmp_path / "work", C_NEW)
+    assert len(calls) > 2 and deliver.check(out, C_NEW) == []
+
+
+def test_rename_gives_up_after_time_limit_with_original_error(tmp_path, monkeypatch):
+    src = tmp_path / "a"
+    src.mkdir()
+    _scanned(monkeypatch, busy=10 ** 6)
+    clock = iter(range(0, 10 ** 6, 30))
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
+    with pytest.raises(PermissionError, match="存取被拒"):
+        deliver._rename(src, tmp_path / "b")
+    assert src.is_dir()
+
+
 def test_install_swaps_and_keeps_old_app_once(tmp_path):
     out = _deliverables(tmp_path / "out", C_OLD, app=b"app-old")
     work = tmp_path / "work"

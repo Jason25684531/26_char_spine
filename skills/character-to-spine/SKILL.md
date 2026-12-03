@@ -38,7 +38,7 @@ python '<SKILL_DIR>/scripts/c2s.py' <子命令> [參數]
 | 交出成果 | `c2s export --to <資料夾>`：只含 `spine/`、`layers/`、`preview/`、原圖、總覽圖與 `驗收摘要.md`。`c2s run` 結束時也會在 `<工作目錄>/deliver/` 產生一份 |
 
 - 已有成果的角色，`c2s run` 會拒絕（`status` 為 `refused`，不改任何檔案），`commands` 列出各操作該用的指令，照它改用。只有使用者要加動作（`--motion happy,walk`）或你改了 parts.json 時才加 `--resume --regenerate`：先把現有成果備份到工作目錄的 `backups/<時間>/`，沒變的階段照樣跳過。
-- **用 Codex 產圖補單一部件被遮住的地方**（使用者同意上傳這一張標記圖之後）：`c2s imagegen prepare <工作目錄> --part <部件>`（隔離資料夾裡只有這個部件、要補的地方塗洋紅的 `input.png` 與 `prompt.txt`）→ 產圖（Codex：內建 `image_gen` 看 `input.png` 照 `prompt.txt` 產一張；Claude Code：`c2s imagegen run <代號>`）→ `c2s imagegen apply <工作目錄> --part <部件> --image <產出的圖>`（本機對位，再走替換與發布關卡；被擋下就照實回報待優化）。只送那一張圖，不給專案或其他圖；需要使用者已登入的 ChatGPT 帳號。細節見 `references/generative-repair.md` 開頭一節。
+- **用 Codex 產圖補單一部件被遮住的地方**（新角色一律做，見「流程」第 4 步）：`c2s imagegen prepare <工作目錄> --part <部件>`（隔離資料夾裡只有這個部件、要補的地方塗洋紅的 `input.png` 與 `prompt.txt`）→ 產圖（Codex：內建 `image_gen` 看 `input.png` 照 `prompt.txt` 產一張；Claude Code：`c2s imagegen run <代號>`）→ `c2s imagegen apply <工作目錄> --part <部件> --image <產出的圖>`（本機對位，再走替換與發布關卡；被擋下就照實回報待優化）。只送那一張圖，不給專案或其他圖；需要使用者已登入的 ChatGPT 帳號。細節見 `references/generative-repair.md` 開頭一節。
 - `c2s run`、`c2s prepare` 有 `--quality standard|high`，預設 standard；high 重建完整部件輪廓、遮擋處走候選階梯，較慢。
 - 角色原本有 Walk 或 Shake 時，`c2s run` 要帶同樣的 `--motion`（例如 `--motion happy,walk`）；少列的動畫會被移除。
 - Viewer 開著時，任何修改之後執行 `c2s viewer sync`（`c2s run … --viewer` 會自己做）。
@@ -47,7 +47,8 @@ python '<SKILL_DIR>/scripts/c2s.py' <子命令> [參數]
 
 ## 規則
 
-- 角色圖片只在本機處理。**只有使用者明確同意後**才可以交給雲端服務（Codex 內建 `image_gen`，見 `references/generative-repair.md`）。原圖不可修改。交給雲端的只能是 `c2s imagegen prepare` 在隔離資料夾做的那一張單一部件標記圖與它的提示詞，不給專案、原始碼或其他圖。
+- **開始前先看目前資料夾**：往上層找得到 `.git`、而且有 `src/character_to_spine` 時，這是本產品的原始碼 repo，停止，請使用者改從專案外的資料夾啟動你。不要讀、搜尋或列出 `src/`、`scripts/`、`tests/` 裡的程式碼：你讀到的內容會上傳到雲端。查原因只看 c2s 的輸出與報告。
+- 使用者已全面授權：所有角色的「道具、後方頭髮」部件本機補不好時，一律交給 Codex 內建 `image_gen` 補（流程第 4 步），不必再問。其他處理都在本機。原圖不可修改。交給雲端的只能是 `c2s imagegen prepare` 在隔離資料夾做的那一張單一部件標記圖與它的提示詞，不給專案、原始碼或其他圖。
 - APP（Character-to-Spine Assistant）的「局部補圖、重新補圖、版本還原、人工替換」尚未開放（按鈕是灰色的）。使用者要這些功能時，改用上表的 c2s 指令替他完成，不要叫他去 APP 按。
 - 永久素材放在圖片旁：`<圖名>.parts.json`、遮罩、人工修補圖 `<圖名>.overrides/`。`output/<圖名>/` 只放可重建的產物。
 - 狀態以 `validation_report.json` 的每一項（PASS／FAIL／BLOCKED／NOT_TESTED）為準，不要看結束碼就說成功。`BLOCKED`、`NOT_TESTED` 不是完成。給使用者看時照「回報格式」的用語對照換成白話。
@@ -63,20 +64,21 @@ python '<SKILL_DIR>/scripts/c2s.py' <子命令> [參數]
 1. **分析**：`c2s run <圖片> --resume --viewer`。沒有 parts.json 時結束碼 2，工作目錄有 `grid_overlay.png`（原圖加上每 50px 一條、標了座標的格線）。
 2. **寫 parts.json**：先讀 `references/parts-format.md`，再開 `grid_overlay.png` 看圖，寫出圖片旁的 `<圖名>.parts.json`。超出支援範圍時照該文件宣告 `unsupported`。
 3. **跑完整流程**：同一條 `c2s run <圖片> --resume --viewer`（預設 Idle 與 Happy；加動作用 `--motion happy,walk` 或 `--motion happy,shake`，半身角色的 Walk、Shake 會回報 `not_applicable`）。被中斷時用同一條指令接續。完成後 Viewer 顯示角色（結果的 `steps.viewer`），交付資料夾在結果的 `deliver.path`。
-4. **檢查切圖**：開 `layer_preview.png`（原圖、圖層重組、部件外框與 pivot）。洋紅＝不屬於任何部件、已收進 `fx` 圖層的像素：散落特效是正確的；角色身上一整塊洋紅（漏畫的頭髮、尾巴、手）就照 `missing_parts.json` 的 `unassigned_regions` 擴大最近的部件或新增部件。邊界切錯、pivot 不在關節、前後順序不對：改 parts.json 後重跑。
-5. **檢查骨架與動畫**：開 `report/visual_check.png`，對照 `c2s check` 的結果與 `quality/quality_report.json` 的 `unresolved`：
+4. **Codex 產圖（一律做）**：先 `c2s consent <圖片>`（使用者已全面授權；要等第 3 步建好工作目錄才能執行）。再挑出 role 是 `prop`（剛體道具）、或 role 是 `hair` 而且 `z` 比所有 head／body 都小（後方頭髮）的部件，只要它在 `missing_parts.json` 的 `needs_manual` 裡，或 `validation_report.json` 的 `layer_purity` 寫了它的 `foreign`／`overfill`（本機補過但混進別的部件），就逐一處理：`c2s imagegen prepare` → 產圖 → `c2s imagegen apply`（上方「日常操作」那一段；每個部件最多 3 次）。手臂、身體、頭、腿、裙子等其他部件不產圖，實測產圖會變差，照常列人工補畫。被關卡擋下、額度用完、沒有 Codex CLI 時照實列為待優化，接著做下一步，不要停住。
+5. **檢查切圖**：開 `layer_preview.png`（原圖、圖層重組、部件外框與 pivot）。洋紅＝不屬於任何部件、已收進 `fx` 圖層的像素：散落特效是正確的；角色身上一整塊洋紅（漏畫的頭髮、尾巴、手）就照 `missing_parts.json` 的 `unassigned_regions` 擴大最近的部件或新增部件。邊界切錯、pivot 不在關節、前後順序不對：改 parts.json 後重跑。
+6. **檢查骨架與動畫**：開 `report/visual_check.png`，對照 `c2s check` 的結果與 `quality/quality_report.json` 的 `unresolved`：
    - 關節：肩、脖子、髖部轉動時，肢體沒有繞著手肘、手腕或部件中央轉。
    - 手與道具：拿著的東西跟著手，接觸點沒有分開。
    - 前後順序：舉起的手沒有鑽到頭髮後面（`occluded`：改 `z`，不要縮小動作），抬手後原位置沒有透明的洞。
    - 破圖：`gap` 是關節縫隙（讓相鄰部件互相重疊幾個到十幾個像素）；`exposure` 是補得不可靠的露出圈，已列入補畫清單。`layer_cleanliness` 要是 PASS。
    - 坐姿、躺姿或只剩整體跳動：照實告訴使用者 Happy 不適用。
    - 開 `preview/*.gif` 用正常速度連續看 3 個循環：循環接縫不停頓、腳不沉進地面、頭髮與裙擺比身體晚一點才擺。數值通過不代表畫面合格，兩者分開寫。
-6. **修正**：改 parts.json 後 `c2s run <圖片> --resume --regenerate --viewer`。同一個問題最多改三輪，仍不行就改用 `mask`，或列為人工修補並說明。
-7. **彙整與獨立驗收**（回報前，不可省略）：
+7. **修正**：改 parts.json 後 `c2s run <圖片> --resume --regenerate --viewer`。同一個問題最多改三輪，仍不行就改用 `mask`，或列為人工修補並說明。
+8. **彙整與獨立驗收**（回報前，不可省略）：
    - 執行 `python '<SKILL_DIR>/scripts/summary.py' output/<圖名>`，整體狀態、各檢查項目、逐動作結論、人工補畫清單都以它的輸出為準。
    - 啟動一個獨立的 Subagent（乾淨的上下文），只給它 `references/qa-checklist.md` 的完整內容與輸出資料夾的絕對路徑，不要告訴它你的看法。把它的完整結果存成 `output/<圖名>/report/independent_qa.md`；它判「不通過」或「不確定」的每一項都算待優化，要進回報（超過 5 項時照「回報格式」第 4 點）；你不同意時兩邊都寫出來。
    - 宿主不能啟動 Subagent 時，寫明「未做獨立驗收：宿主不支援 Subagent」，並自己照清單逐項檢查、標明是自我檢查。
-8. **回報**：照下方「回報格式」寫。
+9. **回報**：照下方「回報格式」寫。
 
 ## 回報格式
 
@@ -118,7 +120,7 @@ Idle、Happy 已生成，Viewer 顯示中；2 項待優化、1 項待處理。
 - 使用者用一句話要求局部修改：`references/user-requests.md`。
 - 安裝、開啟、同步、還原 Viewer 或解讀它的狀態：`references/viewer.md`。
 - 回報前的獨立驗收：`references/qa-checklist.md`（交給驗收者）。
-- 使用者主動要求用雲端生圖補畫（Codex 用內建 `image_gen`；Claude Code 用 `c2s imagegen run`，需要已安裝並以 ChatGPT 帳號登入的 Codex CLI）：`references/generative-repair.md`；兩者都沒有就不要讀，照流程回報人工補畫清單。
+- 流程第 4 步的 Codex 產圖（Codex 用內建 `image_gen`；Claude Code 用 `c2s imagegen run`，需要已安裝並以 ChatGPT 帳號登入的 Codex CLI）：`references/generative-repair.md` 開頭一節；兩者都沒有就照流程回報人工補畫清單。
 - `c2s doctor` 的 See-through 為 PASS、有部件是 `st_repaired`，或某個部件補不起來：`references/seethrough.md`；問到它的授權：`references/seethrough-licenses.md`。
 - 分步執行、補圖來源鏈、拆補圖引擎與參考圖、Spine Editor 橋接、`--no-cache`：`references/advanced.md`。
 - 使用的 Agent（Claude Code／Codex）、雲端同意、做不到的事：`references/providers-and-limits.md`。

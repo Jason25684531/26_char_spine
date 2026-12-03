@@ -18,6 +18,7 @@ import numpy as np
 from PIL import Image
 
 from . import C2SError, load_json, save_json
+from .analyzer import ALPHA_MIN
 from .gen_repair import _need_consent, _open, local_box
 
 FILES = ("input.png", "prompt.txt")
@@ -151,6 +152,8 @@ def fuse(workdir, part, generated):
     vis = np.array(Image.open(wd / "masks" / f"{part}.visible.png")) > 0
     fill &= ~vis
     src = np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))
+    source_transparent = fill & (src[..., 3] <= ALPHA_MIN)
+    fill &= ~source_transparent
     base = _layer_canvas(wd, part)
     gen = np.array(generated.convert("RGB").resize((x1 - x0, y1 - y0), Image.LANCZOS)).astype(np.float32)
     v = cv2.erode((vis[y0:y1, x0:x1] & (src[y0:y1, x0:x1, 3] == 255)).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
@@ -174,6 +177,7 @@ def fuse(workdir, part, generated):
     region[f, :3] = matched[f]
     region[f, 3] = 255
     out[vis] = base[vis]
+    out[source_transparent] = 0
     return out, {"offset": [int(dx), int(dy)], "visible_mae_raw": round(float(err) / 255, 4),
                  "visible_mae_colour_matched": round(float(np.abs(matched[v].astype(np.float32) - ref[v]).mean()) / 255, 4),
                  "filled_px": int(f.sum()), "fill_px": int(fill.sum()), "white_in_fill": int((fill[y0:y1, x0:x1] & white).sum())}

@@ -339,6 +339,11 @@ def test_plain_messages_drop_commands_paths_and_codes():
     assert "沒有品質報告" in text and "x.json" in text
 
 
+def test_plain_shortens_windows_path_with_spaces_and_keeps_following_text():
+    shown = service.plain("交付資料夾：C:\\Users\\a b\\output\\人物 拷贝\\deliver 已建立，另見 D:\\out\\x.json 與 C:/a/b.png")
+    assert shown == "交付資料夾：deliver 已建立，另見 x.json 與 b.png"
+
+
 def test_check_explanations_name_part_problem_and_action():
     checks = [{"name": "layer_cleanliness", "status": "FAIL", "detail": "arm_l: 零碎小島 12"},
               {"name": "animations", "status": "FAIL", "detail": "happy 長度 1.2 秒，不足 2.0 秒"},

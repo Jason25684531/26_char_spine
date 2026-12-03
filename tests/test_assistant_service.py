@@ -660,6 +660,20 @@ def test_resplit_part_recuts_only_that_part(workcopy, monkeypatch):
     assert {n: h for n, h in after.items() if n != "arm_l.png"} == {n: h for n, h in painted.items() if n != "arm_l.png"}
 
 
+def test_resplit_part_on_high_quality_project_keeps_other_parts(workcopy, monkeypatch):
+    """High 專案沒有 expose/state.json，也算已完成：重新拆圖不能整體重拆、蓋掉別的部件。"""
+    wd = workcopy("synth_a")
+    _fake_sync(monkeypatch, [])
+    (wd / "expose" / "state.json").unlink()
+    meta = load_json(wd / "metadata.json")
+    service.save_json(wd / "metadata.json", {**meta, "quality": "high"})
+    _paint(wd, "head")
+    painted = _sha_dir(wd / "layers")["head.png"]
+    r = service.resplit_part(wd, "arm_l", quality="high")
+    assert r["status"] in ("ok", "warning"), r
+    assert _sha_dir(wd / "layers")["head.png"] == painted
+
+
 def test_repair_part_touches_only_that_part(workcopy, monkeypatch):
     wd = workcopy("synth_a")
     _fake_sync(monkeypatch, [])

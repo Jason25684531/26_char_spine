@@ -153,6 +153,35 @@ def test_face_left_in_the_back_hair_is_foreign(tmp_path):
     assert [d["from"] for d in found] == ["head"], found
 
 
+def _painted_face():
+    """後髮（z=0）佔滿畫面：淺棕，最上面 4 列是深色髮絲；臉（z=1）x 20～99、y 10～89，膚色上畫一條深色彩繪
+    （x 50～69、y 48～52，與深色髮絲同色）。彩繪離後髮看得見的像素 30 px 以上，最近的後髮像素是淺棕。"""
+    dark, light, skin = (40, 10, 5), (150, 90, 50), (250, 220, 200)
+    hair, face = _box(0, H, 0, W), _box(10, 90, 20, 100)
+    src, parts = _scene([("hair_back", 0, hair, light), ("head", 1, face, skin)])
+    src[_box(0, 4, 0, W)] = (*dark, 255)
+    src[_box(48, 53, 50, 70)] = (*dark, 255)
+    return (src, parts), dark
+
+
+def test_dark_hair_behind_dark_face_paint_is_not_foreign(tmp_path):
+    """後髮補圖在臉後方畫一束深色頭髮（後髮自己就有的顏色），剛好疊在同色的臉部彩繪上：不是複製，不得回報。"""
+    scene, dark = _painted_face()
+    layers = _clean(scene)
+    layers["hair_back"][_box(46, 55, 20, 100)] = (*dark, 255)
+    assert _found(_project(tmp_path, scene, layers), "hair_back") == []
+
+
+def test_face_with_dark_paint_copied_into_the_back_hair_is_still_foreign(tmp_path):
+    """同一張圖，後髮補圖把臉（含與頭髮同色的彩繪）原樣照抄：仍是來自 head 的污染。"""
+    scene, _ = _painted_face()
+    src, parts = scene
+    layers = _clean(scene)
+    face = parts["hair_back"]["hidden"]
+    layers["hair_back"][face] = src[face]
+    assert [d["from"] for d in _found(_project(tmp_path, scene, layers), "hair_back", ("foreign",))] == ["head"]
+
+
 def test_leg_left_in_the_skirt_is_foreign(tmp_path):
     src, parts = SKIRT
     layers = _clean(SKIRT)

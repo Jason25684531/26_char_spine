@@ -23,7 +23,7 @@ from character_to_spine.animation_builder import MOTIONS, duration
 from character_to_spine.deliver import deliver
 from character_to_spine.doctor import doctor, shared_runtime
 from character_to_spine.exposure import SOURCE_LABELS
-from character_to_spine.image_processor import _apply_override, _only_these, composite, prepare
+from character_to_spine.image_processor import _apply_override, _only_these, composite, finished, prepare
 from character_to_spine.quality import check as quality_check
 from character_to_spine.spine_exporter import export
 from character_to_spine.validator import HAPPY_MIN_SECONDS, validate
@@ -635,7 +635,7 @@ def resplit_part(workdir, part, progress=None, cancelled=None, expand=False, qua
     wd = Path(workdir)
 
     def cut():
-        if not (wd / "expose" / "state.json").exists():  # 還沒裁過露出圈：沒有可放回的狀態，照核心的整體拆圖
+        if not finished(wd):
             return prepare(wd, only=part)
         with _only_these(wd, {part}):
             return prepare(wd, only=part)
@@ -1086,7 +1086,9 @@ PART_WORDS = {"head": "頭", "hair": "頭髮", "bang": "瀏海", "face": "臉", 
               "shoe": "鞋子", "hat": "帽子", "tail": "尾巴", "wing": "翅膀", "skirt": "裙子", "coat": "外套",
               "cape": "披風", "weapon": "武器", "staff": "法杖", "shadow": "影子", "card": "卡片", "petals": "花瓣",
               "loose_petals": "飄落的花瓣"}
-_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\)[^\s：；，。（）「」'\"]*")  # shortcut: 路徑含空白時只截到空白前；遇到再改
+_FOLDER = r"[^\\/:\r\n\t：；，。（）「」'\"]+\\"
+_LAST_SEGMENT = r"[^\s：；，。（）「」'\"]*"
+_PATH = re.compile(rf"(?:[A-Za-z]:[\\/]|\\\\)(?:{_FOLDER})*{_LAST_SEGMENT}")
 _EXC = re.compile(r"\b(?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception)\b:?\s*")
 # 主畫面不放的工程資訊：命令列指令、安裝腳本、環境變數（C2S_…）、行程編號、鎖檔、Traceback、原始量測值（=0.1977、t=1.08s）
 _TECH = re.compile(r"(?i:c2s)|\.ps1|PID|\.lock|Traceback|=\s*-?\d*\.\d")

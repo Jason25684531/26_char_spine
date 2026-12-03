@@ -92,6 +92,18 @@ def test_blocked_publish_prints_defects_and_candidates_not_an_error_log(built, m
     assert not (wd / "c2s_error.log").exists()
 
 
+def test_consent_before_run_says_run_first(tmp_path, monkeypatch, capsys):
+    """還沒 c2s run 就 c2s consent：白話告訴使用者先跑 run，不是 unexpected_error。"""
+    monkeypatch.chdir(tmp_path)
+    img = tmp_path / "plain.png"
+    im = Image.new("RGBA", (40, 60), (0, 0, 0, 0))
+    im.paste((200, 0, 0, 255), (10, 10, 30, 50))
+    im.save(img)
+    assert cli.main(["consent", str(img), "-w", str(tmp_path / "w")]) == 1
+    err = json.loads(capsys.readouterr().err)
+    assert err["status"] == "error" and "c2s run" in err["message"], err
+
+
 def test_skill_copies_identical():
     """正本在 skills/（進版控）；.claude/ 與 .codex/ 的複本不進版控，存在時必須與正本一致。"""
     canonical = (ROOT / "skills/character-to-spine/SKILL.md").read_text(encoding="utf-8")
