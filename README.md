@@ -151,6 +151,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Skills\character-to-spine\in
 
 Agent 會看圖寫部件清單、執行 `c2s`、檢查輸出，最後回報結論、待優化項目與檔案位置。
 
+- 請從 repo 外的資料夾啟動 Agent。Skill 發現自己在這個原始碼 repo 裡就會停止，因為 Agent 讀到的程式碼會上傳到它的雲端。
+- 道具與後方頭髮本機補不好時，Skill 一律用 Codex 產圖補（見下方「Codex 產圖補一個部件」），不再逐次詢問。其他部件不產圖。
+
 | `install.ps1` 選項 | 作用 |
 |---|---|
 | 不加選項 | 安裝或更新 Skill。更新前先備份舊版 |
@@ -202,13 +205,15 @@ c2s run hero.png --resume --viewer              # 新角色：Idle 與 Happy，�
 
 ### Codex 產圖補一個部件
 
-要先用 `c2s consent <圖片>` 記錄你同意。三步都只處理一個部件：
+要先用 `c2s consent <圖片>` 記錄你同意。這條指令要等第一次 `c2s run` 建好工作目錄之後才能執行。三步都只處理一個部件：
 
 | 步驟 | 指令 | 做什麼 |
 |---|---|---|
 | 1 | `c2s imagegen prepare <工作目錄> --part hair_back` | 在使用者資料目錄建一個隔離資料夾，只放 `input.png` 與 `prompt.txt` |
 | 2 | 在 Codex 裡用內建 `image_gen` 照 `prompt.txt` 產圖，或執行 `c2s imagegen run <代號>` | 產生補好的圖。`run` 給沒有內建產圖的 Agent 用，它在隔離資料夾以唯讀沙箱呼叫 `codex exec`，需要已安裝並登入的 Codex CLI |
 | 3 | `c2s imagegen apply <工作目錄> --part hair_back --image <產出的圖>` | 本機對位、配色，只把產圖放進要補的地方。接著走 `c2s prepare --replace` 的發布關卡 |
+
+用 Skill 時一律產圖：所有角色的道具與後方頭髮，本機補不好、或純度檢查找到混進別的部件（`foreign`）或補超出範圍（`overfill`）時，Agent 照上面三步做，每個部件最多 3 次。手臂、身體、頭、腿、裙子不產圖，照常列人工補畫。
 
 ### 全部子指令
 
@@ -257,7 +262,7 @@ c2s run hero.png --resume --viewer              # 新角色：Idle 與 Happy，�
 |---|---|
 | 拆圖、補圖、骨架、動畫、See-through、MI-GAN | 只在本機 |
 | APP 或 Skill 分析新圖、寫部件清單 | 你同意後，交給本機已登入的 Claude Code 或 Codex，由它們送到各自的雲端。不同意就不送，你可以自己寫 `<圖名>.parts.json` |
-| Codex 產圖補畫 | 你同意後（`c2s consent`），只送單一部件的標記圖，見下圖 |
+| Codex 產圖補畫 | 你同意後（`c2s consent`），只送單一部件的標記圖，見下圖。用 Skill 時，道具與後方頭髮一律產圖 |
 
 ```mermaid
 flowchart LR
@@ -301,7 +306,7 @@ v1.5.2 是 PoC，不是上市產品。各項驗收結果記在 `docs/acceptance/
 |---|---|---|
 | 獨立部件的美術品質 | 七個重點角色的獨立部件目視審查都沒有全面通過。最終輪只有 4 個 Codex 產圖的部件留在正式版，審查者判為比上一版好，單獨看仍不合格 | 複雜遮擋區照 `repair_tasks.md` 人工補畫，再用 `c2s prepare --replace` 換上 |
 | High Quality 的自動補圖 | 只套用到剛體道具與後方背層 | 人體部件的缺口先人工補畫 |
-| 純度檢查的誤判 | 顏色很接近的相鄰部件（例如近黑的臉部彩繪與深色頭髮）可能被判成同一個部件 | 先逐像素查證，再決定是否改圖 |
+| 純度檢查的誤判 | 深色頭髮補在深色臉部彩繪後方的誤判已修（改看部件自己的材質）；其他顏色很接近的相鄰部件仍可能被判成同一個部件 | 先逐像素查證，再決定是否改圖 |
 | Walk | 原圖是跳在半空中的姿勢時，Walk 會變成原地小跳步。四個角色兩腳落地高度不一致 | 換站姿的原圖，或只用 Idle、Happy |
 | 自然語言入口 | Claude Code 6 個案例通過 6 個。Codex 4 個有效案例通過 3 個，失敗的「還原後匯出」是產品缺陷，這一輪已修，修正後沒有重測 | 在新版 Skill 上重測 Codex 的還原後匯出、換部件、生成新角色 |
 | 效能 | 在記憶體壓力下量，多項沒有達到目標。例如幅度沒算過的更新 43 到 47 秒，目標約 15 秒 | 在乾淨機器上重量 |
