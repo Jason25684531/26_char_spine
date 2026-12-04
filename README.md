@@ -11,7 +11,7 @@
 | 入口 | 桌面 APP、Claude Code 與 Codex 的 Skill、`c2s` 指令列 |
 | 動畫 | Idle 一律包含，可加 Happy、Walk、Shake |
 | 輸出格式 | Spine 3.8.99 JSON 與 Atlas。不產生原生 `.spine` 專案 |
-| 雲端 | 預設全部在本機處理。只有你同意後，圖片才會交給 AI 服務 |
+| 雲端 | 預設在本機處理。分析新圖要你同意才送 AI 服務；用 Skill 時，道具與後方頭髮補不好會上傳單一部件標記圖給 Codex 產圖，上傳前會告知，說不要就不送 |
 
 ## 目錄
 
@@ -41,7 +41,7 @@
 
 ![後髮修復前後對比：原圖裁切、上一版交付、這一版](docs/assets/readme/repair_hair_back_before_after.png)
 
-兩位獨立審查者都判這一版的後髮比上一版好，但單獨看仍不合格。這張圖說明工具能補到哪裡，不代表美術可以直接使用。
+兩位獨立審查者都判這一版的後髮比上一版好，但單獨看仍待優化。這張圖說明工具能補到哪裡，不代表美術可以直接使用。
 
 這張後髮是 2026-12-02 驗證輪產生的，當時還沒有 `c2s imagegen`。它有 50 個像素被純度檢查標記，所以是逐像素補丁放進正式版，沒有經過發布關卡。用新的 `c2s imagegen` 重做同一個部件時，發布關卡因為臉上 694 個像素疑似混入而擋下，正式版不變。這兩件事記在 `docs/acceptance/v1.5.2/closure/CLOSURE.md` 與 `docs/acceptance/v1.5.2/imagegen_flow/`。
 
@@ -152,7 +152,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Skills\character-to-spine\in
 Agent 會看圖寫部件清單、執行 `c2s`、檢查輸出，最後回報結論、待優化項目與檔案位置。
 
 - 請從 repo 外的資料夾啟動 Agent。Skill 發現自己在這個原始碼 repo 裡就會停止，因為 Agent 讀到的程式碼會上傳到它的雲端。
-- 道具與後方頭髮本機補不好時，Skill 一律用 Codex 產圖補（見下方「Codex 產圖補一個部件」），不再逐次詢問。其他部件不產圖。
+- 道具與後方頭髮本機補不好時，Skill 一律用 Codex 產圖補（見下方「Codex 產圖補一個部件」），不再逐次詢問。上傳前 Agent 會先說明是哪幾個部件；你說不要上傳，它就跳過這一步。其他部件不產圖。
 
 | `install.ps1` 選項 | 作用 |
 |---|---|
@@ -262,7 +262,7 @@ c2s run hero.png --resume --viewer              # 新角色：Idle 與 Happy，�
 |---|---|
 | 拆圖、補圖、骨架、動畫、See-through、MI-GAN | 只在本機 |
 | APP 或 Skill 分析新圖、寫部件清單 | 你同意後，交給本機已登入的 Claude Code 或 Codex，由它們送到各自的雲端。不同意就不送，你可以自己寫 `<圖名>.parts.json` |
-| Codex 產圖補畫 | 你同意後（`c2s consent`），只送單一部件的標記圖，見下圖。用 Skill 時，道具與後方頭髮一律產圖 |
+| Codex 產圖補畫 | 你同意後（`c2s consent`），只送單一部件的標記圖，見下圖。用 Skill 時，道具與後方頭髮一律產圖，上傳前告知，說不要就不送 |
 
 ```mermaid
 flowchart LR
@@ -304,7 +304,7 @@ v1.5.2 是 PoC，不是上市產品。各項驗收結果記在 `docs/acceptance/
 
 | 項目 | 現況 | 建議 |
 |---|---|---|
-| 獨立部件的美術品質 | 七個重點角色的獨立部件目視審查都沒有全面通過。最終輪只有 4 個 Codex 產圖的部件留在正式版，審查者判為比上一版好，單獨看仍不合格 | 複雜遮擋區照 `repair_tasks.md` 人工補畫，再用 `c2s prepare --replace` 換上 |
+| 獨立部件的美術品質 | 七個重點角色的獨立部件目視審查都沒有全面通過。最終輪只有 4 個 Codex 產圖的部件留在正式版，審查者判為比上一版好，單獨看仍待優化 | 複雜遮擋區照 `repair_tasks.md` 人工補畫，再用 `c2s prepare --replace` 換上 |
 | High Quality 的自動補圖 | 只套用到剛體道具與後方背層 | 人體部件的缺口先人工補畫 |
 | 純度檢查的誤判 | 深色頭髮補在深色臉部彩繪後方的誤判已修（改看部件自己的材質）；其他顏色很接近的相鄰部件仍可能被判成同一個部件 | 先逐像素查證，再決定是否改圖 |
 | Walk | 原圖是跳在半空中的姿勢時，Walk 會變成原地小跳步。四個角色兩腳落地高度不一致 | 換站姿的原圖，或只用 Idle、Happy |
@@ -380,7 +380,7 @@ uv venv .venv --python 3.12
 ```
 
 - 跑 APP 的測試前，設定 `QT_QPA_PLATFORM=offscreen`。
-- Release commit 4c63ecb 的整輪回歸是 1071 passed、0 failed、1 skipped。
+- 最近一次整輪回歸（2026-12-03，程式 commit e203671）是 1,105 passed、0 failed、1 skipped，共 76 個測試檔。
 
 建置與交付：
 

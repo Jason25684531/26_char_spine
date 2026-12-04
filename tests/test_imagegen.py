@@ -164,6 +164,20 @@ def test_fuse_puts_generated_pixels_only_into_fill(proj):
     assert stats["offset"] == [0, 0] and stats["filled_px"] > 0
 
 
+def test_fuse_aligns_when_source_is_slightly_translucent(proj):
+    """有些原圖整張 alpha 只有 251 左右（04_jester 的中位數是 251）：看得見的像素仍然要能拿來對位。"""
+    part = _hidden_part(proj)
+    out = imagegen.prepare(proj, part)
+    src = np.array(Image.open(proj / "source_rgba.png").convert("RGBA"))
+    src[..., 3] = np.minimum(src[..., 3], 251)
+    Image.fromarray(src).save(proj / "source_rgba.png")
+    sent = np.array(Image.open(Path(out["folder"]) / "input.png").convert("RGB"))
+    gen = sent.copy()
+    gen[(sent == (255, 0, 255)).all(-1)] = (200, 40, 40)
+    _, stats = imagegen.fuse(proj, part, Image.fromarray(gen))
+    assert stats["offset"] == [0, 0] and stats["filled_px"] > 0
+
+
 def test_fuse_keeps_source_background_inside_fill_transparent(proj):
     """補圖範圍裡原圖就透空的縫（捲髮之間看得到的背景）不是被擋住的內容：融合後維持透明。"""
     part = _hidden_part(proj)

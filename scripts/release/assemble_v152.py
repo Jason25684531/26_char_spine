@@ -252,7 +252,7 @@ def assemble(commit, characters, audit=None):
     app_in_poc = not problems and app.is_dir()
     if app_in_poc:
         for sub in ("APP", "Skills"):
-            shutil.move(str(app / sub), str(poc / sub))
+            rename(app / sub, poc / sub)
         shutil.rmtree(app)
     elif app.is_dir():
         (app / "LIMITATIONS.md").write_text("# 內部建置的限制\n\n這份 APP 沒有通過 PoC 的前置檢查，只供內部使用，不得對外提供：\n\n"

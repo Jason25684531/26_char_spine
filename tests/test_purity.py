@@ -153,6 +153,18 @@ def test_face_left_in_the_back_hair_is_foreign(tmp_path):
     assert [d["from"] for d in found] == ["head"], found
 
 
+def test_face_copied_into_the_back_hair_is_foreign_when_ownership_takes_a_skin_edge(tmp_path):
+    """歸屬圖沿臉的左緣多給後髮 1 px 膚色：那條邊不能讓膚色變成後髮的材質，照抄整張臉仍是 foreign←head。"""
+    src, parts = HAIR
+    layers = _clean(HAIR)
+    face = parts["hair_back"]["hidden"]
+    layers["hair_back"][face] = src[face]
+    strip = _box(20, 60, 30, 31)
+    vis = {"hair_back": parts["hair_back"]["vis"] | strip, "head": parts["head"]["vis"] & ~strip}
+    found = _found(_project(tmp_path, HAIR, layers, vis=vis), "hair_back", ("foreign",))
+    assert [d["from"] for d in found] == ["head"], found
+
+
 def _painted_face():
     """後髮（z=0）佔滿畫面：淺棕，最上面 4 列是深色髮絲；臉（z=1）x 20～99、y 10～89，膚色上畫一條深色彩繪
     （x 50～69、y 48～52，與深色髮絲同色）。彩繪離後髮看得見的像素 30 px 以上，最近的後髮像素是淺棕。"""

@@ -344,6 +344,12 @@ def test_plain_shortens_windows_path_with_spaces_and_keeps_following_text():
     assert shown == "交付資料夾：deliver 已建立，另見 x.json 與 b.png"
 
 
+def test_plain_path_shortening_keeps_text_between_paths():
+    assert service.plain("已從 C:\\a\\b.png 複製到 \\\\nas\\share\\c.png") == "已從 b.png 複製到 c.png"
+    assert service.plain("找不到 C:\\proj\\parts.json (詳見 logs\\run.txt)") == "找不到 parts.json (詳見 logs\\run.txt)"
+    assert service.plain("Failed to write C:\\out\\a.png, see logs\\err.txt") == "Failed to write a.png, see logs\\err.txt"
+
+
 def test_check_explanations_name_part_problem_and_action():
     checks = [{"name": "layer_cleanliness", "status": "FAIL", "detail": "arm_l: 零碎小島 12"},
               {"name": "animations", "status": "FAIL", "detail": "happy 長度 1.2 秒，不足 2.0 秒"},

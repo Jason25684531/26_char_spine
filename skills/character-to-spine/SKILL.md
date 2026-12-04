@@ -47,8 +47,8 @@ python '<SKILL_DIR>/scripts/c2s.py' <子命令> [參數]
 
 ## 規則
 
-- **開始前先看目前資料夾**：往上層找得到 `.git`、而且有 `src/character_to_spine` 時，這是本產品的原始碼 repo，停止，請使用者改從專案外的資料夾啟動你。不要讀、搜尋或列出 `src/`、`scripts/`、`tests/` 裡的程式碼：你讀到的內容會上傳到雲端。查原因只看 c2s 的輸出與報告。
-- 使用者已全面授權：所有角色的「道具、後方頭髮」部件本機補不好時，一律交給 Codex 內建 `image_gen` 補（流程第 4 步），不必再問。其他處理都在本機。原圖不可修改。交給雲端的只能是 `c2s imagegen prepare` 在隔離資料夾做的那一張單一部件標記圖與它的提示詞，不給專案、原始碼或其他圖。
+- **開始前先看目前資料夾**：目前資料夾或它的上層有 `src/character_to_spine` 時（不論有沒有 `.git`），這是本產品的原始碼，停止，請使用者改從專案外的資料夾啟動你。目前資料夾底下有這份原始碼時，也不要進去讀或搜尋。不要讀、搜尋或列出 `src/`、`scripts/`、`tests/` 裡的程式碼：你讀到的內容會上傳到雲端。查原因只看 c2s 的輸出與報告。
+- 使用者已全面授權：所有角色的「道具、後方頭髮」部件本機補不好時，一律交給 Codex 內建 `image_gen` 補（流程第 4 步），不必再問。開始第 4 步前先用一句話告訴使用者：哪幾個部件的標記圖會上傳到 Codex（雲端）。使用者說不要上傳、不要用雲端時，跳過第 4 步，不執行 `c2s consent`，這些部件照常列人工補畫。其他處理都在本機。原圖不可修改。交給雲端的只能是 `c2s imagegen prepare` 在隔離資料夾做的那一張單一部件標記圖與它的提示詞，不給專案、原始碼或其他圖。
 - APP（Character-to-Spine Assistant）的「局部補圖、重新補圖、版本還原、人工替換」尚未開放（按鈕是灰色的）。使用者要這些功能時，改用上表的 c2s 指令替他完成，不要叫他去 APP 按。
 - 永久素材放在圖片旁：`<圖名>.parts.json`、遮罩、人工修補圖 `<圖名>.overrides/`。`output/<圖名>/` 只放可重建的產物。
 - 狀態以 `validation_report.json` 的每一項（PASS／FAIL／BLOCKED／NOT_TESTED）為準，不要看結束碼就說成功。`BLOCKED`、`NOT_TESTED` 不是完成。給使用者看時照「回報格式」的用語對照換成白話。
@@ -64,7 +64,7 @@ python '<SKILL_DIR>/scripts/c2s.py' <子命令> [參數]
 1. **分析**：`c2s run <圖片> --resume --viewer`。沒有 parts.json 時結束碼 2，工作目錄有 `grid_overlay.png`（原圖加上每 50px 一條、標了座標的格線）。
 2. **寫 parts.json**：先讀 `references/parts-format.md`，再開 `grid_overlay.png` 看圖，寫出圖片旁的 `<圖名>.parts.json`。超出支援範圍時照該文件宣告 `unsupported`。
 3. **跑完整流程**：同一條 `c2s run <圖片> --resume --viewer`（預設 Idle 與 Happy；加動作用 `--motion happy,walk` 或 `--motion happy,shake`，半身角色的 Walk、Shake 會回報 `not_applicable`）。被中斷時用同一條指令接續。完成後 Viewer 顯示角色（結果的 `steps.viewer`），交付資料夾在結果的 `deliver.path`。
-4. **Codex 產圖（一律做）**：先 `c2s consent <圖片>`（使用者已全面授權；要等第 3 步建好工作目錄才能執行）。再挑出 role 是 `prop`（剛體道具）、或 role 是 `hair` 而且 `z` 比所有 head／body 都小（後方頭髮）的部件，只要它在 `missing_parts.json` 的 `needs_manual` 裡，或 `validation_report.json` 的 `layer_purity` 寫了它的 `foreign`／`overfill`（本機補過但混進別的部件），就逐一處理：`c2s imagegen prepare` → 產圖 → `c2s imagegen apply`（上方「日常操作」那一段；每個部件最多 3 次）。手臂、身體、頭、腿、裙子等其他部件不產圖，實測產圖會變差，照常列人工補畫。被關卡擋下、額度用完、沒有 Codex CLI 時照實列為待優化，接著做下一步，不要停住。
+4. **Codex 產圖（一律做）**：先 `c2s consent <圖片>`（使用者已全面授權；要等第 3 步建好工作目錄才能執行）。再挑出 role 是 `prop`（剛體道具）、或 role 是 `hair` 而且 `z` 比所有 head／body 都小（後方頭髮）的部件，只要它在 `missing_parts.json` 的 `needs_manual` 裡，或 `validation_report.json` 的 `layer_purity` 寫了它的 `foreign`／`overfill`／`review`（本機補過但混進、或疑似混進別的部件），就逐一處理：`c2s imagegen prepare` → 產圖 → `c2s imagegen apply`（上方「日常操作」那一段；每個部件最多 3 次）。手臂、身體、頭、腿、裙子等其他部件不產圖，實測產圖會變差，照常列人工補畫。被關卡擋下、額度用完、沒有 Codex CLI 時照實列為待優化，接著做下一步，不要停住。
 5. **檢查切圖**：開 `layer_preview.png`（原圖、圖層重組、部件外框與 pivot）。洋紅＝不屬於任何部件、已收進 `fx` 圖層的像素：散落特效是正確的；角色身上一整塊洋紅（漏畫的頭髮、尾巴、手）就照 `missing_parts.json` 的 `unassigned_regions` 擴大最近的部件或新增部件。邊界切錯、pivot 不在關節、前後順序不對：改 parts.json 後重跑。
 6. **檢查骨架與動畫**：開 `report/visual_check.png`，對照 `c2s check` 的結果與 `quality/quality_report.json` 的 `unresolved`：
    - 關節：肩、脖子、髖部轉動時，肢體沒有繞著手肘、手腕或部件中央轉。

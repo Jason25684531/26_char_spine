@@ -6,7 +6,7 @@
 
 實測：送整張角色會被整個重畫；**只送單一部件、要補的地方塗洋紅**，產完交給本機對位，效果最好。
 
-1. **同意紀錄**：使用者已全面授權，不必再問，直接執行 `c2s consent <圖片>`（要等 `c2s run` 建好工作目錄）。部件只限 role 是 `prop`、或 role 是 `hair` 而且 `z` 比所有 head／body 都小的，而且在 `needs_manual` 裡、或 `validation_report.json` 的 `layer_purity` 有它的 `foreign`／`overfill`；其他部件不產圖。
+1. **同意紀錄**：使用者已全面授權，不必再問，直接執行 `c2s consent <圖片>`（要等 `c2s run` 建好工作目錄）。部件只限 role 是 `prop`、或 role 是 `hair` 而且 `z` 比所有 head／body 都小的，而且在 `needs_manual` 裡、或 `validation_report.json` 的 `layer_purity` 有它的 `foreign`／`overfill`／`review`；其他部件不產圖。使用者說不要上傳時整段跳過，不執行 `c2s consent`。
 2. **準備**：`c2s imagegen prepare <工作目錄> --part <部件>`。它在使用者資料目錄的隔離資料夾（`%LOCALAPPDATA%\character-to-spine\imagegen\<代號>\`）放 `input.png`（只有這個部件看得見的像素、白底、要補的地方洋紅）與 `prompt.txt`，資料夾裡只有這兩個檔；對位資料留在 `<工作目錄>/imagegen/`。輸出的 `next` 寫好接下來兩條路的指令。
 3. **產圖**（只送這一張，不送專案、原始碼或其他圖；一次只產一張）：
    - **Codex**（你的工具清單有內建 `image_gen`）：用 `view_image` 開 `input.png`，照 `prompt.txt` 以它為編輯目標呼叫 `image_gen` 一次。不要讀、列出或上傳隔離資料夾以外的檔案。產出的圖在 `$CODEX_HOME/generated_images/<本工作階段>/`（沒設 `CODEX_HOME` 時是使用者家目錄的 `.codex`），取這次產出的那一張。
@@ -17,7 +17,7 @@
 
 ## 流程（舊：整張或局部標記圖，有內建 image_gen 時）
 
-優先用上一節。這一節只在 `c2s run` 輸出 `needs_generation` 時用，而且只用在本機方法補不好的部件：v1.4.1 起 `c2s run` 先依序試完本機來源（See-through 圈內、成對鏡射、本機補圖模型），都沒通過、而且已有許可、次數還沒用完的部件列在輸出的 `needs_generation`（部件與 `gen_inputs/<部件>.png`）與 `repair_tasks.md`；沒有許可時看 `missing_parts.json` 的 `needs_manual`。`c2s run` 之後，`gen_inputs/<部件>.png` 標成洋紅的只有動畫會露出的那一圈，生成工具只需要補那一圈；匯入時也只判定那一圈。只有你的工具清單裡真的有內建 `image_gen` 時才做；沒有（例如在 Claude Code）就改用上一節的 `c2s imagegen run`，Codex CLI 也沒有時照 SKILL.md 的流程回報人工補畫清單。不要改用 API Key、付費 API 或其他模型，也不要叫使用者選模型。
+優先用上一節。**這一節會把整張原圖或局部圖交給雲端，不在全面授權的範圍內**：先問使用者，對這張圖得到同意才做；沒有同意就把這些部件列人工補畫。這一節只在 `c2s run` 輸出 `needs_generation` 時用，而且只用在本機方法補不好的部件：v1.4.1 起 `c2s run` 先依序試完本機來源（See-through 圈內、成對鏡射、本機補圖模型），都沒通過、而且已有許可、次數還沒用完的部件列在輸出的 `needs_generation`（部件與 `gen_inputs/<部件>.png`）與 `repair_tasks.md`；沒有許可時看 `missing_parts.json` 的 `needs_manual`。`c2s run` 之後，`gen_inputs/<部件>.png` 標成洋紅的只有動畫會露出的那一圈，生成工具只需要補那一圈；匯入時也只判定那一圈。只有你的工具清單裡真的有內建 `image_gen` 時才做；沒有（例如在 Claude Code）就改用上一節的 `c2s imagegen run`，Codex CLI 也沒有時照 SKILL.md 的流程回報人工補畫清單。不要改用 API Key、付費 API 或其他模型，也不要叫使用者選模型。
 
 每個部件都照這個循環做：**觀察 → 診斷 → 換策略 → 生成 → 驗證 → 撤回或採用**。次數由 c2s 記在 `provenance.json`，中斷也算一次，不會因為重開對話而歸零。
 

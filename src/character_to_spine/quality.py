@@ -609,7 +609,9 @@ def purity(workdir, parts=None, quality=None):
             nearest, mean, known = _own_colours(s, mine_vis)
             near = lambda c: np.abs(s[..., :3] - c).max(axis=2) < PURITY_CONTRAST
             same &= ~(near(nearest) | (known & near(mean)))
-            if (pal := material.palette(s[..., :3], mine_vis)) is not None:
+            # 材質只取內縮 PURITY_EDGE px 的樣本：歸屬圖沿邊多收的鄰居顏色不算自己的材質
+            inner = cv2.erode(mine_vis.astype(np.uint8), np.ones((2 * PURITY_EDGE + 1,) * 2, np.uint8)) > 0
+            if (pal := material.palette(s[..., :3], inner)) is not None:
                 same = material.foreign(s[..., :3], same, pal)
         other = (own >= 0) & (own != i)
         hidden = (m > 0) if (m := _png(wd / "masks" / f"{n}.repair.png")) is not None else np.zeros(shape, bool)

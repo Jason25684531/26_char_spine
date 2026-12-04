@@ -24,7 +24,7 @@
 
 1. `c2s doctor`：Java／Skeleton Viewer 為 BLOCKED 時先執行 `install.ps1 -Viewer`（見 `references/viewer.md`）。
 2. `c2s run hero.png --resume --viewer`。第一次結束碼 2：照 SKILL.md 第 2 步寫 `hero.parts.json`，再跑同一條指令。
-3. 看結果的 `steps.viewer.status` 與 `deliver.path`，照 SKILL.md 第 4～8 步檢查、獨立驗收、回報。
+3. 看結果的 `steps.viewer.status` 與 `deliver.path`，照 SKILL.md 第 4～9 步產圖、檢查、獨立驗收、回報。
 
 ## (b) 一次調整多個動畫參數後同步
 
@@ -58,10 +58,10 @@
 
 1. `c2s check`：唯讀，不改任何檔案。看 `status` 與每一項問題（部件、動畫、時間）。
 2. 對照 `validation_report.json` 的 `seams`（白縫）、`exposure_scope`／`needs_manual`（破洞）、`layer_cleanliness`，並親眼看 `report/visual_check.png`、`preview/*.gif` 與 Viewer 畫面。
-3. 能自行修的照 SKILL.md 第 5～6 步改 parts.json（`z`、相鄰部件重疊、pivot），然後 `c2s run hero.png --resume --regenerate --viewer`，或用 (c) 換掉單一部件；不能自行修的列入人工清單。每一次嘗試都經過嘗試紀錄（存在工作目錄，中斷後 `c2s repair-log list` 接續；`list` 唯讀，每筆標出 `format`（`c2s`＝`repair-log add` 寫的、`art_notes`＝美術回修腳本寫的），有認不得的紀錄時列出檔案與第幾筆、結束碼 1，`add` 也不會接在認不得的檔案後面）：
+3. 能自行修的照 SKILL.md 第 6～7 步改 parts.json（`z`、相鄰部件重疊、pivot），然後 `c2s run hero.png --resume --regenerate --viewer`，或用 (c) 換掉單一部件；不能自行修的列入人工清單。每一次嘗試都經過嘗試紀錄（存在工作目錄，中斷後 `c2s repair-log list` 接續；`list` 唯讀，每筆標出 `format`（`c2s`＝`repair-log add` 寫的、`art_notes`＝美術回修腳本寫的），有認不得的紀錄時列出檔案與第幾筆、結束碼 1，`add` 也不會接在認不得的檔案後面）：
    - 試之前：`c2s repair-log allowed --key arm_l:mask --strategy parts_polygon --input <改過的 parts.json 的 SHA-256>`。`allowed` 是 false 就不要試，照 `reason` 換方法或停下（同方法同輸入失敗過、次數或時間用完；預算可用 `--max-attempts`、`--max-seconds` 調）。
    - 試之後：`c2s repair-log add`（同樣三項，加 `--before`／`--after` 前後 `c2s check` 的問題數、`--seconds`、`--changes` 改了什麼、`--new-issue` 新出現的問題，有採用再加 `--adopted`）。沒採用就把檔案改回去；預算用完時採用 `best` 那一版並把問題列入人工清單。
-4. 再 `c2s check` 確認，再照 SKILL.md 第 7 步獨立驗收。回報每段動畫的狀態與無法自行解決的項目。
+4. 再 `c2s check` 確認，再照 SKILL.md 第 8 步獨立驗收。回報每段動畫的狀態與無法自行解決的項目。
 
 ## (e) 還原到上一版
 
@@ -79,4 +79,4 @@
 
 目的地不是空資料夾、也不是上一次的交付資料夾時會拒絕，請換一個。再交付到同一個資料夾時只換掉上一次交付放的檔案；美術自己放進去的（例如存在裡面的 .spine 專案）不動，結果的 `kept` 會列出來，照實告訴使用者。
 
-修改後同樣照 SKILL.md 第 7～8 步彙整、獨立驗收再回報；Viewer 開著時最後一定 `c2s viewer sync`。
+修改後同樣照 SKILL.md 第 8～9 步彙整、獨立驗收再回報；Viewer 開著時最後一定 `c2s viewer sync`。

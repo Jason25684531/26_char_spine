@@ -1086,8 +1086,9 @@ PART_WORDS = {"head": "頭", "hair": "頭髮", "bang": "瀏海", "face": "臉", 
               "shoe": "鞋子", "hat": "帽子", "tail": "尾巴", "wing": "翅膀", "skirt": "裙子", "coat": "外套",
               "cape": "披風", "weapon": "武器", "staff": "法杖", "shadow": "影子", "card": "卡片", "petals": "花瓣",
               "loose_petals": "飄落的花瓣"}
-_FOLDER = r"[^\\/:\r\n\t：；，。（）「」'\"]+\\"
-_LAST_SEGMENT = r"[^\s：；，。（）「」'\"]*"
+# shortcut: 資料夾段可含空白，所以「C:\a\b.png 中文句子 logs\x.txt」仍會連中間句子一起縮掉，訊息常出現這種寫法時改成依已知路徑比對
+_FOLDER = r"[^\s\\/:\r\n\t：；，。（）「」'\",()](?:[^\\/:\r\n\t：；，。（）「」'\",()]*[^\s\\/:\r\n\t：；，。（）「」'\",()])?\\"
+_LAST_SEGMENT = r"[^\s：；，。（）「」'\",()]*"
 _PATH = re.compile(rf"(?:[A-Za-z]:[\\/]|\\\\)(?:{_FOLDER})*{_LAST_SEGMENT}")
 _EXC = re.compile(r"\b(?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception)\b:?\s*")
 # 主畫面不放的工程資訊：命令列指令、安裝腳本、環境變數（C2S_…）、行程編號、鎖檔、Traceback、原始量測值（=0.1977、t=1.08s）

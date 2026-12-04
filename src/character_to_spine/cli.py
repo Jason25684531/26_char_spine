@@ -25,7 +25,7 @@ from .workdir_snapshot import restore_on_error
 QUALITIES = ("standard", "high")  # 設計 D8
 READ_ONLY = {"check"}  # 不取專案鎖：別的工作進行中也能檢查。validate 會寫 validation_report.json，要取鎖
 READ_ONLY_ACTIONS = {("viewer", "validate"), ("repair-log", "list"), ("repair-log", "allowed"), ("mesh", "status")}
-REPORT_HINT = ("照 SKILL.md 第 4～7 步檢查 layer_preview.png、report/visual_check.png 後回報；"
+REPORT_HINT = ("照 SKILL.md 第 5～8 步檢查 layer_preview.png、report/visual_check.png 後回報；"
                "回報整份使用使用者提問的語言（中文提問就用中文），檔名與部件名稱是英文也一樣。")
 
 

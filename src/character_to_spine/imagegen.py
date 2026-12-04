@@ -156,7 +156,8 @@ def fuse(workdir, part, generated):
     fill &= ~source_transparent
     base = _layer_canvas(wd, part)
     gen = np.array(generated.convert("RGB").resize((x1 - x0, y1 - y0), Image.LANCZOS)).astype(np.float32)
-    v = cv2.erode((vis[y0:y1, x0:x1] & (src[y0:y1, x0:x1, 3] == 255)).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    # 250：和 cleanliness 的半透明邊緣同一條線。有些原圖整張 alpha 只有 251 左右，要求 255 會沒有像素可對位
+    v = cv2.erode((vis[y0:y1, x0:x1] & (src[y0:y1, x0:x1, 3] >= 250)).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
     if v.sum() < 20:
         raise C2SError(f"{part} 看得見的像素太少，無法對位")
     ref = src[y0:y1, x0:x1, :3].astype(np.float32)
