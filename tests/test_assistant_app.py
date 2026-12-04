@@ -829,6 +829,17 @@ def test_replace_part_without_affected_key_does_not_ask(win, monkeypatch):
     assert wait(lambda: win.job is None)
 
 
+def test_open_folder_shows_deliver_folder_when_it_exists(win, monkeypatch, tmp_path):
+    # 使用者只需要交付內容：有 deliver/ 就開它，工作目錄的中間檔不擺在眼前；還沒交付過才開專案資料夾
+    opened = []
+    monkeypatch.setattr(app.QtGui.QDesktopServices, "openUrl", lambda url: opened.append(Path(url.toLocalFile())) or True)
+    win.workdir = str(tmp_path)
+    win.btnFolder.click()
+    (tmp_path / "deliver").mkdir()
+    win.btnFolder.click()
+    assert opened == [tmp_path, tmp_path / "deliver"]
+
+
 def test_export_shows_folder_and_offers_to_open_it(win, monkeypatch, tmp_path):
     monkeypatch.setattr(QtWidgets.QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(tmp_path)))
     monkeypatch.setattr(service, "export_assets", lambda wd, dest: {"status": "ok", "message": "已匯出", "path": str(tmp_path / "project"),

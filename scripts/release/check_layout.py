@@ -118,6 +118,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
     problems = check(ap.parse_args().root)
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # cp950 主控台印不出部分資料夾名稱
     for title, found in problems.items():
         print(f"{title}：")
         for item in found:

@@ -246,18 +246,26 @@ def contact_limits(rig, motion):
             n = parent[n]
             yield n
     limits = {}
+
+    def limit(bone, r):
+        make = template.get(_template_role(rig, bone, template), {}).get("rotate")
+        peak = math.radians(max(abs(v) for _, v in make(1, 1, h))) if make else 0
+        if peak and r:
+            limits[bone] = min(limits.get(bone, 1.0), CONTACT_TOL * h / (peak * r))
+
     for c in rig.get("contacts", []):
         # 一方是另一方的祖先時（道具帶著抱它的手、手拿著道具），祖先的旋轉連同子骨頭一起帶動、不影響接觸，
         # 只限制子骨頭自己的旋轉。不再為了接觸縮小祖先的動作（「過度縮小動作」）
         pair = (c["a"], c["b"])
         for bone in [b for b in pair if not any(b in ancestors(o) for o in pair if o != b)]:
-            make = template.get(_template_role(rig, bone, template), {}).get("rotate")
-            if not make:
-                continue
-            peak = math.radians(max(abs(v) for _, v in make(1, 1, h)))
-            r = math.hypot(world[bone][0] - c["point"][0], world[bone][1] - c["point"][1])
-            if peak and r:
-                limits[bone] = min(limits.get(bone, 1.0), CONTACT_TOL * h / (peak * r))
+            # point 是重疊區的重心：關節在重疊區裡時重心距離近 0，但重疊區的遠端（手）仍會移動，
+            # 所以加上與重疊區同面積的圓半徑（人.png 右手：4px → 52px，否則撥弦照模板甩 135°）
+            limit(bone, math.hypot(world[bone][0] - c["point"][0], world[bone][1] - c["point"][1])
+                  + math.sqrt(c.get("area", 0) / math.pi))
+    for arm, prop in ((b, parent[b]) for b, role in rig["roles"].items() if role == "arm"):
+        if rig["roles"].get(prop) == "prop" and arm in world and prop in world:
+            # 抱樂器的手掛在樂器下：樂器自己轉動會把肩膀（手臂關節）拖離身體，肩膀也是接觸點
+            limit(prop, math.hypot(world[arm][0] - world[prop][0], world[arm][1] - world[prop][1]))
     return limits
 
 

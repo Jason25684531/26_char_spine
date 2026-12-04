@@ -62,21 +62,9 @@ def happy_stats(character_json, anim="happy"):
     return round(float(peak), 3), round(float(length), 4)
 
 
-def published_consistent(wd):
-    """viewer_state 記的每個發佈檔都存在且雜湊相符，且 JSON／Atlas／至少一張貼圖頁都在。"""
-    spine = Path(wd) / "spine"
-    files = json.loads((spine / "viewer_state.json").read_text(encoding="utf-8")).get("published", {}).get("files", {})
-    ok = all((spine / r).is_file() and hashlib.sha256((spine / r).read_bytes()).hexdigest() == h for r, h in files.items())
-    return ok and {"character.json", "character.atlas"} <= set(files) and any(r.endswith(".png") and "/" not in r for r in files)
-
-
 def alive(pid):
     out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
     return str(pid) in out
-
-
-def color_px(frame, rgb, tol=60):
-    return int((np.abs(frame.astype(int) - np.array(rgb)).sum(-1) < tol).sum())
 
 
 def pink_px(frame):

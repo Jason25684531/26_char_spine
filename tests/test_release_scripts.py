@@ -61,8 +61,7 @@ def test_viewer_sync_test_measurements():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="assistant_evidence 經 viewer_evidence 載入 user32")
-def test_assistant_evidence_stats_and_consistency(tmp_path):
-    import hashlib
+def test_assistant_evidence_happy_stats(tmp_path):
     import json
 
     import assistant_evidence as ae
@@ -70,19 +69,6 @@ def test_assistant_evidence_stats_and_consistency(tmp_path):
                       "b": {"translate": [{"time": 2.4, "x": 1}]}}}
     (tmp_path / "c.json").write_text(json.dumps({"animations": {"happy": anim}}), encoding="utf-8")
     assert ae.happy_stats(tmp_path / "c.json") == (7.5, 2.4)
-    spine = tmp_path / "wd" / "spine"
-    spine.mkdir(parents=True)
-    files = {}
-    for name in ("character.json", "character.atlas", "character.png"):
-        (spine / name).write_bytes(name.encode())
-        files[name] = hashlib.sha256(name.encode()).hexdigest()
-    (spine / "viewer_state.json").write_text(json.dumps({"published": {"files": files}}), encoding="utf-8")
-    assert ae.published_consistent(tmp_path / "wd")
-    (spine / "character.png").write_bytes(b"changed")
-    assert not ae.published_consistent(tmp_path / "wd")
-    f = np.zeros((4, 4, 3), np.uint8)
-    f[0, :2] = (250, 5, 250)
-    assert ae.color_px(f, (255, 0, 255)) == 2
 
 
 def _write(path, data):

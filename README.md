@@ -380,7 +380,7 @@ uv venv .venv --python 3.12
 ```
 
 - 跑 APP 的測試前，設定 `QT_QPA_PLATFORM=offscreen`。
-- 最近一次整輪回歸（2026-12-03，程式 commit e203671）是 1,105 passed、0 failed、1 skipped，共 76 個測試檔。
+- 整輪回歸在 2026-12-04 的 commit 65b972d 上是 1,109 passed、0 failed、1 skipped，共 76 個測試檔；之後每個 release commit 的結果記在交付物的 `Tests/` 資料夾。
 
 建置與交付：
 

@@ -131,7 +131,7 @@ def test_redaction_rules_cover_escaped_and_slash_forms_without_touching_other_pa
     import security_scan
     monkeypatch.setenv("USERNAME", "zz_tester")
     text = ('"C:\\Users\\zz_tester\\x.png" C:/Users/zz_tester/y /c/Users/zz_tester/z by zz_tester '
-            'C:\Program Files\Java')
+            'C:\\Program Files\\Java')
     for rx, place in security_scan.machine_rules():
         text = rx.sub(place, text)
-    assert text == ('"<使用者目錄>\\x.png" <使用者目錄>/y <使用者目錄>/z by <使用者> C:\Program Files\Java')
+    assert text == ('"<使用者目錄>\\x.png" <使用者目錄>/y <使用者目錄>/z by <使用者> C:\\Program Files\\Java')

@@ -417,13 +417,14 @@ def test_override_backup(tmp_path):
     assert Image.open(odir / "head.png").getpixel((0, 0)) == (9, 9, 9, 255)
 
 def test_prop_carries_hugging_arms(tmp_path):
-    """雙手抱著道具（樂器）：兩隻手都掛在道具骨頭下，道具擺動帶著手、接觸處沒有相對移動，所以道具不受接觸約束限制，手仍受限制。"""
+    """雙手抱著道具（樂器）：兩隻手都掛在道具骨頭下，道具擺動帶著手、接觸處沒有相對移動，手仍受限制；
+    道具只受肩膀的限制（它轉動會把手臂關節拖離身體，見 test_carried_arms_stay_on_the_shoulders）。"""
     wd = _stick_rig(tmp_path, ["arm_l", "arm_r"])
     rig = load_json(wd / "rig.json")
     parent = {b["name"]: b.get("parent") for b in rig["bones"]}
     assert parent["arm_l"] == parent["arm_r"] == "stick" and parent["stick"] == "body"
     limits = contact_limits(rig, "happy")
-    assert "arm_l" in limits and "arm_r" in limits and "stick" not in limits
+    assert "arm_l" in limits and "arm_r" in limits
 
 
 def test_needs_manual_drafts_are_kept_out_of_view(workcopy):
@@ -448,6 +449,24 @@ def test_carried_arm_strums(tmp_path):
     assert sum(a != b for a, b in zip(signs, signs[1:])) >= 8
     held = arm_l_values(["arm_l"], "hold")
     assert len([v for v in held if v]) < len([v for v in values if v])
+
+
+def test_carried_arms_stay_on_the_shoulders(tmp_path):
+    """抱樂器的手掛在樂器下：樂器自己轉動會把肩膀拖離身體（人.png 的吉他轉 8° 讓肩膀移 27px），
+    撥弦也不能因為「手臂與樂器的重疊區重心剛好落在肩膀」就不受限制（人.png 的右手因此甩 63°～127°）。"""
+    wd = _stick_rig(tmp_path, ["arm_l", "arm_r"])
+    build_animations(wd, "happy")
+    rig = load_json(wd / "rig.json")
+    world = {b["name"]: b["world"] for b in rig["bones"] if "world" in b}
+    bones = load_json(wd / "animations.json")["happy"]["bones"]
+    tol = CONTACT_TOL * rig["height"] * 1.01
+    peak = lambda bone: math.radians(max((abs(k.get("value", 0)) for k in bones.get(bone, {}).get("rotate", [])), default=0))
+    for arm in ("arm_l", "arm_r"):  # 肩膀（手臂關節）因樂器轉動在身體上的位移
+        assert peak("stick") * math.hypot(world[arm][0] - world["stick"][0], world[arm][1] - world["stick"][1]) <= tol
+    # 重疊區重心落在關節上（人.png 的右手）：仍要限制，不能照模板甩 135°
+    for c in rig["contacts"]:
+        c["point"] = world[c["a"]][:2]
+    assert contact_limits(rig, "happy")["arm_l"] < 0.5
 
 
 def _hair_lock_synth(tmp_path, lock_z):

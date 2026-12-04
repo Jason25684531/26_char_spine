@@ -577,7 +577,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.comboRecent.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.btnOutput = QtWidgets.QPushButton("輸出位置…", objectName="btnOutput")
         self.btnFolder = QtWidgets.QToolButton(text="開啟資料夾", objectName="btnFolder")
-        self.btnFolder.setToolTip("在檔案總管開啟目前專案的資料夾")
+        self.btnFolder.setToolTip("在檔案總管開啟目前專案的交付資料夾（還沒產生時開啟專案資料夾）")
         self.btnEnv = QtWidgets.QPushButton("環境設定", objectName="btnEnv")
         self.btnProvider = QtWidgets.QPushButton("AI 設定", objectName="btnProvider")
         self.btnProvider.setToolTip("選擇用 Claude Code 或 Codex 分析新圖片，以及等待上限與重試次數")
@@ -1987,6 +1987,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _open_output(self):
         target = Path(self.workdir or self.out_root)
+        if self.workdir and (target / "deliver").is_dir():  # 使用者只需要交付內容，工作目錄的中間檔留給續跑與修改
+            target = target / "deliver"
         if target.is_dir():
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(target)))
         else:
