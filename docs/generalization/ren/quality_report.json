@@ -196,7 +196,7 @@
           "t": 0.6,
           "threshold": 0.02,
           "violation": 0.0544,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_0\\happy_t0.6_exposure_body.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_0\\happy_t0.6_exposure_body.png",
           "attributed_to": "guitar"
         },
         {
@@ -207,7 +207,7 @@
           "t": 1.8,
           "threshold": 0.02,
           "violation": 0.0052,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_0\\happy_t1.8_exposure_guitar.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_0\\happy_t1.8_exposure_guitar.png",
           "attributed_to": "arm_l"
         },
         {
@@ -218,7 +218,7 @@
           "t": 1.8,
           "threshold": 0.02,
           "violation": 0.0422,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_0\\happy_t1.8_exposure_hair_back.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_0\\happy_t1.8_exposure_hair_back.png",
           "attributed_to": "hair_back"
         },
         {
@@ -229,7 +229,7 @@
           "t": 0.3,
           "threshold": 0.02,
           "violation": 0.1213,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_0\\happy_t0.3_exposure_leg_l.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_0\\happy_t0.3_exposure_leg_l.png",
           "attributed_to": "skirt"
         },
         {
@@ -240,7 +240,7 @@
           "t": 0.3,
           "threshold": 0.02,
           "violation": 0.1125,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_0\\happy_t0.3_exposure_leg_r.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_0\\happy_t0.3_exposure_leg_r.png",
           "attributed_to": "skirt"
         },
         {
@@ -251,7 +251,7 @@
           "t": 1.8,
           "threshold": 0.02,
           "violation": 0.1427,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_0\\happy_t1.8_intrude_arm_r-head.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_0\\happy_t1.8_intrude_arm_r-head.png",
           "attributed_to": "guitar"
         }
       ],
@@ -460,7 +460,7 @@
           "t": 0.6,
           "threshold": 0.02,
           "violation": 0.025,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_1\\happy_t0.6_exposure_body.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_1\\happy_t0.6_exposure_body.png",
           "attributed_to": "guitar"
         },
         {
@@ -471,7 +471,7 @@
           "t": 1.8,
           "threshold": 0.02,
           "violation": 0.0203,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_1\\happy_t1.8_exposure_hair_back.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_1\\happy_t1.8_exposure_hair_back.png",
           "attributed_to": "guitar"
         },
         {
@@ -482,7 +482,7 @@
           "t": 0.3,
           "threshold": 0.02,
           "violation": 0.0524,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_1\\happy_t0.3_exposure_leg_l.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_1\\happy_t0.3_exposure_leg_l.png",
           "attributed_to": "skirt"
         },
         {
@@ -493,7 +493,7 @@
           "t": 1.5,
           "threshold": 0.02,
           "violation": 0.045,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_1\\happy_t1.5_exposure_leg_r.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_1\\happy_t1.5_exposure_leg_r.png",
           "attributed_to": "skirt"
         },
         {
@@ -504,7 +504,7 @@
           "t": 1.8,
           "threshold": 0.02,
           "violation": 0.0534,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_1\\happy_t1.8_intrude_arm_r-head.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_1\\happy_t1.8_intrude_arm_r-head.png",
           "attributed_to": "arm_r"
         }
       ],
@@ -709,7 +709,7 @@
           "t": 0.6,
           "threshold": 0.02,
           "violation": 0.0068,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_2\\happy_t0.6_exposure_body.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_2\\happy_t0.6_exposure_body.png",
           "attributed_to": "guitar"
         },
         {
@@ -720,7 +720,7 @@
           "t": 1.8,
           "threshold": 0.02,
           "violation": 0.0151,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_2\\happy_t1.8_exposure_hair_back.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_2\\happy_t1.8_exposure_hair_back.png",
           "attributed_to": "guitar"
         },
         {
@@ -731,7 +731,7 @@
           "t": 1.6,
           "threshold": 0.02,
           "violation": 0.0301,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_2\\happy_t1.6_exposure_leg_l.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_2\\happy_t1.6_exposure_leg_l.png",
           "attributed_to": "leg_l"
         },
         {
@@ -742,7 +742,7 @@
           "t": 1.7,
           "threshold": 0.02,
           "violation": 0.035,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_2\\happy_t1.7_exposure_leg_r.png",
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_2\\happy_t1.7_exposure_leg_r.png",
           "attributed_to": "leg_r"
         }
       ],
@@ -949,7 +949,7 @@
           "t": 0.4,
           "threshold": 0.02,
           "violation": 0.0118,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_3\\happy_t0.4_exposure_hair_back.png"
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_3\\happy_t0.4_exposure_hair_back.png"
         },
         {
           "kind": "exposure",
@@ -959,7 +959,7 @@
           "t": 1.5,
           "threshold": 0.02,
           "violation": 0.0144,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_3\\happy_t1.5_exposure_leg_l.png"
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_3\\happy_t1.5_exposure_leg_l.png"
         },
         {
           "kind": "exposure",
@@ -969,7 +969,7 @@
           "t": 1.5,
           "threshold": 0.02,
           "violation": 0.0123,
-          "frame": "D:\\01_Project\\26_char_spine\\output\\generalization\\ren\\work\\quality\\round_3\\happy_t1.5_exposure_leg_r.png"
+          "frame": "<專案根>\\output\\generalization\\ren\\work\\quality\\round_3\\happy_t1.5_exposure_leg_r.png"
         }
       ],
       "worst": {

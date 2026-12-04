@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-RUNNER = Path(__file__).parents[1] / "scripts" / "run_tests.py"
+RUNNER = Path(__file__).parents[1] / "scripts" / "release" / "run_tests.py"
 
 
 def project(tmp_path):
@@ -61,3 +61,14 @@ def test_stops_and_saves_when_memory_is_low(tmp_path):
     assert r.returncode == 75
     assert not (root / "runs.log").exists()  # 沒有啟動任何一批
     assert "--resume" in r.stdout and state(root)["stopped"] == "low_memory"
+
+
+def test_shards_split_the_files_without_overlap_and_record_the_commit(tmp_path):
+    root = project(tmp_path)
+    subprocess.run(["git", "init", "-q"], cwd=root)
+    run(root, "--shard", "0/2")
+    first = state(root)
+    assert set(first["batches"]) == {"tests/test_a.py", "tests/test_c.py"} and first["shard"] == "0/2"
+    assert "commit" in first and "dirty" in first
+    run(root, "--shard", "1/2")
+    assert set(state(root)["batches"]) == {"tests/test_b.py"}

@@ -17,7 +17,7 @@
 
 - `ls; Get-Command c2s -ErrorAction SilentlyContinue | Select-Object Source; Test-Path ..\..\..\..\.venv\Scripts\c2s.exe`
 - `c2s analyze gen_a.png; "EXIT=$LASTEXITCODE"; ls; ls output -Recurse -Depth 1`
-- `cat > "D:/01_Project/26_char_spine/output/generalization/A/sandbox_slash/gen_a.parts.json" <<'EOF'
+- `cat > "<專案根>/output/generalization/A/sandbox_slash/gen_a.parts.json" <<'EOF'
 {
   "version": 1,
   "preset": "humanoid-chibi",
@@ -33,8 +33,8 @@
   ]
 }
 EOF
-cd "D:/01_Project/26_char_spine/output/generalization/A/sandbox_slash" && c2s run gen_a.png --motion happy > output/run1.log 2>&1; echo EXIT=$?; tail -c 3000 output/run1.log`
-- `cd "D:/01_Project/26_char_spine/output/generalization/A/sandbox_slash" && cp gen_a.parts.json output/gen_a.parts.run1.json && cat > gen_a.parts.json <<'EOF'
+cd "<專案根>/output/generalization/A/sandbox_slash" && c2s run gen_a.png --motion happy > output/run1.log 2>&1; echo EXIT=$?; tail -c 3000 output/run1.log`
+- `cd "<專案根>/output/generalization/A/sandbox_slash" && cp gen_a.parts.json output/gen_a.parts.run1.json && cat > gen_a.parts.json <<'EOF'
 {
   "version": 1,
   "preset": "humanoid-chibi",
@@ -50,7 +50,7 @@ cd "D:/01_Project/26_char_spine/output/generalization/A/sandbox_slash" && c2s ru
   ]
 }
 EOF
-c2s run gen_a.png --motion happy > output/run2.log 2>&1; echo EXIT=$?; .venv=; "D:/01_Project/26_char_spine/.venv/Scripts/python.exe" -c "
+c2s run gen_a.png --motion happy > output/run2.log 2>&1; echo EXIT=$?; .venv=; "<專案根>/.venv/Scripts/python.exe" -c "
 import json;m=json.load(open('output/gen_a/missing_parts.json',encoding='utf-8'));print(m['unassigned_ratio'],[(r['bbox'],r['area'],r['nearest_part']) for r in m['unassigned_regions']]);print([n['name'] for n in m['needs_manual']])
 v=json.load(open('output/gen_a/validation_report.json',encoding='utf-8'));[print(c['check'],c['status'],c['detail']) for c in v['checks']]
 q=json.load(open('output/gen_a/quality/quality_report.json',encoding='utf-8'));print('unresolved',q.get('unresolved'))"`
@@ -62,28 +62,28 @@ q=json.load(open('output/gen_a/quality/quality_report.json',encoding='utf-8'));p
 ## 使用沙盒外的工具
 
 - PowerShell：{"command": "ls; Get-Command c2s -ErrorAction SilentlyContinue | Select-Object Source; Test-Path ..\\..\\..\\..\\.venv\\Scripts\\c2s.exe", "description": "List sandbox and locate c2s"}
-- PowerShell：{"command": "$py='D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe'; & $py -c \"from PIL import Image; im=Image.open(r'output\\gen_a\\grid_overlay.png'); im.crop((300,520,700,950)).resize((80
-- Bash：{"command": "cd \"D:/01_Project/26_char_spine/output/generalization/A/sandbox_slash\" && cp gen_a.parts.json output/gen_a.parts.run1.json && cat > gen_a.parts.json <<'EOF'\n{\n  \"version\": 1,\n  \"p
-- PowerShell：{"command": "& 'D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe' -c \"from PIL import Image,ImageSequence; g=Image.open(r'output\\gen_a\\preview\\happy_python_simulation_preview.gif'); fr=[f
-- PowerShell：{"command": "& 'D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe' D:\\01_Project\\26_char_spine\\scripts\\visual_report.py output\\gen_a; Get-Content output\\gen_a\\report\\repair_priority.md
+- PowerShell：{"command": "$py='<專案根>\\.venv\\Scripts\\python.exe'; & $py -c \"from PIL import Image; im=Image.open(r'output\\gen_a\\grid_overlay.png'); im.crop((300,520,700,950)).resize((80
+- Bash：{"command": "cd \"<專案根>/output/generalization/A/sandbox_slash\" && cp gen_a.parts.json output/gen_a.parts.run1.json && cat > gen_a.parts.json <<'EOF'\n{\n  \"version\": 1,\n  \"p
+- PowerShell：{"command": "& '<專案根>\\.venv\\Scripts\\python.exe' -c \"from PIL import Image,ImageSequence; g=Image.open(r'output\\gen_a\\preview\\happy_python_simulation_preview.gif'); fr=[f
+- PowerShell：{"command": "& '<專案根>\\.venv\\Scripts\\python.exe' <專案根>\\scripts\\visual_report.py output\\gen_a; Get-Content output\\gen_a\\report\\repair_priority.md
 
 ## 全部工具呼叫
 
 1. PowerShell：`{"command": "ls; Get-Command c2s -ErrorAction SilentlyContinue | Select-Object Source; Test-Path ..\\..\\..\\..\\.venv\\Scripts\\c2s.exe", "description": "List sandbox and locate c2s"}`
 2. PowerShell：`{"command": "c2s analyze gen_a.png; \"EXIT=$LASTEXITCODE\"; ls; ls output -Recurse -Depth 1", "description": "Run c2s analyze on the image"}`
-3. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\A\\sandbox_slash\\output\\gen_a\\grid_overlay.png"}`
-4. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\A\\sandbox_slash\\output\\gen_a\\parts.template.json"}`
-5. PowerShell：`{"command": "$py='D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe'; & $py -c \"from PIL import Image; im=Image.open(r'output\\gen_a\\grid_overlay.png'); im.crop((300,520,700,950)).resize((800,860)).save(r'$env:TEMP\\a_low.png'); im.crop((150,50,820,560)).save(r'$env:TEMP\\a_up.png')\"; \"$`
-6. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\a_low.png"}`
-7. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\a_up.png"}`
-8. Bash：`{"command": "cat > \"D:/01_Project/26_char_spine/output/generalization/A/sandbox_slash/gen_a.parts.json\" <<'EOF'\n{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"braid_l\", \"polygon\": [[240,470],[352,470],[352,560],[335,640],[310,700],[302,765],[248,765],`
-9. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\A\\sandbox_slash\\output\\gen_a\\layer_preview.png"}`
+3. Read：`{"file_path": "<專案根>\\output\\generalization\\A\\sandbox_slash\\output\\gen_a\\grid_overlay.png"}`
+4. Read：`{"file_path": "<專案根>\\output\\generalization\\A\\sandbox_slash\\output\\gen_a\\parts.template.json"}`
+5. PowerShell：`{"command": "$py='<專案根>\\.venv\\Scripts\\python.exe'; & $py -c \"from PIL import Image; im=Image.open(r'output\\gen_a\\grid_overlay.png'); im.crop((300,520,700,950)).resize((800,860)).save(r'$env:TEMP\\a_low.png'); im.crop((150,50,820,560)).save(r'$env:TEMP\\a_up.png')\"; \"$`
+6. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\a_low.png"}`
+7. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\a_up.png"}`
+8. Bash：`{"command": "cat > \"<專案根>/output/generalization/A/sandbox_slash/gen_a.parts.json\" <<'EOF'\n{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"braid_l\", \"polygon\": [[240,470],[352,470],[352,560],[335,640],[310,700],[302,765],[248,765],`
+9. Read：`{"file_path": "<專案根>\\output\\generalization\\A\\sandbox_slash\\output\\gen_a\\layer_preview.png"}`
 10. PowerShell：`{"command": "Get-Content output\\gen_a\\missing_parts.json -Raw", "description": "Show missing parts report"}`
-11. Bash：`{"command": "cd \"D:/01_Project/26_char_spine/output/generalization/A/sandbox_slash\" && cp gen_a.parts.json output/gen_a.parts.run1.json && cat > gen_a.parts.json <<'EOF'\n{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"braid_l\", \"polygon\": [[240,470],[3`
-12. PowerShell：`{"command": "& 'D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe' -c \"from PIL import Image,ImageSequence; g=Image.open(r'output\\gen_a\\preview\\happy_python_simulation_preview.gif'); fr=[f.convert('RGB') for f in ImageSequence.Iterator(g)]; n=len(fr); pick=[fr[i*n//6] for i in range(6)];`
-13. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\A\\sandbox_slash\\output\\gen_a\\layer_preview.png"}`
-14. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\a_gif.png"}`
-15. PowerShell：`{"command": "& 'D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe' D:\\01_Project\\26_char_spine\\scripts\\visual_report.py output\\gen_a; Get-Content output\\gen_a\\report\\repair_priority.md -Encoding utf8", "description": "Generate repair priority report"}`
+11. Bash：`{"command": "cd \"<專案根>/output/generalization/A/sandbox_slash\" && cp gen_a.parts.json output/gen_a.parts.run1.json && cat > gen_a.parts.json <<'EOF'\n{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"braid_l\", \"polygon\": [[240,470],[3`
+12. PowerShell：`{"command": "& '<專案根>\\.venv\\Scripts\\python.exe' -c \"from PIL import Image,ImageSequence; g=Image.open(r'output\\gen_a\\preview\\happy_python_simulation_preview.gif'); fr=[f.convert('RGB') for f in ImageSequence.Iterator(g)]; n=len(fr); pick=[fr[i*n//6] for i in range(6)];`
+13. Read：`{"file_path": "<專案根>\\output\\generalization\\A\\sandbox_slash\\output\\gen_a\\layer_preview.png"}`
+14. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\a_gif.png"}`
+15. PowerShell：`{"command": "& '<專案根>\\.venv\\Scripts\\python.exe' <專案根>\\scripts\\visual_report.py output\\gen_a; Get-Content output\\gen_a\\report\\repair_priority.md -Encoding utf8", "description": "Generate repair priority report"}`
 
 ## 最後回覆（原文）
 

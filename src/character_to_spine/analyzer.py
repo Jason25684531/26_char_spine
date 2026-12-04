@@ -8,14 +8,20 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from . import C2SError, load_json, save_json
-from .rig_builder import NEVER_ABSENT, PRESETS, RESERVED_BONES, ROLES, required_parts
+from .rig_builder import BUST, DEFAULT_PRESET, NEVER_ABSENT, PRESETS, RESERVED_BONES, ROLES, required_parts
 
 ALPHA_MIN = 8  # alpha 低於此值視為背景
+MAX_PIXELS = 8192 * 8192  # 角色圖遠小於此；每張圖層與快照都要整張畫布的記憶體，再大就會吃光記憶體
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS  # 其他 Image.open 的備援：PIL 在超過兩倍時於解碼前拒絕
 
 
 def load_rgba(image_path):
     """回傳 (HxWx4 uint8, alpha 來源)。沒有透明度的圖片用邊界 flood fill 去背。"""
-    rgba = np.array(Image.open(image_path).convert("RGBA"))
+    with Image.open(image_path) as im:  # 只讀檔頭：尺寸超過上限時在解碼、配置記憶體前就拒絕
+        if im.width * im.height > MAX_PIXELS:
+            raise C2SError(f"{Path(image_path).name} 尺寸 {im.width}x{im.height} 超過上限 {MAX_PIXELS:,} 像素"
+                           "（約 8192x8192），請縮小後再匯入")
+        rgba = np.array(im.convert("RGBA"))
     if rgba[..., 3].min() < 255:
         return rgba, "embedded"
     rgba[..., 3] = _flood_alpha(rgba[..., :3])
@@ -158,8 +164,11 @@ def check_motion_overrides(ov):
             errors.append(f"motion_overrides 的動作 {motion} 不存在（可用：{', '.join(MOTIONS)}）")
             continue
         for key, v in (table.items() if isinstance(table, dict) else [("?", None)]):
-            if key != "energy" and key not in ROLES:
-                errors.append(f"motion_overrides.{motion} 的 {key} 不是 energy 或部件 role（{', '.join(ROLES)}）")
+            if key == "speed":  # 動畫速度：animation_builder 把關鍵格時間除以它
+                if not _num(v) or not 0.5 <= v <= 2.0:
+                    errors.append(f"motion_overrides.{motion}.speed 必須是 0.5～2.0 的倍率")
+            elif key not in ("energy", "squash") and key not in ROLES:
+                errors.append(f"motion_overrides.{motion} 的 {key} 不是 energy、squash、speed 或部件 role（{', '.join(ROLES)}）")
             elif not _num(v) or not OVERRIDE_RANGE[0] <= v <= OVERRIDE_RANGE[1]:
                 errors.append(f"motion_overrides.{motion}.{key} 必須是 0～2.5 的倍率")
     return errors
@@ -175,11 +184,96 @@ def _invalidate(wd, reason):
         {"check": "scope", "status": "UNSUPPORTED", "detail": f"parts.json 宣告超出目前支援範圍：{reason}"}]})
 
 
-def analyze(image, workdir, parts_path=None, preset="humanoid-chibi"):
+LEGS = ("leg_l", "leg_r")
+
+
+def resolve_preset(preset, doc, composition):
+    """指定的 preset 優先；其次 parts.json 寫的；再依圖片內容：半身或截切式、或兩腳都看不到，用不建腿的半身 preset。"""
+    if preset:
+        return preset
+    if isinstance(doc, dict) and doc.get("preset") in PRESETS:
+        return doc["preset"]
+    if composition in ("bust", "cropped"):
+        return BUST
+    if isinstance(doc, dict) and set(LEGS) <= set(doc.get("absent") or []):
+        return BUST
+    return DEFAULT_PRESET
+
+
+def _parts_without_layers(rgba, layers, parts):
+    """沒有任何圖層代表的部件（影子、特效除外）。parts：check_parts 驗證並正規化過的部件；沒有時沒有依據，回傳空清單。"""
+    from .image_processor import part_mask
+    from .ownership import _pairs, tag_owners
+    from .rig_builder import default_role
+    if not parts:
+        return []
+    parts = sorted(parts, key=lambda p: p["z"])
+    fg = rgba[..., 3] > ALPHA_MIN
+    top = np.full(fg.shape, -1, np.int32)
+    for i, p in enumerate(parts):
+        top[part_mask(p, fg.shape) & fg] = i
+    tags = tag_owners(rgba, layers, {p["name"]: top == i for i, p in enumerate(parts)})
+    for a, b in _pairs([p["name"] for p in parts]):  # 成對的 _l／_r 共用圖層（prepare 依位置分左右）
+        tags[a] = tags[b] = tags[a] + tags[b]
+    return [p["name"] for p in parts if not tags[p["name"]] and (p.get("role") or default_role(p["name"])) not in ("ground", "effect")]
+
+
+def _seethrough(wd, fg, engine, parts=None):
+    """在本機執行 See-through 分解（有快取），回傳 (紀錄, 構圖)。auto 時沒有安裝或硬體不足只記錄原因，流程照常。"""
+    from . import seethrough
+    if engine == "legacy":
+        return {"status": "skipped", "reason": "--engine legacy"}, None
+    h, w = fg.shape
+    rgba = np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))
+    runs, errors = [], []
+    second = None
+    for seed in seethrough.SEEDS:  # 一次一個子程序，跑完才換下一個
+        try:
+            r = seethrough.decompose(wd / "source_rgba.png", seethrough.home() / "cache", seed=seed)
+        except seethrough.ResourceShort as e:
+            if not runs:
+                raise  # 暫時的：不能當成「沒有 See-through」繼續，否則這張圖會被當成做完了
+            errors.append(f"seed {seed}：{str(e)[:200]}")  # 第一個 seed 已有結果：照用，不讓整張圖失敗
+            break
+        except seethrough.Blocked as e:
+            if engine == "seethrough":
+                raise
+            return {"status": "blocked", "reason": str(e)}, None
+        except C2SError as e:
+            if not runs and "未安裝" in str(e):
+                if engine == "seethrough":
+                    raise
+                return {"status": "not_installed", "reason": str(e)[:500]}, None
+            errors.append(f"seed {seed}：{str(e)[:300]}")
+            continue
+        layers = seethrough.load_layers(r["dir"], (w, h))
+        run = r["run"]
+        runs.append({"seed": seed, "dir": str(r["dir"]), "cached": r["cached"], "config": r["config"], "commit": run.get("commit"),
+                     "stats": run.get("stats", {}), "attempts": run.get("attempts", []),
+                     "recompose_mae": seethrough.recompose_mae(rgba, layers), "_layers": layers})
+        missing = _parts_without_layers(rgba, layers, parts)
+        if not missing:  # 這個 seed 已涵蓋所有部件：不跑下一個（省約 10 分鐘 GPU 與記憶體）
+            break
+        second = {"after_seed": seed, "parts_without_layers": missing}
+    if not runs:
+        if engine == "seethrough":
+            raise C2SError("See-through 分解失敗：" + "；".join(errors))
+        return {"status": "failed", "reason": "；".join(errors)}, None
+    runs.sort(key=lambda x: x["recompose_mae"])  # 重組最接近原圖的一組當主圖層：分界校正與構圖判定用它
+    kind, basis = seethrough.composition(runs[0]["_layers"], fg)
+    for x in runs:
+        x.pop("_layers")
+    return {"status": "ok", "dir": runs[0]["dir"], "config": runs[0]["config"], "runs": runs, "errors": errors,
+            "composition_basis": basis, "next_seed_reason": second}, kind
+
+
+def analyze(image, workdir, parts_path=None, preset=None, composition=None, engine="legacy"):
+    """composition：依圖片內容判定的構圖（full／cropped／bust）。engine 不是 legacy 時先在本機執行 See-through，
+    以圖層內容判定構圖，Prepare 再用同一份結果補圖。"""
     image, wd = Path(image), Path(workdir)
     if not image.exists():
         raise C2SError(f"找不到圖片：{image}")
-    if preset not in PRESETS:
+    if preset is not None and preset not in PRESETS:
         raise C2SError(f"未知的 preset：{preset}（可用：{', '.join(PRESETS)}）")
     wd.mkdir(parents=True, exist_ok=True)
     rgba, alpha_source = load_rgba(image)
@@ -190,6 +284,21 @@ def analyze(image, workdir, parts_path=None, preset="humanoid-chibi"):
     _grid_overlay(rgba).save(wd / "grid_overlay.png")
     ys, xs = np.nonzero(fg)
     h, w = fg.shape
+    sidecar = image.with_suffix(".parts.json")
+    candidates = [Path(parts_path)] if parts_path else [sidecar, wd / "parts.json"]
+    if parts_path and not Path(parts_path).exists():
+        raise C2SError(f"找不到 parts 檔：{parts_path}")
+    found = next((c for c in candidates if c.exists()), None)
+    try:
+        doc = load_json(found) if found else None
+    except (ValueError, UnicodeDecodeError) as e:  # JSONDecodeError 是 ValueError
+        doc, doc_error = None, f"{found.name} 不是合法的 JSON：{e}"
+    else:
+        doc_error = None
+    pre = check_parts(doc, (w, h), found.parent) if isinstance(doc, dict) else ([], ["no parts"])
+    st, kind = _seethrough(wd, fg, engine, pre[0] if not pre[1] else None)  # 驗證過的部件才拿來決定要不要跑第二個 seed
+    composition = composition or kind
+    preset = resolve_preset(preset, doc, composition)
     required = PRESETS[preset]["required"]
     result = {
         "image": str(image.resolve()),
@@ -199,21 +308,14 @@ def analyze(image, workdir, parts_path=None, preset="humanoid-chibi"):
         "foreground_ratio": round(float(fg.mean()), 4),
         "components": int(cv2.connectedComponents(fg.astype(np.uint8))[0] - 1),
         "preset": preset,
+        "composition": composition,
+        "seethrough": st,
     }
 
     # 正式來源在圖片旁（output 可刪除）；工作目錄內的 parts.json 只是正規化複本，僅在沒有正式來源時沿用
-    sidecar = image.with_suffix(".parts.json")
-    candidates = [Path(parts_path)] if parts_path else [sidecar, wd / "parts.json"]
-    if parts_path and not Path(parts_path).exists():
-        raise C2SError(f"找不到 parts 檔：{parts_path}")
-    found = next((c for c in candidates if c.exists()), None)
     names, errors, absent, unsupported = [], [], [], None
     if found:
-        try:
-            doc = load_json(found)
-        except (ValueError, UnicodeDecodeError) as e:  # JSONDecodeError 是 ValueError
-            doc, errors = None, [f"{found.name} 不是合法的 JSON：{e}"]
-        parts, errors = check_parts(doc, (w, h), found.parent) if doc is not None else ([], errors)
+        parts, errors = check_parts(doc, (w, h), found.parent) if doc is not None else ([], [doc_error])
         names = [p["name"] for p in parts]
         if isinstance(doc, dict):
             errors += check_scope(doc, names)
@@ -223,10 +325,11 @@ def analyze(image, workdir, parts_path=None, preset="humanoid-chibi"):
         elif doc.get("unsupported"):
             unsupported = doc["unsupported"].strip()
         else:
-            absent = doc.get("absent", [])
+            absent = [a for a in doc.get("absent", []) if preset != BUST or a not in LEGS]  # 半身 preset 本來就沒有腿
             save_json(wd / "parts.json", {"version": 1, "image": image.name, "preset": preset, "absent": absent,
                                           "motion_overrides": doc.get("motion_overrides", {}),
-                                          "source": str(found.resolve()), "parts": parts})
+                                          "source": str(found.resolve()), "parts": parts},
+                      force=True)  # prepare 用修改時間判斷複本是否比來源舊：內容相同也要重寫
     if unsupported:
         _invalidate(wd, unsupported)
         result.update(parts_file=str(found), parts=names, parts_errors=[], status="unsupported", reason=unsupported)

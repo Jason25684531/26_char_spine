@@ -1,0 +1,62 @@
+{
+ "c01": {
+  "character": "人",
+  "source": "output/v1.4.1/acceptance/人",
+  "animations": [
+   "happy",
+   "idle",
+   "shake"
+  ]
+ },
+ "c02": {
+  "character": "人物 拷贝",
+  "source": "output/v1.4.1/acceptance/人物 拷贝",
+  "animations": [
+   "happy",
+   "idle",
+   "walk"
+  ]
+ },
+ "c03": {
+  "character": "转场2",
+  "source": "output/v1.4.1/acceptance/转场2",
+  "animations": [
+   "happy",
+   "idle",
+   "walk"
+  ]
+ },
+ "c04": {
+  "character": "预中奖",
+  "source": "output/v1.4.1/acceptance/预中奖",
+  "animations": [
+   "happy",
+   "idle",
+   "walk"
+  ]
+ },
+ "c05": {
+  "character": "01_magician",
+  "source": "output/v1.4.1/acceptance/01_magician",
+  "animations": [
+   "happy",
+   "idle"
+  ]
+ },
+ "c06": {
+  "character": "02_cat_girl",
+  "source": "output/v1.4.1/acceptance/02_cat_girl",
+  "animations": [
+   "happy",
+   "idle"
+  ]
+ },
+ "c07": {
+  "character": "03_cyber_gambler",
+  "source": "output/v1.4.1/acceptance/03_cyber_gambler",
+  "animations": [
+   "happy",
+   "idle"
+  ]
+ }
+}

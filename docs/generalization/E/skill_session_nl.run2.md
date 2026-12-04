@@ -48,25 +48,25 @@ $m=Get-Content output/gen_e/missing_parts.json -Raw -Encoding utf8 | ConvertFrom
 
 1. Skill：`{"skill": "character-to-spine", "args": "examples/generalization/E/gen_e.png"}`
 2. PowerShell：`{"command": "ls examples/generalization/E; .venv\\Scripts\\c2s.exe analyze examples/generalization/E/gen_e.png; \"exit=$LASTEXITCODE\"", "description": "List folder and run c2s analyze"}`
-3. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_e\\grid_overlay.png"}`
-4. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\E\\gen_e.png"}`
+3. Read：`{"file_path": "<專案根>\\output\\gen_e\\grid_overlay.png"}`
+4. Read：`{"file_path": "<專案根>\\examples\\generalization\\E\\gen_e.png"}`
 5. PowerShell：`{"command": "Get-ChildItem examples -Recurse -Filter *.parts.json | % FullName; Get-Content output/gen_e/parts.template.json", "description": "Find existing parts.json examples and template"}`
-6. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\E\\gen_e.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[15, 640], [200, 628], [360, 628], [485, 638], [470, 660], [360, 672], [360, 715`
+6. Write：`{"file_path": "<專案根>\\examples\\generalization\\E\\gen_e.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[15, 640], [200, 628], [360, 628], [485, 638], [470, 660], [360, 672], [360, 715`
 7. PowerShell：`{"command": ".venv\\Scripts\\c2s.exe run examples/generalization/E/gen_e.png --motion happy | Select-Object -Last 40; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline", "timeout": 600000}`
-8. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_e\\layer_preview.png"}`
+8. Read：`{"file_path": "<專案根>\\output\\gen_e\\layer_preview.png"}`
 9. PowerShell：`{"command": "Get-Content output/gen_e/missing_parts.json -Raw | Select-Object -First 1; Get-Content output/gen_e/quality/quality_report.json -Raw | % { $_.Substring(0, [Math]::Min(3000, $_.Length)) }", "description": "Show missing parts and quality report"}`
 10. PowerShell：`{"command": "$p='examples/generalization/E/gen_e.parts.json'; $j=Get-Content $p -Raw -Encoding utf8 | ConvertFrom-Json\nfunction S($n,$poly){ ($j.parts | ? name -eq $n).polygon = $poly }\nS 'antler' @(@(248,182),@(258,150),@(252,80),@(292,60),@(318,68),@(350,28),@(388,0),@(408,10),@(402,42),@(368,90`
 11. PowerShell：`{"command": ".venv\\Scripts\\c2s.exe run examples/generalization/E/gen_e.png --motion happy | Select-Object -First 30", "description": "Rerun to see exit-2 message", "timeout": 600000}`
-12. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\E\\gen_e.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[15, 640], [200, 628], [360, 628], [485, 638], [470, 660], [360, 672], [360, 715`
+12. Write：`{"file_path": "<專案根>\\examples\\generalization\\E\\gen_e.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[15, 640], [200, 628], [360, 628], [485, 638], [470, 660], [360, 672], [360, 715`
 13. PowerShell：`{"command": ".venv\\Scripts\\c2s.exe run examples/generalization/E/gen_e.png --motion happy | Out-Null; \"exit=$LASTEXITCODE\"\n$m=Get-Content output/gen_e/missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json; \"unassigned=$($m.unassigned_ratio)\"; $m.unassigned_regions | select -First 6 | % { `
 14. PowerShell：`{"command": "$o = .venv\\Scripts\\c2s.exe run examples/generalization/E/gen_e.png --motion happy | Out-String | ConvertFrom-Json; $o.status; $o.stopped_after; $o.message", "description": "Show c2s run status message", "timeout": 600000}`
 15. PowerShell：`{"command": ".venv\\Scripts\\python.exe -c \"import pathlib;p=pathlib.Path('examples/generalization/E/gen_e.parts.json');b=p.read_bytes();p.write_bytes(b.removeprefix(b'\\xef\\xbb\\xbf'));print(p.read_bytes()[:3])\"\n.venv\\Scripts\\c2s.exe run examples/generalization/E/gen_e.png --motion happy | Ou`
-16. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_e\\quality\\round_3\\happy_t1.4_hole_character.png"}`
-17. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_e\\layer_preview.png"}`
-18. Edit：`{"replace_all": false, "file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\E\\gen_e.parts.json", "old_string": "[[105, 420], [190, 370], [250, 330], [295, 360], [310, 450], [330, 540], [320, 595], [230, 620], [130, 610], [100, 520]]", "new_string": "[[100, 420], [160, 370], [215, `
+16. Read：`{"file_path": "<專案根>\\output\\gen_e\\quality\\round_3\\happy_t1.4_hole_character.png"}`
+17. Read：`{"file_path": "<專案根>\\output\\gen_e\\layer_preview.png"}`
+18. Edit：`{"replace_all": false, "file_path": "<專案根>\\examples\\generalization\\E\\gen_e.parts.json", "old_string": "[[105, 420], [190, 370], [250, 330], [295, 360], [310, 450], [330, 540], [320, 595], [230, 620], [130, 610], [100, 520]]", "new_string": "[[100, 420], [160, 370], [215, `
 19. PowerShell：`{"command": ".venv\\Scripts\\c2s.exe run examples/generalization/E/gen_e.png --motion happy | Out-Null; \"exit=$LASTEXITCODE\"\n$m=Get-Content output/gen_e/missing_parts.json -Raw -Encoding utf8 | ConvertFrom-Json; \"unassigned=$($m.unassigned_ratio)\"; \"manual: $($m.needs_manual.name -join ', ')\"`
 20. PowerShell：`{"command": ".venv\\Scripts\\python.exe scripts/visual_report.py output/gen_e | Out-Null; \"exit=$LASTEXITCODE\"; Get-Content output/gen_e/report/repair_priority.md -Encoding utf8 | Select-Object -First 40; ls output/gen_e/spine* , output/gen_e/*.json | % Name", "description": "Generate visual repai`
-21. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_e\\report\\visual_check.png"}`
+21. Read：`{"file_path": "<專案根>\\output\\gen_e\\report\\visual_check.png"}`
 
 ## 最後回覆（原文）
 

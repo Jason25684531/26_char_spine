@@ -1,7 +1,7 @@
 # motion-constraints Specification
 
 ## Purpose
-TBD - created by archiving change quality-hardening. Update Purpose after archive.
+讓 `parts.json` 以 `attach` 宣告必須保持接觸的部件（例如抱著道具的手），動畫產生時依接觸點限制相關骨頭的幅度，逐格檢查時把接觸分離與受約束部件的新穿插記為異常，交給自我修正處理。
 ## Requirements
 ### Requirement: 部件接觸約束
 `parts.json` 的部件 SHALL 可以用 `attach` 宣告必須保持接觸的其他部件。動畫產生時 MUST 依接觸點限制相關骨頭的幅度；動畫中兩者的重疊量相對初始姿勢低於下限時，視為分離異常。

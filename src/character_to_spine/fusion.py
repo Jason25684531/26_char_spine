@@ -30,15 +30,15 @@ def _resize(img, s):
     return cv2.resize(img, size, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
 
 
-def _match(gen_rgb, templ, mask, prior):
+def _match(gen_rgb, templ, mask, prior, mask3=None):
     """在 gen_rgb 裡找 templ（只比 mask 的像素）。回傳 (平均平方誤差 0~1, 模板左上角在 gen_rgb 的位置)。
-    prior：預期位置；分數幾乎相同（單色區塊）時選最接近預期的。"""
+    prior：預期位置；分數幾乎相同（單色區塊）時選最接近預期的。mask3：mask 擴成三通道的 float32（同一個模板反覆比對時先算好）。"""
     th, tw = templ.shape[:2]
     pad = ((th, th), (tw, tw), (0, 0))
     img = np.pad(gen_rgb, pad, constant_values=128)
-    res = cv2.matchTemplate(img, templ, cv2.TM_SQDIFF, mask=np.repeat(mask[..., None], 3, 2).astype(np.float32))
+    res = cv2.matchTemplate(img, templ, cv2.TM_SQDIFF, mask=np.repeat(mask[..., None], 3, 2).astype(np.float32) if mask3 is None else mask3)
     res = res / (mask.sum() * 3 * 255.0 ** 2)
-    yy, xx = np.mgrid[0:res.shape[0], 0:res.shape[1]]
+    yy, xx = np.arange(res.shape[0])[:, None], np.arange(res.shape[1])[None, :]  # 與 mgrid 逐元素相同，不必建整張座標圖
     res = res + 1e-5 * np.hypot(xx - (prior[0] + tw), yy - (prior[1] + th))
     _, _, loc, _ = cv2.minMaxLoc(res)
     return float(res[loc[1], loc[0]]), (loc[0] - tw, loc[1] - th)
@@ -53,24 +53,25 @@ def align(src_rgba, visible, gen_rgba):
     fit = ((W - gw * s0) / 2, (H - gh * s0) / 2)
     ys, xs = np.nonzero(visible)
     x0, y0, x1, y1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
-    src_rgb = _over_gray(src_rgba)
+    src_rgb = _over_gray(src_rgba[y0:y1, x0:x1])  # 逐像素運算：先裁再算與整張算完再裁相同
 
     def search(f, scales, prior_shift, around=None):
-        templ = cv2.resize(src_rgb[y0:y1, x0:x1], None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+        templ = cv2.resize(src_rgb, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
         mask = cv2.resize(visible[y0:y1, x0:x1].astype(np.float32), (templ.shape[1], templ.shape[0]), interpolation=cv2.INTER_AREA) > 0.99
+        mask3 = np.repeat(mask[..., None], 3, 2).astype(np.float32)
         best = None
         for s in scales:
-            g = _over_gray(_resize(gen_rgba, s * f))
+            g = _resize(gen_rgba, s * f)
             ox, oy = prior_shift(s)
             prior = (x0 * f - ox * f, y0 * f - oy * f)  # 模板左上角在縮放後生成圖的預期位置
             if around is not None:  # 只在預期位置附近搜尋
                 r = around
                 gx0, gy0 = max(0, int(prior[0]) - r), max(0, int(prior[1]) - r)
-                g = g[gy0:int(prior[1]) + templ.shape[0] + r, gx0:int(prior[0]) + templ.shape[1] + r]
-                score, (lx, ly) = _match(g, templ, mask, (prior[0] - gx0, prior[1] - gy0))
+                g = _over_gray(g[gy0:int(prior[1]) + templ.shape[0] + r, gx0:int(prior[0]) + templ.shape[1] + r])
+                score, (lx, ly) = _match(g, templ, mask, (prior[0] - gx0, prior[1] - gy0), mask3)
                 lx, ly = lx + gx0, ly + gy0
             else:
-                score, (lx, ly) = _match(g, templ, mask, prior)
+                score, (lx, ly) = _match(_over_gray(g), templ, mask, prior, mask3)
             score += 1e-3 * abs(np.log(s / s0))  # 單色部件在任何縮放下都對得上：偏好與原圖同構圖
             cand = (score, s, (x0 * f - lx) / f, (y0 * f - ly) / f)
             best = cand if best is None or cand[0] < best[0] else best
@@ -140,6 +141,10 @@ def fuse(src_rgba, part, above, gen_rgba):
     m["same_canvas"] = gen_rgba.shape[:2] == (H, W)
     m.update(aligned_by=label, scale=round(float(s), 4), offset=[round(float(ox), 1), round(float(oy), 1)],
              color_shift=round(float(np.abs(shift).mean() / 255), 4), visible_mae=round(float(err[check].mean()), 4))
+    # 只供診斷（不進判定）：visible_mae 有多少來自生成圖沒蓋到的可見像素（記為 1.0），多少是蓋到的地方真的不一樣
+    covered = check & opaque
+    m["visible_uncovered"] = round(float(1 - covered.sum() / check.sum()), 4)
+    m["visible_mae_covered"] = round(float(err[covered].mean()), 4) if covered.any() else None
     same = np.abs(rgb - src).mean(-1) / 255 < 0.06
     m["occluder_copy"] = round(float(same[hidden & opaque].mean()), 4) if (hidden & opaque).any() else 0.0
     marker = np.abs(gen[..., :3].astype(np.float32) - MARKER).max(-1) < 40
@@ -161,14 +166,14 @@ def fuse(src_rgba, part, above, gen_rgba):
     return out, m
 
 
-def judge(m):
-    """回傳不通過的原因（空清單＝通過）。"""
+def judge(m, precomposite_check=True):
+    """回傳不通過的原因（空清單＝通過）。precomposite_check：與畫布同尺寸時檢查是否已貼回原圖（雲端生成圖才需要）。"""
     if m.get("hidden_px", 0) == 0:
         return ["這個部件沒有被遮住的區域，不需要補圖"]
     if "visible_mae" not in m:
         return [f"部件看得見的像素只有 {m['visible_px']}，被遮區周圍也沒有足夠的畫面可以對齊"]
     reasons = []
-    if m.get("same_canvas") and m["visible_mae"] < PRECOMPOSITED_MAE:
+    if precomposite_check and m.get("same_canvas") and m["visible_mae"] < PRECOMPOSITED_MAE:
         reasons.append("檔案與原圖同尺寸、看得見的像素完全相同：已經貼回原圖，無法量測。請改用 image_gen 的原始輸出檔，不要先自行合成")
     if m["visible_mae"] > VISIBLE_MAE_MAX:
         reasons.append(f"可見區域對齊後誤差 {m['visible_mae']} > {VISIBLE_MAE_MAX}（沒對齊，或比例、五官、服裝被改畫）")

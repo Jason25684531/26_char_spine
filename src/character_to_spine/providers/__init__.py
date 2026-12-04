@@ -6,10 +6,13 @@
 import cv2
 import numpy as np
 
+from .. import inpaint
+
 
 def opencv_repair(rgb, unknown):
     # ponytail: Telea 邊緣延伸，只適合小面積、單純色塊；大面積遮擋由 image_processor 轉成人工修補任務。
     return cv2.inpaint(np.ascontiguousarray(rgb), unknown.astype(np.uint8) * 255, 3, cv2.INPAINT_TELEA)
 
 
-REPAIR_PROVIDERS = {"opencv": opencv_repair}
+# inpaint：選用的本機模型（install.ps1 -Inpaint），只在露出圈補圖鏈裡使用（exposure.RING_SOURCES）
+REPAIR_PROVIDERS = {"opencv": opencv_repair, "inpaint": inpaint.repair}

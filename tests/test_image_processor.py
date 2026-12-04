@@ -15,6 +15,38 @@ def meta_parts(wd):
     return {e["name"]: e for e in load_json(wd / "metadata.json")["parts"]}
 
 
+def test_enclosed_region_owned_by_a_part_behind_is_only_warned(tmp_path):
+    """spec（skill-v1-4-1-delivery-quality）ring-repair-fallbacks：臉上的眼睛被歸給後髮、身體上的鏤空孔露出腿，
+    都列在 metadata 與 repair_tasks.md，但歸屬不變（幾何上分不出鏤空與歸屬錯誤）。"""
+    from synthetic import make
+    img, _ = make("synth_a", tmp_path / "src")
+    masks = img.parent / "synth_a_masks"
+    hair = Image.new("L", Image.open(img).size, 0)
+    ImageDraw.Draw(hair).ellipse([80, 45, 220, 185], fill=255)
+    hair.save(masks / "hair_back.png")
+    head = Image.open(masks / "head.png")
+    ImageDraw.Draw(head).ellipse([124, 109, 136, 121], fill=0)  # 左眼歸給後髮
+    head.save(masks / "head.png")
+    body = Image.open(masks / "body.png")
+    for x in (120, 132, 164, 172):  # 身體下緣蓋在腿上的地方挖鏤空孔
+        ImageDraw.Draw(body).rectangle([x, 288, x + 5, 293], fill=0)
+    body.save(masks / "body.png")
+    doc = json.loads(img.with_suffix(".parts.json").read_text(encoding="utf-8"))
+    doc["parts"].append({"name": "hair_back", "z": 0, "mask": "synth_a_masks/hair_back.png", "parent": "head", "role": "hair"})
+    img.with_suffix(".parts.json").write_text(json.dumps(doc), encoding="utf-8")
+    wd = tmp_path / "w"
+    analyze(img, wd)
+    prepare(wd)
+    found = {(r["part"], r["owner"]) for r in load_json(wd / "metadata.json")["enclosed_behind"]}
+    assert found == {("head", "hair_back"), ("body", "leg_l"), ("body", "leg_r")}
+    tasks = (wd / "repair_tasks.md").read_text(encoding="utf-8")
+    assert "`head` 內" in tasks and "歸給 `hair_back`" in tasks and "`body` 內" in tasks
+    eye, lace = np.s_[112:119, 127:134], np.s_[289:293, 121:125]
+    assert (np.array(Image.open(wd / "masks" / "head.visible.png"))[eye] == 0).all()
+    assert (np.array(Image.open(wd / "masks" / "hair_back.visible.png"))[eye] > 0).all()
+    assert (np.array(Image.open(wd / "masks" / "leg_l.visible.png"))[lace] > 0).all()
+
+
 @pytest.mark.parametrize("name", ["synth_a", "synth_b"])
 def test_layer_positions_match_truth(built, synth, name):
     _, truth = synth(name)
@@ -62,15 +94,19 @@ def test_small_occlusion_auto_repaired(built, synth):
     assert layer[ay + ah // 2 - body["y"], ax + aw - 1 - body["x"], 3] == 255
 
 
-def test_large_occlusion_needs_manual(built):
-    wd = built("synth_b")
+def test_large_occlusion_is_a_draft_until_the_exposed_ring_is_judged(tmp_path, synth, built):
+    """v1.4.0：被遮超過 35% 不再直接列人工。切圖後是不可靠的草稿；跑完流程後看動畫露出的那一圈補得好不好。"""
+    wd = tmp_path / "w"
+    analyze(synth("synth_b")[0], wd)
+    prepare(wd)
     hair = meta_parts(wd)["hair_back"]
-    assert hair["status"] == "needs_manual" and hair["hidden_ratio"] > MAX_AUTO_HIDDEN_RATIO
-    assert (wd / hair["file"]).exists()  # 仍有草稿圖層
-    assert [m["name"] for m in load_json(wd / "missing_parts.json")["needs_manual"]] == ["hair_back"]
-    tasks = (wd / "repair_tasks.md").read_text(encoding="utf-8")
-    assert "hair_back" in tasks and "c2s prepare --replace hair_back=" in tasks and "layers/hair_back.png" in tasks
-    assert "420x360" in tasks
+    assert hair["status"] == "auto_repaired" and hair["repair_reliable"] is False and hair["hidden_ratio"] > MAX_AUTO_HIDDEN_RATIO
+    assert (wd / hair["file"]).exists()
+    done = meta_parts(built("synth_b"))["hair_back"]
+    assert done["status"] == "auto_repaired" and done["exposed"]["reliable"] is True
+    assert load_json(built("synth_b") / "missing_parts.json")["needs_manual"] == []
+    tasks = (built("synth_b") / "repair_tasks.md").read_text(encoding="utf-8")
+    assert "只保留動畫會露出的一圈" in tasks and "換動作要重算" in tasks
 
 
 def test_fully_hidden_part(synth, tmp_path):
@@ -100,6 +136,7 @@ def _hashes(wd):
 
 def test_only_one_part(workcopy):
     wd = workcopy("synth_b")
+    prepare(wd)  # 回到切圖後的狀態（跑完整流程後，圖層已被 expose 裁成露出圈）
     before = _hashes(wd)
     mtimes = {p.name: p.stat().st_mtime_ns for p in (wd / "layers").glob("*.png")}
     r = prepare(wd, only="head")

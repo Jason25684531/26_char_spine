@@ -38,9 +38,18 @@ Thumbs.db
 .claude/*
 # pstack 決策記錄（工作用，不進版控）
 .audit/
-ref/*
+# 測試素材與參考影片（體積大，不進版控）
 Ref_pic/*
-openspec/*
-examples/*
+Character-to-Spine-Deliverables-v1.3.1/*
+openspec/**/*.png
+openspec/**/*.jpg
+openspec/**/*.zip
+openspec/**/*.gif
+openspec/**/*.mp4
 docs/*
 examples/*
+# README 用圖要進版控，否則 GitHub 上看不到
+!docs/img/
+!docs/assets/
+!docs/motion/
+docs/motion/frames/

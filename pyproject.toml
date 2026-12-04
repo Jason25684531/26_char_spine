@@ -4,19 +4,28 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "character-to-spine"
-version = "1.2.1"
+dynamic = ["version"]  # 唯一來源：src/character_to_spine/__init__.py 的 __version__
 description = "2D 角色圖片 → 分層 PNG → Spine 骨架與動畫"
 requires-python = ">=3.11"
 dependencies = ["numpy", "Pillow", "opencv-python"]
 
 [project.optional-dependencies]
-dev = ["pytest", "python-pptx"]  # python-pptx：交付簡報（scripts/make_slides.py）與其測試
+dev = ["pytest"]
+assistant = ["PySide6-Essentials"]
+# 建置期相依（不隨產品散布）：Cython 把核心編成 .pyd（scripts/release/build_core.py），PyInstaller 打包
+build = ["Cython>=3,<4", "pyinstaller"]
 
 [project.scripts]
 c2s = "character_to_spine.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "character_to_spine.__version__"}
+
+[tool.setuptools.package-data]
+character_to_spine = ["tools/*.jar"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

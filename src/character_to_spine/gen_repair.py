@@ -18,13 +18,21 @@ from .fusion import MARKER, fuse, judge
 
 MAX_ATTEMPTS = 3  # 同一部件連續未通過（含中斷、目視不通過）的上限，用完就列人工修補
 IMAGE_GEN_TOOL = "codex image_gen (built-in)"
-STATUS = {"generated": "ai_repaired", "reference": "ref_repaired"}
+STATUS = {"generated": "ai_repaired", "reference": "ref_repaired", "seethrough": "st_repaired"}
+SEETHROUGH_TOOL = "See-through（本機，shitagaki-lab/see-through）"
 # 每次重試換一個策略；同一個部件不會被建議重複用過的策略
 STRATEGIES = {
     "mask": "整張圖，被遮住的區域塗成洋紅色（gen_inputs/<部件>.png）",
     "mask-local": "只給部件附近的局部圖（gen_inputs/<部件>_local.png）：生成工具看得更清楚、比較不會重畫整個角色；匯入時加 --strategy mask-local",
     "reference": "局部圖之外，另外附上同一角色、這個部件看得見的參考圖，要求照參考圖的設計補畫",
+    # 本機 See-through 圖層（不經過雲端、不需要許可）；由 prepare 自動執行，不由 Agent 手動匯入
+    "seethrough": "See-through 圖層中，在部件看得見的像素上與原圖相符的全部圖層，由遠到近疊合",
+    "seethrough-best": "只用最相符的一個 See-through 圖層：避免其他圖層把遮擋物帶進被遮區",
+    "seethrough-material": "See-through 圖層給輪廓；被遮區裡不是這個部件材質的地方（例如後髮圖層在臉的位置畫的膚色）改用部件看得見的紋理合成",
+    # 本機同角色參考圖（c2s run/prepare --reference）：由 prepare 自動執行
+    "reference-align": "同角色參考圖中這個部件看得見的原圖像素，以相似變換對位到這張圖",
 }
+LOCAL = ("seethrough", "seethrough-best", "seethrough-material")
 VERDICTS = ("pass", "fail", "unsure")
 
 
@@ -68,9 +76,10 @@ def _window(rec):
     return max(last_pass, max((r["after_attempt"] for r in rec.get("reopened", [])), default=0))
 
 
-def remaining(rec):
-    used = sum(1 for a in rec["attempts"][_window(rec):] if a["verdict"] in ("reject", "interrupted", "pending") or
-               (a["verdict"] == "pass" and not _valid_pass(a)))
+def remaining(rec, cloud=False):
+    """還能試幾次。cloud=True 只算雲端生圖：本機 See-through 候選沒過關，不該吃掉雲端的次數。"""
+    used = sum(1 for a in rec["attempts"][_window(rec):] if not (cloud and a.get("strategy") in LOCAL) and
+               (a["verdict"] in ("reject", "interrupted", "pending") or (a["verdict"] == "pass" and not _valid_pass(a))))
     return MAX_ATTEMPTS - used
 
 
@@ -84,7 +93,8 @@ def _record(prov, name):
 
 
 def _save(odir, prov, rec):
-    rec["exhausted"] = remaining(rec) <= 0 and rec["accepted"] is None
+    # 「用完」指雲端生圖的次數：只有本機 See-through 候選沒過關時不算（否則還沒試過雲端就被列人工）
+    rec["exhausted"] = remaining(rec, cloud=True) <= 0 and rec["accepted"] is None
     save_json(Path(odir) / "provenance.json", prov)
 
 
@@ -103,7 +113,7 @@ def begin(workdir, name, prompt, strategy=None):
     rec = _record(prov, name)
     if rec["attempts"] and rec["attempts"][-1]["verdict"] == "pending":
         rec["attempts"][-1]["verdict"] = "interrupted"  # 生成途中被中斷：仍算一次，避免無限重試
-    if remaining(rec) <= 0:
+    if remaining(rec, cloud=True) <= 0:
         _save(odir, prov, rec)
         raise C2SError(f"{name} 的生成式補圖已達 {MAX_ATTEMPTS} 次上限，請改用人工修補（c2s prepare --replace），"
                        "或在使用者明確要求時以 c2s prepare --reopen 附理由重開")
@@ -116,8 +126,24 @@ def begin(workdir, name, prompt, strategy=None):
     image = wd / "gen_inputs" / (f"{name}_local.png" if strategy != "mask" else f"{name}.png")
     if not image.exists():
         raise NeedsInput(f"找不到 {image}，請先執行 c2s prepare（這個部件沒有被遮住的區域時不需要補圖）")
-    return {"status": "ok", "part": name, "remaining": remaining(rec), "strategy": strategy, "how": STRATEGIES[strategy],
+    return {"status": "ok", "part": name, "remaining": remaining(rec, cloud=True), "strategy": strategy, "how": STRATEGIES[strategy],
             "input": str(image)}
+
+
+def unavailable(workdir, name, reason):
+    """生成工具用不了（沒安裝、沒登入、額度用完、連不上）：這不是「補不好」，不算一次嘗試。
+    撤回剛登記、還沒有結果的那一次，並把原因留在紀錄裡；之後改走本機備案或人工補畫。"""
+    _, _, odir, prov = _open(workdir)
+    if not (reason or "").strip():
+        raise C2SError("需要寫明原因（--reason），例如「codex 未登入」「額度用完」")
+    rec = _record(prov, name)
+    withdrawn = bool(rec["attempts"]) and rec["attempts"][-1]["verdict"] == "pending"
+    if withdrawn:
+        rec["attempts"].pop()
+    rec.setdefault("unavailable", []).append({"date": date.today().isoformat(), "reason": reason.strip()})
+    _save(odir, prov, rec)
+    return {"status": "BLOCKED", "part": name, "withdrawn_pending_attempt": withdrawn, "remaining": remaining(rec),
+            "next": "生成工具無法使用：不計次數。改用本機方法；仍補不好就列人工補畫（manual/<部件>/）"}
 
 
 def reopen(workdir, name, reason):
@@ -130,10 +156,14 @@ def reopen(workdir, name, reason):
     rec = prov["parts"][name]
     if rec["attempts"] and rec["attempts"][-1]["verdict"] == "pending":
         rec["attempts"][-1]["verdict"] = "interrupted"
-    rec.setdefault("reopened", []).append({"after_attempt": len(rec["attempts"]), "reason": reason.strip(),
-                                           "date": date.today().isoformat(), "c2s_version": __version__})
+    reopen_record(rec, reason)
     _save(odir, prov, rec)
     return {"status": "ok", "part": name, "remaining": remaining(rec)}
+
+
+def reopen_record(rec, reason):
+    rec.setdefault("reopened", []).append({"after_attempt": len(rec["attempts"]), "reason": reason.strip(),
+                                           "date": date.today().isoformat(), "c2s_version": __version__})
 
 
 def _adopt(odir, rec, name, index):
@@ -245,7 +275,7 @@ def _score(metrics):
     return metrics.get("visible_mae", 1) + metrics.get("seam_delta", 1)
 
 
-def import_generated(generated, reference, strategy, rgba, parts, masks, odir, prov):
+def import_generated(generated, reference, strategy, rgba, parts, masks, odir, prov, *, generation_masks=None, only=None):
     """融合一張生成圖並記錄。通過且不比現有成果差：採用。不通過：還能重試就要求重試（NeedsInput），用完就標記人工。
     同一個檔案（雜湊相同）再匯入一次只會重新融合，不會多算一次。"""
     name, path, prompt = generated
@@ -258,42 +288,63 @@ def import_generated(generated, reference, strategy, rgba, parts, masks, odir, p
     if not again:
         if att and att[-1]["verdict"] == "pending":
             index = len(att) - 1
-        elif remaining(rec) <= 0:
+        elif remaining(rec, cloud=(strategy or "mask") not in LOCAL) <= 0:
             raise C2SError(f"{name} 的生成式補圖已連續 {MAX_ATTEMPTS} 次未通過，已達上限，請改用人工修補（c2s prepare --replace）")
         else:
             att.append({"date": date.today().isoformat(), "c2s_version": __version__})
             index = len(att) - 1
     a = att[index]
+    if again and (a.get("review", {}).get("verdict") == "fail" or a.get("rolled_back")):
+        # 目視判定不通過或已還原的結果，重新匯入同一個檔案也不能讓它復活
+        raise C2SError(f"{name} 第 {index + 1} 次的結果已被目視判定不通過或已還原，不再採用")
     strategy = strategy or a.get("strategy") or "mask"
+    source = "seethrough" if strategy in LOCAL else "reference" if reference else "generated"
+    if source == "generated" and generation_masks is not None:
+        masks = generation_masks
     z = next(p["z"] for p in parts if p["name"] == name)
     above = np.zeros(masks[name].shape, bool)
     for p in parts:
         if p["z"] > z:
             above |= masks[p["name"]]
+    outside_ring = None
+    if only is not None and (only & masks[name] & above).any():
+        outside_ring = masks[name] & above & ~only
+        above = above & only  # 只需要動畫會露出的那一圈：被遮區的其餘部分不補、也不拿來判定
     gen = np.array(Image.open(path).convert("RGBA"))
-    if strategy == "mask":
+    if strategy in ("mask", "reference-align") or source == "seethrough":  # 已在原圖座標（See-through 圖層、對位後的參考圖）：整張畫布融合
         layer, metrics = fuse(rgba, masks[name], above, gen)
     else:  # 生成圖只涵蓋局部：在同一個裁切範圍內融合，再放回整張畫布
         x0, y0, x1, y1 = local_box(masks[name] & (rgba[..., 3] > 0))
         part_layer, metrics = fuse(rgba[y0:y1, x0:x1], masks[name][y0:y1, x0:x1], above[y0:y1, x0:x1], gen)
         layer = np.zeros(rgba.shape, np.uint8)
         layer[y0:y1, x0:x1] = part_layer
-    reasons = judge(metrics)
+    if outside_ring is not None:
+        # 判定時把圈外的被遮區當成「不是被遮區」，fuse 因此把那裡的原圖像素（遮擋物）抄進了圖層：清掉，圈外保持透明
+        layer[outside_ring] = 0
+    # 本機分解的圖層本來就和畫布同尺寸、同座標，「已貼回原圖」的檢查不適用
+    reasons = judge(metrics, precomposite_check=source == "generated")
     if again and reasons:
+        a["refused_metrics"] = metrics  # 以目前範圍重新融合的量測（原始紀錄不動），供診斷
+        _save(odir, prov, rec)
         raise C2SError(f"{name} 第 {index + 1} 次的生成圖以目前的部件範圍重新融合未通過（{'；'.join(reasons)}），保留原本的成果")
     keep = odir / "generated" / f"{name}_{index + 1}.png"
     keep.parent.mkdir(parents=True, exist_ok=True)
     if not again:
         shutil.copyfile(path, keep)  # 生成結果不可重現，永久保存；重跑不再需要生成
     fused = keep.with_name(f"{keep.stem}_fused.png")  # 每次的融合結果都留著：供還原，以及未通過時讓人工判斷
+    old = np.array(Image.open(fused)) if again and fused.exists() else None
     Image.fromarray(layer).save(fused)
+    if old is not None and not np.array_equal(old, layer) and a.get("reviews"):
+        # 部件範圍改了、重新融合出不同的圖：先前的目視判定看的是舊圖，不能沿用
+        a["stale_reviews"] = a.get("stale_reviews", []) + a.pop("reviews")
+        a.pop("review", None)
     a.update(file=keep.relative_to(odir).as_posix(), fused_candidate=fused.relative_to(odir).as_posix(), sha256=sha,
-             source="reference" if reference else "generated", tool="reference image" if reference else IMAGE_GEN_TOOL,
+             source=source, tool={"reference": "reference image", "seethrough": SEETHROUGH_TOOL}.get(source, IMAGE_GEN_TOOL),
              reference_image=str(reference) if reference else None, strategy=strategy, metrics=metrics,
              verdict="reject" if reasons else "pass", reasons=reasons)
     if not again:
         a.update(prompt=prompt or a.get("prompt"), original_file=str(Path(path).resolve()),
-                 raw_source=None if reference else find_raw(path, sha))
+                 raw_source=None if source != "generated" else find_raw(path, sha))
     if not reasons:
         current = rec["accepted"]
         better = current is None or current == index or _score(metrics) <= _score(att[current]["metrics"])
@@ -304,6 +355,7 @@ def import_generated(generated, reference, strategy, rgba, parts, masks, odir, p
         return
     a["next_strategy"] = next_strategy(rec)
     _save(odir, prov, rec)
-    if remaining(rec) > 0:
-        raise NeedsInput(f"{name} 的生成圖未通過：{'；'.join(reasons)}。只修正這個問題後重新生成，還可重試 {remaining(rec)} 次。"
+    left = remaining(rec, cloud=source == "generated")
+    if left > 0:
+        raise NeedsInput(f"{name} 的生成圖未通過：{'；'.join(reasons)}。只修正這個問題後重新生成，還可重試 {left} 次。"
                          f"下一次改用策略 {a['next_strategy']}：{STRATEGIES[a['next_strategy']]}（融合結果：{odir / a['fused_candidate']}）")

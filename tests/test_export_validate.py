@@ -12,7 +12,16 @@ from character_to_spine.preview import write_previews
 from character_to_spine.spine_exporter import build_skeleton, export
 from character_to_spine.validator import validate
 
-OFFICIAL = json.loads((Path(__file__).parent / "fixtures" / "spine43_keys.json").read_text(encoding="utf-8"))
+# spine-libgdx 3.8 SkeletonJson 讀取的鍵（readSkeletonData／readAttachment／readAnimation）
+OFFICIAL = {"top": ["skeleton", "bones", "slots", "ik", "transform", "path", "skins", "events", "animations"],
+            "skeleton": ["hash", "spine", "x", "y", "width", "height", "fps", "images", "audio"],
+            "bone": ["name", "parent", "length", "rotation", "x", "y", "scaleX", "scaleY", "shearX", "shearY", "transform", "skin", "color"],
+            "slot": ["name", "bone", "color", "dark", "attachment", "blend"],
+            "skin": ["name", "attachments", "bones", "ik", "transform", "path"],
+            "region": ["path", "type", "x", "y", "scaleX", "scaleY", "rotation", "width", "height", "color"],
+            "animation": ["slots", "bones", "ik", "transform", "path", "deform", "drawOrder", "events"],
+            "bone_timeline": ["rotate", "translate", "scale", "shear"],
+            "bone_key": ["time", "angle", "x", "y", "curve", "c2", "c3", "c4"]}
 
 
 def skel(wd):
@@ -32,8 +41,8 @@ def test_structure_and_image_sizes(built):
 
 
 def test_spine_version_option(built):
-    assert build_skeleton(built("synth_a"), "4.2.43")["skeleton"]["spine"] == "4.2.43"
-    assert skel(built("synth_a"))["skeleton"]["spine"].startswith("4.3")
+    assert build_skeleton(built("synth_a"), "3.8.1")["skeleton"]["spine"] == "3.8.1"
+    assert skel(built("synth_a"))["skeleton"]["spine"] == "3.8.99"
 
 
 def test_keys_exist_in_official_export(built):
@@ -173,17 +182,26 @@ def test_trial_environment_not_pass(workcopy, monkeypatch):
 
 
 def test_manual_repairs_blocked(built):
-    c = checks(validate(built("synth_b")))["manual_repairs"]
-    assert c["status"] == "BLOCKED" and "hair_back" in c["detail"]
+    c = checks(validate(built("synth_a")))["manual_repairs"]  # 身體側邊的輪廓是猜的，抬手後露出
+    assert c["status"] == "BLOCKED" and "body" in c["detail"]
 
 
 def test_no_character_specific_code():
-    src = Path(__file__).parents[1] / "src" / "character_to_spine"
+    root = Path(__file__).parents[1]
+    src = root / "src" / "character_to_spine"
     text = "".join(p.read_text(encoding="utf-8") for p in src.rglob("*.py"))
     test_set = ("generalization", "gen_a", "gen_b", "gen_c", "gen_d", "gen_e", "gen_h", "Wikipe", "Konqi", "Monfer",
                 "Commons-tan", "Wikidata", "Wiktionary", "Wikinews", "Ares_", "staff", "camera", "antler", "clipboard")
-    for marker in ("人.png", "转场", "预中奖", "synth_", "guitar", "hair_back", *test_set):
+    # 十張驗收圖的檔名主幹。「人」「05_」「06_」太短，單獨比對會誤判，帶副檔名比對
+    ten = ("人.png", "人物 拷贝", "转场", "预中奖", "magician", "cat_girl", "cyber_gambler", "jester", "05_.png", "06_.png")
+    for marker in ("synth_", "guitar", "hair_back", *test_set, *ten):
         assert marker not in text, marker
+    # Skill 文件會用 hair_back 等部件名當範例，只掃十張圖的檔名
+    skill = root / "skills" / "character-to-spine"
+    for p in (p for p in skill.rglob("*") if p.suffix in (".md", ".py", ".ps1")):
+        body = p.read_text(encoding="utf-8")
+        for marker in ten:
+            assert marker not in body, f"{p.relative_to(root)}: {marker}"
 
 
 def test_validate_catches_wrong_image_content(workcopy):
@@ -204,3 +222,19 @@ def test_curve_values_are_absolute_bezier():
     from character_to_spine.animation_builder import _keys
     k = _keys([(0.0, 10, 20), (0.6, 40, 50)], ["x", "y"])[0]
     assert k["curve"] == pytest.approx([0.2, 10, 0.4, 40, 0.2, 20, 0.4, 50])
+
+
+def test_validate_fails_on_layer_purity_defects(workcopy):
+    """refine 的唯讀檢查找到圖層純度缺陷（foreign／overfill／review）時，驗收列出並判 FAIL；其他種類不算。"""
+    wd = workcopy("synth_a")
+    path = wd / "quality" / "quality_report.json"
+    q = load_json(path)
+    q["check"] = {**(q.get("check") or {}), "defects": [{"kind": "uncovered", "part": "head", "px": 9}]}
+    save_json(path, q)
+    checks = {c["check"]: c for c in validate(wd, save=False)["checks"]}
+    assert checks["layer_purity"]["status"] == "PASS"
+    q["check"]["defects"].append({"kind": "foreign", "part": "body", "px": 120, "bbox": [1, 2, 3, 4]})
+    save_json(path, q)
+    checks = {c["check"]: c for c in validate(wd, save=False)["checks"]}
+    assert checks["layer_purity"]["status"] == "FAIL"
+    assert "body" in checks["layer_purity"]["detail"] and "foreign" in checks["layer_purity"]["detail"]

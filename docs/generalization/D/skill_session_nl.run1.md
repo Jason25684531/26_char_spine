@@ -37,16 +37,16 @@ $t=$t.Replace('[428, 385], [400, 330], [440, 420]','[428, 385], [440, 420]')
 
 1. Skill：`{"skill": "character-to-spine", "args": "examples/generalization/D/gen_d.png"}`
 2. PowerShell：`{"command": "ls examples/generalization/D; .venv\\Scripts\\c2s.exe analyze examples/generalization/D/gen_d.png; \"exit=$LASTEXITCODE\"", "description": "Analyze image D with c2s"}`
-3. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_d\\grid_overlay.png"}`
-4. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\C\\gen_c.parts.json"}`
-5. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\D\\gen_d.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"polygon\": [[100, 130], [150, 90], [300, 70], [350, 150], [360, 250], [400, 330], [440, 4`
+3. Read：`{"file_path": "<專案根>\\output\\gen_d\\grid_overlay.png"}`
+4. Read：`{"file_path": "<專案根>\\examples\\generalization\\C\\gen_c.parts.json"}`
+5. Write：`{"file_path": "<專案根>\\examples\\generalization\\D\\gen_d.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"polygon\": [[100, 130], [150, 90], [300, 70], [350, 150], [360, 250], [400, 330], [440, 4`
 6. PowerShell：`{"command": ".venv\\Scripts\\c2s.exe run examples/generalization/D/gen_d.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline on image D", "timeout": 600000}`
-7. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_d\\layer_preview.png"}`
-8. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_d\\missing_parts.json"}`
+7. Read：`{"file_path": "<專案根>\\output\\gen_d\\layer_preview.png"}`
+8. Read：`{"file_path": "<專案根>\\output\\gen_d\\missing_parts.json"}`
 9. PowerShell：`{"command": "$p='examples/generalization/D/gen_d.parts.json'; $t=Get-Content $p -Raw -Encoding utf8\n$t=$t.Replace('[360, 250], [400, 330]','[360, 250], [428, 305], [428, 385], [400, 330]').Replace('[85, 650], [58, 600], [80, 520], [100, 400]','[85, 650], [52, 600], [52, 540], [60, 460], [100, 400]'`
 10. PowerShell：`{"command": "$p='examples/generalization/D/gen_d.parts.json'; $t=Get-Content $p -Raw -Encoding utf8\n$t=$t.Replace('[428, 385], [400, 330], [440, 420]','[428, 385], [440, 420]')\n[IO.File]::WriteAllText((Resolve-Path $p),$t)\n.venv\\Scripts\\c2s.exe run examples/generalization/D/gen_d.png --motion h`
-11. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_d\\report\\visual_check.png"}`
-12. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_d\\report\\repair_priority.md"}`
+11. Read：`{"file_path": "<專案根>\\output\\gen_d\\report\\visual_check.png"}`
+12. Read：`{"file_path": "<專案根>\\output\\gen_d\\report\\repair_priority.md"}`
 
 ## 最後回覆（原文）
 

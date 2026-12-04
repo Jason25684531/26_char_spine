@@ -27,7 +27,7 @@
 
 ## 使用沙盒外的工具
 
-- PowerShell：{"command": "$s='D:\\01_Project\\26_char_spine\\scripts\\visual_report.py'; if (Test-Path $s) { & D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe $s output\\gen_a; \"exit=$LASTEXITCODE\"; ls
+- PowerShell：{"command": "$s='<專案根>\\scripts\\visual_report.py'; if (Test-Path $s) { & <專案根>\\.venv\\Scripts\\python.exe $s output\\gen_a; \"exit=$LASTEXITCODE\"; ls
 
 ## 全部工具呼叫
 
@@ -35,19 +35,19 @@
 2. PowerShell：`{"command": "ls; ls .venv\\Scripts\\c2s.exe; .venv\\Scripts\\c2s.exe analyze gen_a.png; \"exit=$LASTEXITCODE\"", "description": "List files and run c2s analyze"}`
 3. PowerShell：`{"command": "(Get-Command c2s -ErrorAction SilentlyContinue).Source; Get-ChildItem -Recurse -Force .claude | Select-Object -ExpandProperty FullName; Get-ChildItem .. -Force | Select-Object -ExpandProperty FullName", "description": "Locate c2s and skill files"}`
 4. PowerShell：`{"command": "c2s analyze gen_a.png; \"exit=$LASTEXITCODE\"; Get-ChildItem -Recurse output | Select-Object -ExpandProperty FullName", "description": "Run c2s analyze on the image"}`
-5. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\grid_overlay.png"}`
-6. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\parts.template.json"}`
-7. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\gen_a.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"braid_l\", \"polygon\": [[250,505],[352,505],[348,600],[315,690],[300,758],[252,758],[258,680],`
+5. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\grid_overlay.png"}`
+6. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\parts.template.json"}`
+7. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\gen_a.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"braid_l\", \"polygon\": [[250,505],[352,505],[348,600],[315,690],[300,758],[252,758],[258,680],`
 8. PowerShell：`{"command": "c2s run gen_a.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline", "timeout": 600000}`
-9. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\layer_preview.png"}`
-10. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\missing_parts.json"}`
-11. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\gen_a.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"braid_l\", \"polygon\": [[250,505],[352,505],[390,548],[390,580],[348,600],[315,690],[300,758],`
+9. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\layer_preview.png"}`
+10. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\missing_parts.json"}`
+11. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\gen_a.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"braid_l\", \"polygon\": [[250,505],[352,505],[390,548],[390,580],[348,600],[315,690],[300,758],`
 12. PowerShell：`{"command": "c2s run gen_a.png --motion happy | ConvertFrom-Json | ForEach-Object { $_.steps.prepare | ConvertTo-Json -Compress; $_.steps.refine | ConvertTo-Json -Compress -Depth 5; $_.steps.validate.checks | ForEach-Object { \"$($_.check): $($_.status) - $($_.detail)\" } }; \"exit=$LASTEXITCODE\"",`
-13. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\layer_preview.png"}`
+13. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\layer_preview.png"}`
 14. PowerShell：`{"command": "python scripts/visual_report.py output/gen_a; \"exit=$LASTEXITCODE\"; ls output/gen_a/report, output/gen_a/layers -Name", "description": "Generate visual repair report", "timeout": 300000}`
-15. PowerShell：`{"command": "$s='D:\\01_Project\\26_char_spine\\scripts\\visual_report.py'; if (Test-Path $s) { & D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe $s output\\gen_a; \"exit=$LASTEXITCODE\"; ls output\\gen_a\\report -Name } else { 'not found' }", "description": "Run the visual report script f`
-16. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\report\\repair_priority.md"}`
-17. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\report\\visual_check.png"}`
+15. PowerShell：`{"command": "$s='<專案根>\\scripts\\visual_report.py'; if (Test-Path $s) { & <專案根>\\.venv\\Scripts\\python.exe $s output\\gen_a; \"exit=$LASTEXITCODE\"; ls output\\gen_a\\report -Name } else { 'not found' }", "description": "Run the visual report script f`
+16. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\report\\repair_priority.md"}`
+17. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\A\\sandbox_nl\\output\\gen_a\\report\\visual_check.png"}`
 
 ## 最後回覆（原文）
 
@@ -83,4 +83,4 @@
 - 動畫預覽：`output/gen_a/preview/happy_python_simulation_preview.gif`、`idle_python_simulation_preview.gif`。這是 Python Simulation Preview，不是 Spine 算圖。
 - 關鍵影格總覽：`output/gen_a/report/visual_check.png`。
 
-技能說明裡的 `scripts/visual_report.py` 不在這個資料夾，我改跑 `D:\01_Project\26_char_spine\scripts\` 底下那一份。
+技能說明裡的 `scripts/visual_report.py` 不在這個資料夾，我改跑 `<專案根>\scripts\` 底下那一份。

@@ -2,6 +2,7 @@
 import json
 import math
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -125,7 +126,18 @@ def test_detects_unreliable_repair_exposure(built):
     assert "body" in (wd / "repair_tasks.md").read_text(encoding="utf-8")
     assert checks(wd)["manual_repairs"]["status"] == "BLOCKED"
     frames = [a["frame"] for r in q["rounds"] for a in r["anomalies"]]
-    assert frames and all(__import__("pathlib").Path(f).exists() for f in frames)
+    assert frames and all((wd / f).exists() for f in frames)
+
+
+def test_reports_keep_no_absolute_paths(built):
+    """異常影格的路徑以工作目錄為基準：報告搬到別台電腦或放進發佈包時，不帶出開發機的絕對路徑。"""
+    wd = built("synth_a")
+    q = load_json(wd / "quality" / "quality_report.json")
+    frames = [a["frame"] for r in q["rounds"] for a in r["anomalies"]]
+    assert frames and not any(Path(f).is_absolute() for f in frames)
+    for rel in ("quality/quality_report.json", "validation_report.json"):
+        text = json.dumps(load_json(wd / rel), ensure_ascii=False).replace("\\\\", "\\")
+        assert str(wd.resolve()) not in text and wd.resolve().as_posix() not in text, rel
 
 
 # ---------- motion-constraints ----------
@@ -196,20 +208,17 @@ def test_separation_detected_without_constraint(tmp_path):
 # ---------- self-correction ----------
 
 def test_refine_fixes_and_records_rounds(workcopy):
-    """身體擠壓幅度 ×3，把不可靠的腿部補圖擠出來：歸因到 body、自動降低，但只因草稿露出時最多縮到 SHRINK_FLOOR；
-    仍露出的草稿改列人工補畫（不默默留在動畫裡），每輪紀錄都在。"""
+    """頭部擺幅 ×4，旗子甩進頭：歸因到 head、自動降低，最多縮到 SHRINK_FLOOR，每輪紀錄都在。
+    （v1.4.0 起露出的補圖不靠縮小動作處理，所以這裡用穿插當觸發條件。）"""
     wd = workcopy("synth_b")
     rig = load_json(wd / "rig.json")
-    rig["motion"]["body"] = 3.0
+    rig["motion"]["head"] = 4.0
     save_json(wd / "rig.json", rig)
     quality.refine(wd)
     q = load_json(wd / "quality" / "quality_report.json")
-    first = [a for a in q["rounds"][0]["anomalies"] if a["kind"] == "exposure"]
-    assert {a["subject"] for a in first} == {"leg_l", "leg_r"} and all(a["attributed_to"] == "body" for a in first)
-    final = q["rounds"][q["chosen_round"]]["anomalies"]
-    shown = {a["subject"] for a in final if a["kind"] == "exposure"}
-    assert shown <= set(q["downgraded_to_needs_manual"])
-    assert quality.SHRINK_FLOOR <= q["tuning"]["happy"]["body"] < 1 and load_json(wd / "tuning.json") == q["tuning"]
+    first = [a for a in q["rounds"][0]["anomalies"] if a["kind"] == "intrude"]
+    assert first and all(a["attributed_to"] == "head" for a in first)
+    assert quality.SHRINK_FLOOR <= q["tuning"]["happy"]["head"] < 1 and load_json(wd / "tuning.json") == q["tuning"]
     assert len(q["rounds"]) <= quality.MAX_ROUNDS + 1
 
 
@@ -217,12 +226,12 @@ def test_refine_does_not_over_reduce(workcopy):
     """「過度縮小動作」：refine 結束後，任何被縮小的骨頭再放大 √2 倍，總異常量都會變多（否則就是縮過頭了）。"""
     wd = workcopy("synth_b")
     rig = load_json(wd / "rig.json")
-    rig["motion"]["body"] = 3.0
+    rig["motion"]["head"] = 4.0
     save_json(wd / "rig.json", rig)
     quality.refine(wd)
     q = load_json(wd / "quality" / "quality_report.json")
     final = load_json(wd / "tuning.json")
-    assert final == q["tuning"] and final["happy"]["body"] < 1
+    assert final == q["tuning"] and final["happy"]["head"] < 1
     ctx = quality._context(wd)
     quality._prepare_context(ctx, build_skeleton(wd))
     score = lambda: sum(a["violation"] / a["threshold"] for a in quality.assess(ctx, build_skeleton(wd))[1])
@@ -240,7 +249,7 @@ def test_unfixable_is_blocked_with_evidence(workcopy, monkeypatch):
     r = quality.refine(wd)
     q = load_json(wd / "quality" / "quality_report.json")
     assert r["status"] == "BLOCKED" and q["unresolved"]
-    assert all(__import__("pathlib").Path(a["frame"]).exists() for a in q["unresolved"])
+    assert all((wd / a["frame"]).exists() for a in q["unresolved"])
     c = checks(wd)["animation_quality"]
     assert c["status"] == "BLOCKED" and "gap" in c["detail"]
 
@@ -256,7 +265,14 @@ def test_refine_is_deterministic(workcopy):
 def test_stale_quality_report_is_not_trusted(workcopy):
     wd = workcopy("synth_b")
     assert checks(wd)["animation_quality"]["status"] != "NOT_TESTED"
-    export(wd)  # 重新匯出後，舊報告不再代表目前的動畫
+    export(wd)  # 輸出內容相同的重新匯出：報告仍代表目前的動畫
+    assert checks(wd)["animation_quality"]["status"] != "NOT_TESTED"
+    from PIL import Image
+    layer = next((wd / "layers").glob("*.png"))  # 輸出變了（沒有經過 animate／prepare）：舊報告不再代表目前的結果
+    img = Image.open(layer).convert("RGBA")
+    img.putpixel((img.width // 2, img.height // 2), (1, 2, 3, 255))
+    img.save(layer)
+    export(wd)
     assert checks(wd)["animation_quality"]["status"] == "NOT_TESTED"
 
 
@@ -335,7 +351,7 @@ def test_gap_joint_follows_skeleton_not_largest_contact(workcopy):
 def test_refine_is_deterministic_with_fixes(workcopy):
     wd = workcopy("synth_b")
     rig = load_json(wd / "rig.json")
-    rig["motion"]["body"] = 3.0
+    rig["motion"]["head"] = 4.0
     save_json(wd / "rig.json", rig)
     quality.refine(wd)
     first = load_json(wd / "tuning.json")
@@ -373,9 +389,13 @@ def test_sidecar_edit_requires_reanalyze(tmp_path):
         prepare(wd)
 
 
-def test_unreliable_exposure_within_threshold_is_reported(built):
+def test_unreliable_exposure_within_threshold_is_reported(workcopy):
     """不可靠的補圖即使露出量在門檻內，也要在報告與修補任務中列出，不能默默算成功。"""
-    wd = built("synth_b")
+    wd = workcopy("synth_b")
+    meta = load_json(wd / "metadata.json")
+    next(e for e in meta["parts"] if e["name"] == "hair_back")["exposed"]["reliable"] = False  # 露出圈補得不可靠
+    save_json(wd / "metadata.json", meta)
+    quality.refine(wd)
     watch = load_json(wd / "quality" / "quality_report.json")["unreliable_exposed_within_threshold"]
     assert watch and all(0 < v <= quality.THRESHOLDS["exposure"] for v in watch.values())
     assert "建議目視" in checks(wd)["animation_quality"]["detail"]
@@ -397,13 +417,14 @@ def test_override_backup(tmp_path):
     assert Image.open(odir / "head.png").getpixel((0, 0)) == (9, 9, 9, 255)
 
 def test_prop_carries_hugging_arms(tmp_path):
-    """雙手抱著道具（樂器）：兩隻手都掛在道具骨頭下，道具擺動帶著手、接觸處沒有相對移動，所以道具不受接觸約束限制，手仍受限制。"""
+    """雙手抱著道具（樂器）：兩隻手都掛在道具骨頭下，道具擺動帶著手、接觸處沒有相對移動，手仍受限制；
+    道具只受肩膀的限制（它轉動會把手臂關節拖離身體，見 test_carried_arms_stay_on_the_shoulders）。"""
     wd = _stick_rig(tmp_path, ["arm_l", "arm_r"])
     rig = load_json(wd / "rig.json")
     parent = {b["name"]: b.get("parent") for b in rig["bones"]}
     assert parent["arm_l"] == parent["arm_r"] == "stick" and parent["stick"] == "body"
     limits = contact_limits(rig, "happy")
-    assert "arm_l" in limits and "arm_r" in limits and "stick" not in limits
+    assert "arm_l" in limits and "arm_r" in limits
 
 
 def test_needs_manual_drafts_are_kept_out_of_view(workcopy):
@@ -428,6 +449,24 @@ def test_carried_arm_strums(tmp_path):
     assert sum(a != b for a, b in zip(signs, signs[1:])) >= 8
     held = arm_l_values(["arm_l"], "hold")
     assert len([v for v in held if v]) < len([v for v in values if v])
+
+
+def test_carried_arms_stay_on_the_shoulders(tmp_path):
+    """抱樂器的手掛在樂器下：樂器自己轉動會把肩膀拖離身體（人.png 的吉他轉 8° 讓肩膀移 27px），
+    撥弦也不能因為「手臂與樂器的重疊區重心剛好落在肩膀」就不受限制（人.png 的右手因此甩 63°～127°）。"""
+    wd = _stick_rig(tmp_path, ["arm_l", "arm_r"])
+    build_animations(wd, "happy")
+    rig = load_json(wd / "rig.json")
+    world = {b["name"]: b["world"] for b in rig["bones"] if "world" in b}
+    bones = load_json(wd / "animations.json")["happy"]["bones"]
+    tol = CONTACT_TOL * rig["height"] * 1.01
+    peak = lambda bone: math.radians(max((abs(k.get("value", 0)) for k in bones.get(bone, {}).get("rotate", [])), default=0))
+    for arm in ("arm_l", "arm_r"):  # 肩膀（手臂關節）因樂器轉動在身體上的位移
+        assert peak("stick") * math.hypot(world[arm][0] - world["stick"][0], world[arm][1] - world["stick"][1]) <= tol
+    # 重疊區重心落在關節上（人.png 的右手）：仍要限制，不能照模板甩 135°
+    for c in rig["contacts"]:
+        c["point"] = world[c["a"]][:2]
+    assert contact_limits(rig, "happy")["arm_l"] < 0.5
 
 
 def _hair_lock_synth(tmp_path, lock_z):
@@ -465,3 +504,96 @@ def test_refine_does_not_shrink_to_hide_occlusion(tmp_path):
     for rd in load_json(wd / "quality" / "quality_report.json")["rounds"]:
         for fix in rd.get("fixes", []):
             assert any(a.get("attributed_to") == fix["bone"] and a["kind"] != "occluded" for a in rd["anomalies"]), rd
+
+
+def test_occluded_frame_is_drawn_for_a_limb_without_repair_mask(tmp_path):
+    """v1.3.0 實跑 03_cyber_gambler 崩潰：occluded 的手臂沒有補圖遮罩時，標記影格去讀了不存在的遮罩。"""
+    img = make_custom(tmp_path, "lockfree", (300, 420), [
+        ("leg_l", rect(115, 280, 143, 390), (60, 80, 160), 1, {}),
+        ("leg_r", rect(157, 280, 185, 390), (70, 90, 175), 2, {}),
+        ("body", rect(105, 175, 195, 300), (220, 80, 80), 3, {}),
+        ("head", rect(95, 60, 205, 172), (250, 220, 190), 4, {}),
+        ("arm_l", rect(70, 180, 104, 280), (235, 185, 145), 5, {}),
+        ("arm_r", rect(196, 180, 230, 280), (240, 195, 155), 6, {}),
+        ("hair_front", rect(20, 90, 92, 176), (90, 50, 30), 9, {"parent": "head", "role": "hair"}),  # 與手臂不重疊
+    ])
+    wd = tmp_path / "w"
+    analyze(img, wd)
+    prepare(wd)
+    assert not (wd / "repair_masks" / "arm_l.png").exists()
+    build_rig(wd)
+    r = quality.refine(wd, "happy")
+    assert "occluded:arm_l" in r["unresolved"]
+    frames = [a["frame"] for rd in load_json(wd / "quality" / "quality_report.json")["rounds"] for a in rd["anomalies"]
+              if a["kind"] == "occluded"]
+    assert frames and all((wd / f).exists() for f in frames)
+
+
+# ---------- v1.4.1：細縫與逐動作結論（spec skill-v1-4-1-delivery-quality：ring-repair-fallbacks） ----------
+
+def _arm_l_slides(wd, px, curve=None):
+    """synth_b 的左手在 Happy 第 1 秒往外平移 px（父骨頭 body 朝上，區域 y 就是畫面上的左右）。回傳細縫量測。"""
+    anims = load_json(wd / "animations.json")
+    keys = [{"x": 0, "y": 0}, {"time": 1.0, "x": 0, "y": px}, {"time": 2.0, "x": 0, "y": 0}]
+    anims["happy"]["bones"]["arm_l"] = {"translate": [{**k, "curve": curve} if curve else k for k in keys]}
+    save_json(wd / "animations.json", anims)
+    return quality.seams(wd)
+
+
+def test_seam_catches_a_thin_crack_but_not_a_wide_gap(workcopy):
+    """手臂離開身體 5 px：沿交界裂開一條細長白縫，回報部件對、動畫與時間點。
+    一口氣張開 40 px（中間沒有細縫的過程）：是正常張開的大空隙，不算細縫。"""
+    wd = workcopy("synth_b")
+    hit = next(a for a in _arm_l_slides(wd, 5)["found"] if a["subject"] == "arm_l+body")
+    assert hit["anim"] == "happy" and hit["t"] == 1.0 and hit["value"] > quality.SEAM_MAX
+    wide = _arm_l_slides(wd, 40, "stepped")
+    assert wide["worst"]["arm_l+body"]["happy"]["value"] < quality.SEAM_MAX / 5
+
+
+def test_each_animation_has_its_own_verdict(workcopy, monkeypatch):
+    """Happy 的手臂縫隙修不掉（不准縮小動作）時只有 Happy 未通過、指出原因；Idle 的結論與只做 Idle 時相同。
+    整體狀態仍取所有檢查中最差的一項。"""
+    wd = workcopy("synth_b")
+    monkeypatch.setattr(quality, "SHRINK_FLOOR", 1.0)
+    quality.refine(wd, "happy")
+    r = validate(wd)
+    happy, idle = r["animations"]["happy"], r["animations"]["idle"]
+    assert happy["status"] != "PASS" and any(w.startswith("gap:arm_") for w in happy["reasons"])
+    assert idle == {"status": "PASS", "reasons": []}
+    seams = checks(wd)["seams"]
+    assert seams["status"] == "BLOCKED" and "+body" in seams["detail"] and "happy t=" in seams["detail"]
+    assert r["status"] == next(s for s in ("FAIL", "BLOCKED", "NOT_TESTED", "PASS") if s in {c["status"] for c in r["checks"]})
+    quality.refine(wd, "idle")
+    assert validate(wd)["animations"] == {"idle": idle}
+
+
+def test_enclosed_region_warning_does_not_change_the_verdict(workcopy):
+    """封閉區域警告只出現在驗證報告的 warnings，每個檢查項目與整體狀態都不變。"""
+    wd = workcopy("synth_b")
+    before = validate(wd)
+    meta = load_json(wd / "metadata.json")
+    meta["enclosed_behind"] = [{"part": "head", "owner": "hair_back", "px": 120, "regions": 2, "bbox": [180, 100, 30, 12]}]
+    save_json(wd / "metadata.json", meta)
+    after = validate(wd)
+    assert [(c["check"], c["status"]) for c in after["checks"]] == [(c["check"], c["status"]) for c in before["checks"]]
+    assert after["status"] == before["status"] and "warnings" not in before
+    assert "head" in after["warnings"][0] and "hair_back" in after["warnings"][0] and "鏤空" in after["warnings"][0]
+
+
+def test_seam_frames_only_warp_alpha_and_match_the_full_frame_bit_for_bit(built):
+    """細縫只變形 alpha 一個通道（效能），畫面不透明度、各部件 alpha 與完整 _frame 逐位元相同。"""
+    import numpy as np
+    wd = built("synth_b")
+    ctx, skel = quality._seam_context(wd)
+    for anim, t in [(None, 0.0), *list(quality._times(skel))[::7]]:
+        full, light = quality._frame(ctx, skel, anim, t), quality._alpha_frame(ctx, skel, anim, t)
+        assert np.array_equal(full["alpha"], light["alpha"]), (anim, t)
+        assert all(np.array_equal(full["alphas"][n], light["alphas"][n]) for n in full["alphas"])
+
+
+def test_body_alpha_matches_numpy_prod_bit_for_bit():
+    import numpy as np
+    rng = np.random.default_rng(1)
+    alphas = {str(i): rng.random((64, 48)).astype(np.float32) for i in range(9)}
+    assert np.array_equal(quality._body(alphas), 1 - np.prod([1 - a for a in alphas.values()], axis=0))
+    assert quality._body({}) == 1 - np.prod([], axis=0)

@@ -1,372 +1,402 @@
-# Character-to-Spine AI
+# Character-to-Spine
 
-把一張 2D 角色圖片（PNG／JPG）做成可在 Spine 內編輯的骨架動畫：透明分層 PNG、骨架、Idle 與 Happy 動畫、Spine JSON，並在有完整版 Spine 時匯入成 `.spine` 專案。
+把一張 2D 角色圖變成可以在 Spine 播放的骨架動畫。Windows 桌面工具。
+輸入一張 PNG 或 JPG。輸出透明分層 PNG、Spine 3.8.99 JSON、Atlas、貼圖、動畫預覽 GIF 與驗收報告。
+目前是 v1.5.2 概念驗證（PoC）。拆圖、骨架、動畫、匯出可以自動跑完。被遮住的複雜區域補得不夠好時，要人工修整，工具會標出要補的範圍。
 
-使用方式是 Claude Code Skill：使用者給一張圖和一句話，Agent 看圖判斷部件，Python Core（`c2s`）完成切圖、補圖、綁骨架、做動畫、逐格品質檢查與輸出。支援範圍是人形／Q 版角色（頭、身體、兩手、兩腳，可拿或抱道具）。
-
-<p align="center">
-  <img src="docs/generalization/ren/layer_preview.png" width="640" alt="人.png：原圖、圖層重組、部件外框與 pivot">
-  <img src="docs/generalization/rq/happy_python_simulation_preview.gif" width="200" alt="Happy 動畫的 Python Simulation Preview">
-</p>
-<p align="center"><sub>左：原圖／分層後重組／部件外框與 pivot。右：Happy 動畫（Python Simulation Preview，不是 Spine 算圖）。</sub></p>
+| 項目 | 內容 |
+|---|---|
+| 版本 | 1.5.2，PoC RC（發布候選） |
+| 平台 | Windows |
+| 入口 | 桌面 APP、Claude Code 與 Codex 的 Skill、`c2s` 指令列 |
+| 動畫 | Idle 一律包含，可加 Happy、Walk、Shake |
+| 輸出格式 | Spine 3.8.99 JSON 與 Atlas。不產生原生 `.spine` 專案 |
+| 雲端 | 預設在本機處理。分析新圖要你同意才送 AI 服務；用 Skill 時，道具與後方頭髮補不好會上傳單一部件標記圖給 Codex 產圖，上傳前會告知，說不要就不送 |
 
 ## 目錄
 
-- [效果展示](#效果展示)
-- [快速開始：安裝 Claude Skill](#快速開始安裝-claude-skill)
-- [流程](#流程)
-- [架構](#架構)
-- [測試](#測試)
-- [輸出](#輸出)
-- [CLI（開發與除錯）](#cli開發與除錯)
-- [限制與已知問題](#限制與已知問題)
-- [開發者](#開發者)
+1. [實際畫面](#實際畫面)
+2. [流程](#流程)
+3. [系統組成](#系統組成)
+4. [安裝與三種使用方式](#安裝與三種使用方式)
+5. [指令一覽](#指令一覽)
+6. [品質模式](#品質模式)
+7. [資料安全](#資料安全)
+8. [已知限制與待優化](#已知限制與待優化)
+9. [專案結構](#專案結構)
+10. [開發與測試](#開發與測試)
+11. [授權與第三方](#授權與第三方)
 
-## 效果展示
+## 實際畫面
 
-以下圖片都是 `c2s` 實際輸出，放在 `docs/generalization/<案例>/`。
+### 桌面 APP
 
-### 1. 拆成透明分層
+![桌面 APP 主視窗：左側角色預覽與部件清單，右側自動化步驟、動畫類型、部件檢查，下方狀態列列出待優化項目與建議](docs/assets/readme/app_main.png)
 
-Agent 看 `grid_overlay.png`（原圖加座標格線）寫出 `parts.json`，`c2s` 依此切出每個部件。檢查圖三欄依序是原圖、圖層重組（洋紅＝沒有分配到部件的像素）、部件外框與 pivot，外框標籤寫著前後順序與補圖狀態（`ok`、`auto_repaired`、`needs_manual`）。
+截圖是離屏拍攝的合成測試角色，跑完品質檢查之後的畫面。狀態列寫出「待優化 N 項」，每一項附建議做法。這張截圖拍在按鈕鎖住之前，所以 **局部補圖** 與 **版本還原** 看起來還能按，見下一段。
 
-![人.png 的分層檢查圖](docs/generalization/ren/layer_preview.png)
+### 補圖的修復前後
 
-`人.png` 切成 10 個部件：hair_back、leg_l、leg_r、body、skirt、head、flower_crown、guitar、arm_l、arm_r。圖層重組與原圖的差異 `recompose_mae` 為 0.0014。
+被頭擋住的後髮，原圖裡看不到。動畫一轉頭就會露出來，所以要補。下圖由左到右是原圖裁切、上一版交付、這一版（Codex 產圖後在本機對位融合）。上排是透明格底，下排是深灰底。
 
-### 2. 骨架與動畫
+![後髮修復前後對比：原圖裁切、上一版交付、這一版](docs/assets/readme/repair_hair_back_before_after.png)
 
-骨架由部件位置推算，產生 Idle（2.0 秒）與 Happy（2.4 秒）兩段循環動畫。下圖上排是原圖、骨架初始姿勢算圖、骨架（藍點＝pivot、紅＝骨頭方向、灰＝父子關係），下排是 Idle 與 Happy 的關鍵影格。
+兩位獨立審查者都判這一版的後髮比上一版好，但單獨看仍待優化。這張圖說明工具能補到哪裡，不代表美術可以直接使用。
 
-![人.png 的骨架與動畫關鍵影格](docs/generalization/ren/visual_sheet_final.png)
+這張後髮是 2026-12-02 驗證輪產生的，當時還沒有 `c2s imagegen`。它有 50 個像素被純度檢查標記，所以是逐像素補丁放進正式版，沒有經過發布關卡。用新的 `c2s imagegen` 重做同一個部件時，發布關卡因為臉上 694 個像素疑似混入而擋下，正式版不變。這兩件事記在 `docs/acceptance/v1.5.2/closure/CLOSURE.md` 與 `docs/acceptance/v1.5.2/imagegen_flow/`。
 
-| 人物 拷贝（抱吉他） | 预中奖（捧花） |
-|---|---|
-| <img src="docs/generalization/rq/happy_python_simulation_preview.gif" width="300" alt="人物 拷贝 Happy 預覽"> | <img src="docs/generalization/yz/happy_python_simulation_preview.gif" width="300" alt="预中奖 Happy 預覽"> |
+### 動畫預覽
 
-預覽 GIF 都是 **Python Simulation Preview**：用自寫的骨架求值器算出來的，不是 Spine 算圖。
+<img src="docs/assets/readme/preview_happy.gif" alt="Happy 動畫預覽，Python 模擬算圖" height="320">
 
-### 3. 逐格品質檢查
-
-`c2s refine` 逐格檢查破洞、關節縫隙、手與道具分開、穿插、補圖草稿露出，發現問題就降低該骨頭的動作幅度後重跑，最多 3 輪。`visual_check.png` 把 Happy／Idle 關鍵影格與接觸點畫在一起：實心點跟著手臂、空心圈跟著道具，點在圈中央表示手沒有離開吉他。
-
-![人.png 的視覺驗收圖](docs/generalization/ren/repair/visual_check.png)
-
-### 4. 人工補畫清單
-
-被遮住的區域只做 OpenCV 邊緣延伸，結果只當草稿。被大面積遮擋、或補得不可靠又會在動畫中露出的部件，列為人工補畫，並附三格對照圖：原圖範圍、目前圖層（洋紅＝自動補上的區域）、動畫中露出最多的那一格。
-
-![body 部件的補畫參考圖](docs/generalization/ren/repair/repair_body.png)
-
-`人.png` 的 body 被吉他擋住 87%，所以列為需人工補畫。補畫完成後交給 Claude，或執行 `c2s prepare --replace body=fixed_body.png`，重跑後動畫會自動放寬原本為了遮草稿而縮小的動作。
-
-### 5. 陌生角色
-
-同一套流程套用在沒看過的角色上（圖片來自 Wikimedia Commons，CC BY-SA）。等級依 `docs/GENERALIZATION_TEST_MATRIX.md` 的凍結規則判定：
-
-| A 正面 Q 版（PARTIAL） | B 3/4 側面長裙（PARTIAL） | H2 拿夾板（PARTIAL） | N3 握拳伸向鏡頭（PARTIAL） |
-|---|---|---|---|
-| <img src="docs/generalization/A/happy_python_simulation_preview.gif" width="180" alt="A"> | <img src="docs/generalization/B/happy_python_simulation_preview.gif" width="180" alt="B"> | <img src="docs/generalization/H2/happy_python_simulation_preview.gif" width="180" alt="H2"> | <img src="docs/generalization/N3/happy_python_simulation_preview.gif" width="180" alt="N3"> |
-
-PARTIAL 表示分層、骨架、動畫都產生了，但仍有部件要人工補畫或有小瑕疵。完整結果見[測試](#泛化測試陌生角色)。
-
-## 快速開始：Codex（v1.2.1）
-
-1. 解壓 `character-to-spine-skill-v1.2.1.zip`，在解壓出的 `character-to-spine` 資料夾裡執行一次安裝（不需要系統管理員權限）：
-
-   ```powershell
-   Expand-Archive character-to-spine-skill-v1.2.1.zip -DestinationPath $env:TEMP\c2s
-   powershell -ExecutionPolicy Bypass -File $env:TEMP\c2s\character-to-spine\install.ps1
-   ```
-
-   安裝程式會檢查 Python、Codex、內建 image_gen 與 Spine，把 Skill 放到 `~/.agents/skills`（Codex）與 `~/.claude/skills`（有 Claude Code 時），並在 `%LOCALAPPDATA%\character-to-spine\runtime` 建立執行環境。最後印出 `c2s doctor` 的中文檢查結果。重複執行就是更新；`install.ps1 -Uninstall` 只移除它建立的東西，不會動你的專案與圖片。
-2. 把角色圖片放進專案資料夾，在 Codex 輸入一句話：
-
-   > $character-to-spine 請將 hero.png 自動拆補圖並製作 Happy 動畫，輸出 Spine。
-
-   不開互動介面時（PowerShell 要用單引號，`$character` 才不會被當成變數）：
-
-   ```powershell
-   codex exec -s workspace-write '$character-to-spine 請將 hero.png 自動拆補圖並製作 Happy 動畫，輸出 Spine。我同意把這張角色圖交給 Codex 內建 image_gen 補畫被遮住的部分。'
-   ```
-3. Codex 會先問你一次：是否同意把角色圖交給內建 `image_gen`（雲端）補畫被遮住的部位。不同意也能完成，只是大面積遮擋的部件會列入人工補畫清單。不需要 API Key，也不需要選模型。
-
-之後可以用一句話修改：
-
-| 你說 | 會發生什麼 |
-|---|---|
-| 「請將 hero.png 自動拆補圖」 | 只拆圖、補圖，不做骨架與動畫 |
-| 「請修正右手的補圖，其他部件保持不變」 | 只重做該部件（換策略、生成、數值判定、目視判定），其他圖層檔案不變 |
-| 「請讓角色的動作更活潑」 | 寫入 `motion_overrides` 後重跑，回報倍率 |
-| 「請輸出 Spine 動畫專案」 | `c2s spine import` 另存新版本；沒有完整版 Spine 時為 BLOCKED，只交付 Spine JSON |
-| 「請開啟 Spine 預覽」 | `c2s spine open` 開最新版本；沒有專案時改給 GIF 預覽並說明原因 |
-
-中途被中斷（關掉視窗、記憶體不足）時，再說一次同一句話即可：流程用 `c2s run --resume` 跳過已完成的階段，生成式補圖的次數也不會歸零。
-
-生成式補圖的原理與限制見 `skills/character-to-spine/references/generative-repair.md`，驗收結果見 `docs/acceptance/v1.2.1/`。
-
-## 快速開始：安裝 Claude Skill
-
-需要：Claude Code、Python 3.11 以上（`python --version` 確認）、第一次使用時可連網（下載 numpy、Pillow、OpenCV）。不需要 API Key 或付費服務。
-
-1. 解壓 `character-to-spine-skill-v1.2.0.zip`，得到 `character-to-spine/` 資料夾。
-2. 放到下列其中一處：
-   - 只給某個專案用：`<專案>\.claude\skills\character-to-spine\`
-   - 所有專案都能用：`%USERPROFILE%\.claude\skills\character-to-spine\`（macOS／Linux：`~/.claude/skills/character-to-spine/`）
-
-   ```powershell
-   Expand-Archive character-to-spine-skill-v1.2.0.zip -DestinationPath .claude\skills
-   ```
-3. 把角色圖片放進專案資料夾，啟動 Claude Code，說一句話即可，例如：
-
-   > 請將 hero.png 拆補圖、建立骨架，製作 Idle／Happy 動畫並輸出結果。
-
-   也可以用 `/character-to-spine hero.png`。
-
-Claude 會自己分析角色、寫部件描述、執行切圖到輸出的全部步驟，最後回報狀態、輸出位置與需要人工補畫的部件。你不需要執行任何 Python 指令。第一次使用時，Skill 會在自己的資料夾建立 `.venv` 安裝執行環境（約 1～3 分鐘），之後不再重裝。解除安裝就是刪掉 `character-to-spine/` 資料夾。
-
-人工補畫好某個部件後，把 PNG 交給 Claude，說「用 fixed_body.png 取代 body」即可匯回並重新產生動畫。
-
-### 完整版 Spine（選用）
-
-建立 `.spine` 需要 Spine Essential 或 Professional。設定環境變數 `SPINE_EXE` 指向 `Spine.com` 後，同樣的流程會一併建立 `.spine` 專案。只有試用版或沒有安裝時，這一項標示為 BLOCKED，其餘輸出照常產生。輸出的 Spine JSON 可以用 Spine Editor 的「匯入資料」開啟。
+預覽 GIF 由本程式的 Python 模擬算圖產生，不是 Spine 的算圖。實際播放以官方 Skeleton Viewer 3.8.99 為準。
 
 ## 流程
 
 ```mermaid
-flowchart TD
-    U["使用者：圖片 + 一句話"] --> A["c2s analyze<br/>去背、grid_overlay.png"]
-    A -->|結束碼 2：缺 parts.json| P["Agent 看圖<br/>寫 圖名.parts.json"]
-    P --> R["c2s run"]
-    subgraph Core["Python Core：c2s run 依序執行"]
-        direction LR
-        R1[prepare<br/>切圖・補圖] --> R2[rig<br/>骨架] --> R3[animate<br/>Idle／Happy] --> R4[refine<br/>逐格檢查＋自動修正 ≤3 輪] --> R5[export<br/>Spine JSON／.spine] --> R6[validate] --> R7[preview・report]
+flowchart LR
+    IMG["角色圖片<br>PNG、JPG"] --> PARTS["部件清單<br>parts.json"]
+    PARTS --> SPLIT["拆圖<br>透明分層、像素歸屬"]
+    SPLIT --> FILL["補圖<br>補上被遮住的地方"]
+    FILL --> RIG["骨架"]
+    RIG --> ANIM["動畫<br>Idle、Happy、Walk、Shake"]
+    ANIM -. "露出範圍" .-> FILL
+    ANIM --> EXPORT["匯出<br>Spine 3.8.99 JSON、Atlas"]
+    EXPORT --> VIEWER["官方 Skeleton Viewer 3.8.99"]
+    LOCAL["本機補圖<br>邊緣延伸、成對鏡射、MI-GAN"] --> FILL
+    ST["See-through<br>本機模型"] --> FILL
+    CODEX["Codex 產圖<br>雲端，需同意"] --> FILL
+```
+
+| 階段 | 做什麼 | 主要輸出 |
+|---|---|---|
+| 部件清單 | AI Agent 看圖，寫出每個部件的範圍、圖層順序與關節位置。核心不自己判斷哪裡是頭、哪裡是手 | `<圖名>.parts.json` |
+| 拆圖 | 每個看得見的像素只歸給一個部件，切成透明 PNG | `layers/`、`layer_preview.png` |
+| 補圖 | 動畫做完後，只補動作會露出的那一圈。補不好的部件列入人工補畫清單 | `layers/`、`repair_tasks.md` |
+| 骨架與動畫 | 依部件與關節建骨架，產生動畫關鍵影格。幅度、速度、頭髮擺動、身體彈性可調 | `rig.json`、`animations.json` |
+| 品質檢查 | 逐格檢查破洞、關節縫隙、部件分離、穿插、補圖露出、交界細縫 | `quality/quality_report.json` |
+| 匯出 | 產生 Spine 3.8.99 檔案與交付資料夾 | `spine/`、`deliver/`、`validation_report.json` |
+
+補圖只對這次產生的動畫有效。加動作或改圖層順序後要重算，驗收報告的 `exposure_scope` 會檢查這件事。
+
+## 系統組成
+
+```mermaid
+flowchart TB
+    USER["使用者"]
+    APP["桌面 APP<br>character_to_spine_assistant"]
+    SKILL["Skill<br>Claude Code、Codex"]
+    CLI["指令列 c2s"]
+    CORE["編譯核心<br>character_to_spine"]
+    AGENT["本機已登入的<br>Claude Code、Codex"]
+    VIEWER["官方 Skeleton Viewer 3.8.99"]
+    WORK["工作目錄 output/圖名<br>專案鎖 .c2s.lock"]
+    USER --> APP
+    USER --> SKILL
+    USER --> CLI
+    APP -- "直接匯入" --> CORE
+    SKILL -- "啟動器轉呼叫已安裝的 c2s" --> CLI
+    CLI --> CORE
+    APP -. "分析新圖，需同意" .-> AGENT
+    CORE --> WORK
+    CORE --> VIEWER
+```
+
+- APP 直接匯入核心套件。`c2s` 是同一個套件的指令列入口。
+- Skill 不含核心。它的啟動器 `skills/character-to-spine/scripts/c2s.py` 只從三個位置找已安裝的 `c2s`，版本相同才執行。三個位置是環境變數 `C2S_CLI`、安裝檔登記的 `%LOCALAPPDATA%\character-to-spine\cli.json`、交付資料夾裡的可攜版。
+- 發布版的核心用 Cython 編成原生模組（`scripts/release/build_core.py`）。
+- 三個入口寫同一個角色時，靠專案鎖 `.c2s.lock` 排隊。被擋下的一方不寫任何檔案，結束碼 4。
+- 每個寫入操作先替工作目錄與來源旁的人工修補資料夾做快照。被擋下、失敗或取消時還原。
+
+## 安裝與三種使用方式
+
+三種方式共用同一份核心，結果相同。官方 Skeleton Viewer 與 Java 不隨產品提供，第一次使用時另外下載。
+
+### 方式一：桌面 APP
+
+1. 執行交付資料夾的 `APP\Character-to-Spine-Assistant-v1.5.2-Setup.exe`，或直接執行 `APP\Portable\` 裡的可攜版。不需要系統管理員權限，也不需要 Python。
+2. 按 **環境設定**，下載官方 Skeleton Viewer 與 Java。
+3. 按 **AI 設定**，選 Claude Code、Codex 或自動。APP 借用本機已登入的命令列工具看圖寫部件清單。
+4. 按 **匯入角色圖片**，再按 **一鍵生成角色**。第一次分析新圖時，APP 會先問你是否同意把圖片交給 AI。
+5. 生成後可以拖滑桿調動畫參數、按 **品質檢查**、按 **匯出角色資產**。
+
+下列功能在 APP 裡是灰色、不能按。滑鼠移上去會顯示「尚未開放」與預計功能：
+
+| 按鈕 | 預計功能 | 現在的替代做法 |
+|---|---|---|
+| **局部補圖** | 選一個部件，交給 Codex 產圖補上被遮住的地方，本機對位後換上 | `c2s imagegen prepare`、`run`、`apply` |
+| **重新補圖** | 只重新補這個部件被遮住的地方，其他部件不變 | `c2s imagegen` 或 `c2s prepare --replace` |
+| **版本還原** | Viewer、動畫參數與網格回到上一個發佈版本 | `c2s viewer sync --restore` |
+| 補圖來源 **人工替換** | 用自己修好的 PNG 取代部件，看過前後比較再套用 | `c2s prepare --replace <部件>=<修好的.png>` |
+
+從原始碼啟動：
+
+```powershell
+.venv\Scripts\python.exe -m pip install -e ".[assistant]"
+.venv\Scripts\python.exe -m character_to_spine_assistant
+```
+
+### 方式二：Claude Code 或 Codex 的 Skill
+
+先安裝 APP 或保留可攜版的資料夾結構，Skill 才找得到 `c2s`。
+
+```powershell
+# 在交付資料夾執行。需要 Python 3.11 以上，不需要系統管理員權限
+powershell -NoProfile -ExecutionPolicy Bypass -File Skills\character-to-spine\install.ps1
+```
+
+安裝後，把角色圖放進專案資料夾，對 Agent 說一句話：
+
+> 請將 hero.png 拆補圖、建立骨架，製作 Idle 與 Happy 動畫，並在 Skeleton Viewer 顯示。
+
+Agent 會看圖寫部件清單、執行 `c2s`、檢查輸出，最後回報結論、待優化項目與檔案位置。
+
+- 請從 repo 外的資料夾啟動 Agent。Skill 發現自己在這個原始碼 repo 裡就會停止，因為 Agent 讀到的程式碼會上傳到它的雲端。
+- 道具與後方頭髮本機補不好時，Skill 一律用 Codex 產圖補（見下方「Codex 產圖補一個部件」），不再逐次詢問。上傳前 Agent 會先說明是哪幾個部件；你說不要上傳，它就跳過這一步。其他部件不產圖。
+
+| `install.ps1` 選項 | 作用 |
+|---|---|
+| 不加選項 | 安裝或更新 Skill。更新前先備份舊版 |
+| `-Viewer` | 下載官方 Skeleton Viewer 3.8.99。沒有 Java 時一併下載可攜式 JRE |
+| `-SeeThrough` | 安裝本機 See-through 圖層分解。需要 8 GB 以上的 NVIDIA GPU，約 14 GB |
+| `-Inpaint` | 安裝本機補圖模型 MI-GAN。只用 CPU |
+| `-Restore` | 還原到最近一次備份的 Skill |
+| `-Uninstall` | 移除 Skill |
+
+操作規則見 [SKILL.md](skills/character-to-spine/SKILL.md)，一句話對應哪條指令見 [user-requests.md](skills/character-to-spine/references/user-requests.md)。
+
+### 方式三：`c2s` 指令列
+
+```powershell
+c2s doctor                                      # 檢查環境
+c2s run hero.png --resume --viewer              # 新角色：Idle 與 Happy，完成後在 Viewer 顯示
+```
+
+第一次沒有 `hero.parts.json` 時，`c2s run` 停在解析階段，結束碼 2。照 [parts-format.md](skills/character-to-spine/references/parts-format.md) 寫好部件清單，再跑同一條指令。用 Skill 時，這一步由 Agent 做。
+
+## 指令一覽
+
+指令以 `src/character_to_spine/cli.py` 為準。每條都可以加 `-w <工作目錄>`，沒加時用上一次的角色。
+
+### 日常操作
+
+已有成果的角色，每種操作用一條固定指令。`c2s run` 對已有成果的角色會拒絕，並列出該用的指令。
+
+| 要做的事 | 指令 |
+|---|---|
+| 新角色 | `c2s run hero.png --resume --viewer` |
+| 加動作或改了部件清單 | `c2s run hero.png --resume --regenerate --motion happy,walk`，先備份再重做 |
+| 調動畫參數後同步 | 把數值寫進 `<圖名>.parts.json` 的 `motion_overrides`，再 `c2s update --viewer` |
+| 參數清回預設 | `c2s update --reset happy.speed`，全部清掉用 `c2s update --reset --all` |
+| 只換一個部件 | `c2s prepare --replace body=fixed_body.png`。相鄰部件也要更新時加 `--expand` |
+| Mesh 開關與面數 | `c2s mesh --on --target 2000`、`c2s mesh --off`、`c2s mesh status` |
+| 品質檢查，唯讀 | `c2s check` |
+| 更新驗收報告 | `c2s validate` |
+| 還原上一版 | `c2s viewer sync --restore` |
+| 交出成果 | `c2s export --to <資料夾>` |
+
+`c2s mesh --target` 的範圍是 100 到 3000 個三角面，以整個角色計算。舊專案存了更大的值時，照 3000 處理並寫一則提醒。
+
+指令只動你指定的部件與動畫：
+
+- `c2s prepare --replace` 只改寫指定的部件。Standard 與 High Quality 專案都一樣，其他部件的圖層與動畫不變。
+- `c2s refine` 沒加 `--motion` 時，沿用專案現有的動畫清單，不會少掉 Walk 或 Shake。
+- `c2s viewer sync --restore` 也會放回那一版的骨架、動畫與圖層，之後 `c2s export` 匯出的就是還原的版本。
+
+### Codex 產圖補一個部件
+
+要先用 `c2s consent <圖片>` 記錄你同意。這條指令要等第一次 `c2s run` 建好工作目錄之後才能執行。三步都只處理一個部件：
+
+| 步驟 | 指令 | 做什麼 |
+|---|---|---|
+| 1 | `c2s imagegen prepare <工作目錄> --part hair_back` | 在使用者資料目錄建一個隔離資料夾，只放 `input.png` 與 `prompt.txt` |
+| 2 | 在 Codex 裡用內建 `image_gen` 照 `prompt.txt` 產圖，或執行 `c2s imagegen run <代號>` | 產生補好的圖。`run` 給沒有內建產圖的 Agent 用，它在隔離資料夾以唯讀沙箱呼叫 `codex exec`，需要已安裝並登入的 Codex CLI |
+| 3 | `c2s imagegen apply <工作目錄> --part hair_back --image <產出的圖>` | 本機對位、配色，只把產圖放進要補的地方。接著走 `c2s prepare --replace` 的發布關卡 |
+
+用 Skill 時一律產圖：所有角色的道具與後方頭髮，本機補不好、或純度檢查找到混進別的部件（`foreign`）或補超出範圍（`overfill`）時，Agent 照上面三步做，每個部件最多 3 次。手臂、身體、頭、腿、裙子不產圖，照常列人工補畫。
+
+### 全部子指令
+
+| 子指令 | 作用 |
+|---|---|
+| `run` | 一次跑完整個流程。`--resume` 接續，`--regenerate` 允許改寫已有成果 |
+| `analyze` | 讀圖、去背、檢查 `parts.json` |
+| `prepare` | 依 `parts.json` 切出透明分層。`--replace` 換一個部件，`--generated` 匯入生成圖 |
+| `rig` | 建立骨架 |
+| `animate` | 產生動畫關鍵影格 |
+| `expose` | 只保留動畫會露出的補圖範圍 |
+| `refine` | 逐格檢查並自動收小動作幅度，最多 3 輪，結束時匯出 |
+| `export` | 輸出 Spine 3.8.99 JSON 與 Atlas。`--to` 另產生交付資料夾 |
+| `validate` | 產生 `validation_report.json` |
+| `check` | 唯讀品質檢查 |
+| `preview` | 輸出動畫預覽 GIF |
+| `update` | 只套用動畫參數，沒受影響的階段沿用 |
+| `mesh` | Mesh 開關、目標面數、各部件密度 |
+| `viewer` | 官方 Skeleton Viewer 的開啟、同步、檢查、關閉 |
+| `spine` | Spine Editor 橋接。需要你自己的 Spine 授權 |
+| `consent` | 記錄你同意把這張圖交給 Codex 產圖 |
+| `review` | 記錄生成補圖的目視判定 |
+| `repair-log` | 自行修正的嘗試紀錄 |
+| `doctor` | 檢查 Python、套件、Codex、Spine 與 Skill 的安裝位置 |
+| `imagegen` | Codex 產圖補單一部件：`prepare`、`run`、`apply` |
+
+結束碼：0 完成、1 失敗、2 還缺資料或要你決定、3 超出支援範圍、4 這個角色正被另一個程式寫入。結束碼 0 不等於品質合格，要看 `validation_report.json` 的每一項。
+
+## 品質模式
+
+`c2s run` 與 `c2s prepare` 有 `--quality standard|high`。APP 在 **品質模式** 下拉選單切換。
+
+| 項目 | Standard（預設） | High Quality |
+|---|---|---|
+| 指令 | 不用加 | `--quality high` |
+| 補圖方式 | 補圖來源依序是邊緣延伸、See-through、成對鏡射、MI-GAN、生成圖、人工修補圖 | 先重建完整部件輪廓。被遮住的區域分成一塊一塊，每塊從多個候選挑一個通過對位、配色、純度、接縫檢查的 |
+| 分塊挑候選的範圍 | 不分塊 | 只有剛體道具與後方背層。頭、身體、四肢、裙子維持原內容，缺口列入人工補畫 |
+| 額外輸出 | 無 | `hq/report.json`、補圖範圍圖 `hq/coverage.png`、每個部件的輪廓 `masks/<部件>.outline.png` |
+| 速度 | 較快 | 較慢 |
+
+兩種模式都會經過同一道發布關卡。圖層混進別的部件、補圖超出範圍、露出空白或改到原圖像素時不發布，檔案回到操作前的狀態。
+
+## 資料安全
+
+| 情況 | 圖片去哪裡 |
+|---|---|
+| 拆圖、補圖、骨架、動畫、See-through、MI-GAN | 只在本機 |
+| APP 或 Skill 分析新圖、寫部件清單 | 你同意後，交給本機已登入的 Claude Code 或 Codex，由它們送到各自的雲端。不同意就不送，你可以自己寫 `<圖名>.parts.json` |
+| Codex 產圖補畫 | 你同意後（`c2s consent`），只送單一部件的標記圖，見下圖。用 Skill 時，道具與後方頭髮一律產圖，上傳前告知，說不要就不送 |
+
+```mermaid
+flowchart LR
+    subgraph LOCAL["本機專案 output/圖名"]
+        LAYER["部件圖層與遮罩"]
+        SIDE["imagegen/部件.json<br>對位資料"]
+        GATE["發布關卡<br>prepare --replace"]
     end
-    R --> R1
-    R7 --> C{"Agent 檢查<br/>layer_preview.png<br/>visual_check.png"}
-    C -->|切錯、pivot 錯、漏切<br/>同一問題最多 3 輪| P
-    C -->|通過| O["回報：validation_report 每一項狀態<br/>輸出位置、人工補畫清單"]
-    O -.->|補畫完成| X["c2s prepare --replace 部件=修好.png"] -.-> R
+    subgraph ISO["隔離資料夾<br>使用者資料目錄，不在 repo 或專案裡"]
+        IN["input.png<br>只有這個部件，要補的地方塗洋紅"]
+        PR["prompt.txt"]
+    end
+    CLOUD["Codex 內建 image_gen<br>雲端"]
+    LAYER -- "imagegen prepare" --> IN
+    LAYER --> SIDE
+    IN --> CLOUD
+    PR --> CLOUD
+    CLOUD -- "產出的圖" --> FUSE["imagegen apply<br>本機對位融合"]
+    SIDE --> FUSE
+    FUSE --> GATE
 ```
 
-| 步驟 | 誰做 | 產物 |
+- 送出的只有一張圖。圖上只有這個部件看得見的像素，疊在白底上，要補的地方塗成洋紅色。原圖、其他部件、專案檔與原始碼都不送。
+- `c2s imagegen run` 執行前會檢查隔離資料夾。資料夾在 git 工作樹或 c2s 專案裡，或多了 `input.png`、`prompt.txt` 以外的檔，就拒絕執行。
+- 提示詞第一段要求 Codex 只讀寫目前資料夾，不執行 shell 指令。
+- 融合時，原圖看得見的像素一律不改。產圖只放進要補的範圍，再經過純度關卡。
+
+其他規則：
+
+- 原圖不會被修改。
+- 工具不要求 API Key，也不會改用其他雲端服務。
+- 程式與文件不寫開發機的絕對路徑與使用者名稱。`scripts/release/security_scan.py` 做本機掃描。
+
+## 已知限制與待優化
+
+v1.5.2 是 PoC，不是上市產品。各項驗收結果記在 `docs/acceptance/v1.5.2/gates.json`，最終採用的部件記在 `docs/acceptance/v1.5.2/closure/CLOSURE.md`。這兩個檔在開發機上，不在版控內。
+
+### 待優化
+
+| 項目 | 現況 | 建議 |
 |---|---|---|
-| 分析 | `c2s analyze` | `source_rgba.png`、`grid_overlay.png`；沒有 parts.json 時結束碼 2 並輸出範本 |
-| 判斷部件 | Agent（看圖） | 圖片旁的 `<圖名>.parts.json`：部件多邊形、前後順序、pivot、`attach`（手與道具）、`absent`、`role: ground`（影子） |
-| 切圖與補圖 | `c2s prepare` | `layers/*.png`、`metadata.json`；依遮擋比例分級：自動補、補了但不可靠、需人工 |
-| 骨架 | `c2s rig` | `rig.json`；由部件位置推算骨頭，單手持物時道具掛在手下，雙手抱持時手掛在道具下 |
-| 動畫 | `c2s animate` | `animations.json`；Idle 與 Happy 模板，依角色高度縮放、左右對稱、頭髮與裙擺有次要動作 |
-| 品質檢查 | `c2s refine` | `quality/quality_report.json`、`tuning.json`、異常影格；修不掉的標 BLOCKED |
-| 輸出 | `c2s export` | `spine/character.json`（Spine 4.3）、`spine/images/`；有完整版 Spine 時另有 `.spine` |
-| 驗證 | `c2s validate` | `validation_report.json`：每個項目 PASS／FAIL／BLOCKED／NOT_TESTED |
-| 預覽與報告 | `c2s preview` | GIF 預覽、`report/visual_check.png`、`report/repair_priority.md`、補畫三格對照圖 |
+| 獨立部件的美術品質 | 七個重點角色的獨立部件目視審查都沒有全面通過。最終輪只有 4 個 Codex 產圖的部件留在正式版，審查者判為比上一版好，單獨看仍待優化 | 複雜遮擋區照 `repair_tasks.md` 人工補畫，再用 `c2s prepare --replace` 換上 |
+| High Quality 的自動補圖 | 只套用到剛體道具與後方背層 | 人體部件的缺口先人工補畫 |
+| 純度檢查的誤判 | 深色頭髮補在深色臉部彩繪後方的誤判已修（改看部件自己的材質）；其他顏色很接近的相鄰部件仍可能被判成同一個部件 | 先逐像素查證，再決定是否改圖 |
+| Walk | 原圖是跳在半空中的姿勢時，Walk 會變成原地小跳步。四個角色兩腳落地高度不一致 | 換站姿的原圖，或只用 Idle、Happy |
+| 自然語言入口 | Claude Code 6 個案例通過 6 個。Codex 4 個有效案例通過 3 個，失敗的「還原後匯出」是產品缺陷，這一輪已修，修正後沒有重測 | 在新版 Skill 上重測 Codex 的還原後匯出、換部件、生成新角色 |
+| 效能 | 在記憶體壓力下量，多項沒有達到目標。例如幅度沒算過的更新 43 到 47 秒，目標約 15 秒 | 在乾淨機器上重量 |
 
-結束碼：`0` 完成（各項狀態仍以 `validation_report.json` 為準）、`1` 失敗（看 `c2s_error.log`）、`2` 需要補資料後接續、`3` 宣告超出支援範圍（`unsupported`）。
+### 不支援
 
-## 架構
+- 原生 `.spine` 專案。產生它需要 Spine Editor 的授權，所以只輸出 Spine 3.8.99 JSON、Atlas 與貼圖。
+- IK、表情、手肘與膝蓋彎曲。
+- 坐姿、躺姿、四足、多個角色。
+- 軟體授權系統、安裝檔程式碼簽章、Spine 商業散布授權。
+
+### 沒有實測
+
+- Mesh 在官方 Skeleton Viewer 的實際播放與記憶體。
+- 真人驗收。上一輪由 Agent 在隔離桌面操作已安裝的 APP，8 大項通過，但不是真人。
+- 這一輪鎖住按鈕、Mesh 上限 3000、`c2s imagegen` 之後的整輪回歸與安裝檔重建。
+- 新角色的通用性。沒有未參與開發、又有使用權的新圖片。
+
+核心編譯成原生模組，只提高逆向成本，不保證無法還原。
+
+## 專案結構
 
 ```
-Agent（Skill）       看圖 → 寫 parts.json → 檢視 layer_preview / visual_check → 修正
-                                  │
-                                  ▼
-Python Core（c2s）   analyze → prepare → rig → animate → refine → export → validate → preview
-                                  │
-                                  ▼
-Spine CLI（完整版）            JSON → .spine → 匯出回 JSON 比對
+.
+├── src/
+│   ├── character_to_spine/             核心與指令列入口
+│   └── character_to_spine_assistant/   桌面 APP
+├── skills/character-to-spine/          Skill：SKILL.md、references/、scripts/、install.ps1
+├── scripts/
+│   ├── release/                        建置、稽核、測試、交付組裝
+│   └── dev/                            文件轉 PDF、簡報產生、量測
+├── packaging/                          PyInstaller 與 Inno Setup 設定、授權全文
+├── tests/                              回歸測試
+├── tools/spine38-sampler/              用官方 3.8 runtime 取樣的小工具
+├── openspec/                           規格、變更提案、設計、工項
+├── examples/                           測試用的範例圖
+├── docs/                               文件、驗收資料、README 用圖
+├── CHANGELOG.md
+├── LICENSES.md
+└── THIRD_PARTY_NOTICES.md
 ```
 
-語意判斷（哪裡是頭、手）只發生在 Agent 層。Python 只處理資料，不做語意辨識，可以獨立執行與測試。Skill 內附啟動器與 wheel，不依賴本專案的 `.venv`。
+`output/` 是執行時的產出，不在版控內。每個角色的工作目錄預設是 `output/<圖名>/`。
 
-### 模組（`src/character_to_spine/`）
-
-| 檔案 | 職責 |
+| 主要模組 | 責任 |
 |---|---|
-| `cli.py` | 指令解析、結束碼、錯誤紀錄 `c2s_error.log` |
-| `pipeline.py` | 工作目錄解析、`run` 串接全部步驟 |
-| `analyzer.py` | 讀圖、去背、座標格線圖、`parts.json` 檢查 |
-| `image_processor.py` | 切圖、遮擋分級修補、單一部件重做與替換、修補任務、檢查圖 |
-| `providers/` | 修補函式介面 `repair(rgb, unknown) -> rgb`，目前只有 OpenCV（Telea）實作 |
-| `rig_builder.py` | preset、由 metadata 推算骨頭、附件與持物階層 |
-| `animation_builder.py` | Idle／Happy 模板（依 role 查表、乘上 motion） |
-| `quality.py` | 逐格品質檢查（破洞、縫隙、接觸、穿插、草稿露出）與自我修正 |
-| `spine_exporter.py` | Spine JSON 組裝、Spine CLI 匯入與往返驗證 |
-| `preview.py` | 骨架求值器：初始姿勢算圖、Python Simulation Preview |
-| `validator.py` | 檢查實際輸出，產生 `validation_report.json` |
-| `report.py` | 修補優先順序、補畫三格對照圖、視覺驗收總覽 |
+| `cli.py`、`pipeline.py` | 子指令、結束碼、階段串接、防誤重生 |
+| `analyzer.py`、`image_processor.py`、`ownership.py` | 讀圖、去背、拆圖、像素歸屬 |
+| `exposure.py`、`hq.py`、`fusion.py` | 露出範圍與補圖、High Quality 重建、候選融合 |
+| `seethrough.py`、`inpaint.py`、`gen_repair.py` | See-through、MI-GAN、生成圖匯入 |
+| `rig_builder.py`、`animation_builder.py`、`mesh.py` | 骨架、動畫、網格 |
+| `quality.py`、`validator.py`、`cleanliness.py` | 逐格量測、純度關卡、驗收報告 |
+| `spine_exporter.py`、`atlas.py`、`viewer_bridge.py` | Spine 3.8.99 匯出、Atlas、Viewer 同步 |
+| `incremental.py`、`workdir_snapshot.py` | 增量更新、失敗還原 |
+| `imagegen.py` | Codex 產圖的隔離資料夾、`codex exec` 呼叫、本機對位融合 |
 
-### 工作目錄
+上表的檔案都在 `src/character_to_spine/`。APP 在 `src/character_to_spine_assistant/`，服務層介面見 [API.md](src/character_to_spine_assistant/API.md)。
 
-每個角色一個目錄 `output/<圖名>/`，每一步讀前一步的檔案、寫自己的檔案，可以從任何一步接續：
-
-`source_rgba.png`、`grid_overlay.png`、`analysis.json`、`parts.json` → `layers/`、`metadata.json`、`missing_parts.json`、`repair_tasks.md`、`layer_preview.png` → `rig.json` → `animations.json` → `quality/`、`tuning.json` → `spine/character.json`、`spine/images/`、`spine/character.spine`（完整版） → `validation_report.json` → `preview/*.gif`、`report/`
-
-| 位置 | 內容 | 可刪除 |
-|---|---|---|
-| 圖片旁：`character.png`、`character.parts.json`、遮罩、`character.overrides/` | 永久素材（正式部件描述、人工修補圖） | 否 |
-| `output/<圖片檔名>/` | 全部產物 | 可以，`c2s run character.png` 會重建出相同結果 |
-
-### Repo 結構
-
-| 位置 | 內容 |
-|---|---|
-| `src/character_to_spine/` | Python Core（`c2s`） |
-| `skills/character-to-spine/` | Skill 正本：`SKILL.md`、`references/parts-format.md`、啟動器 `scripts/c2s.py` |
-| `tests/` | pytest；`synthetic.py` 產生每個部件真實範圍已知的合成角色 |
-| `examples/` | `synthetic/` 合成角色、`real/` 開發參考角色、`generalization/` 陌生角色（含來源與授權 `manifest.json`）、`acceptance/` 新使用者驗收圖 |
-| `scripts/` | `build_skill.py`（打包 Skill）、`generalization.py`（泛化測試執行器）、`acceptance.py`（新使用者驗收）、`package_deliverables.py`、`make_slides.py` 等 |
-| `docs/` | 架構、決策（`DECISIONS.md`）、已知問題、測試結果與各案例的證據圖 |
-| `openspec/` | 規格與變更紀錄 |
-
-## 測試
-
-狀態只用 PASS／FAIL／BLOCKED／NOT_TESTED，每一筆都對應實際執行的指令與輸出。完整紀錄見 `docs/TEST_RESULTS.md`。
-
-### 自動化測試
+## 開發與測試
 
 ```powershell
-.venv\Scripts\python.exe -m pytest -q
-```
-
-目前 **153 passed**。測試用 `tests/synthetic.py` 產生的合成角色，每個部件的真實範圍已知，所以能直接比對位置。修正 bug 時都先寫出在修正前會失敗的回歸測試。
-
-| 測試檔 | 涵蓋範圍 |
-|---|---|
-| `test_analyzer.py` | 去背、`parts.json` 格式檢查、缺少部件、圖片旁的 parts.json 為正式來源 |
-| `test_image_processor.py` | 圖層位置、重組等於原圖、遮擋分級、單一部件重做、`--replace` 替換 |
-| `test_rig_animation.py` | 骨頭跟隨 pivot、圖層順序、Happy 內容、循環首尾相接、左右對稱、幅度隨身高縮放 |
-| `test_pose_aware_motion.py` | 持物階層、影子留在地上、需人工草稿不露出 |
-| `test_quality.py` | 破洞、關節縫隙、接觸分離、穿插、草稿露出、自我修正的確定性與不過度縮小 |
-| `test_export_validate.py` | Spine JSON 結構、鍵名對照官方 4.3 匯出檔、驗證器能抓到被破壞的輸出、試用版標為 BLOCKED |
-| `test_cli.py` | 分步執行、一次跑完、結束碼、錯誤紀錄 |
-| `test_scope.py` | `unsupported`（結束碼 3）與 `absent` |
-| `test_generalization.py`、`test_visual_report.py`、`test_delivery.py` | 泛化執行器、補畫報告、交付打包 |
-
-驗證器本身也做過「改壞驗證」：在暫存複本中逐一改壞 6 處程式，對應的測試全部抓到（見 `docs/TEST_RESULTS.md`）。
-
-### 輸出驗證（`validation_report.json`）
-
-每次 `c2s run` 都檢查實際輸出。四個開發參考角色（`examples/real/`）目前的結果：
-
-| 檢查項目 | 內容 | 人 | 转场2 | 人物 拷贝 | 预中奖 |
-|---|---|---|---|---|---|
-| bones | 骨頭階層 | PASS | PASS | PASS | PASS |
-| slots | 插槽與附件 | PASS | PASS | PASS | PASS |
-| image_references | 圖片存在、尺寸、內容 | PASS | PASS | PASS | PASS |
-| animations | Idle／Happy 結構 | PASS | PASS | PASS | PASS |
-| setup_pose | 骨架初始姿勢算圖與原圖比對 | PASS | PASS | PASS | PASS |
-| animation_quality | 逐格品質檢查 | PASS | PASS | PASS | PASS |
-| manual_repairs | 人工補畫 | BLOCKED | BLOCKED | BLOCKED | BLOCKED |
-| spine_import | 建立 `.spine` | BLOCKED | BLOCKED | BLOCKED | BLOCKED |
-| spine_roundtrip、spine_editable | Spine 往返、Editor 可編輯 | NOT_TESTED | NOT_TESTED | NOT_TESTED | NOT_TESTED |
-
-`manual_repairs` BLOCKED 是因為被遮擋的部件需要人工補畫；`spine_import` BLOCKED 是因為這台機器只有 Spine 試用版。
-
-### 新使用者驗收
-
-`scripts/acceptance.py` 在 repo 外建立空資料夾，照本 README 的步驟解壓 Skill zip，放入一張沒參與開發的圖（`examples/acceptance/music_fan.png`，CC0），用全新的 `claude -p` 下一句話。自然語言、`/character-to-spine` slash 指令、最終 zip 重驗三次都通過：Skill 被觸發、Agent 自己寫 parts.json、`c2s` 由 Skill 自己的 `.venv` 執行、沒有讀到不該讀的檔、用中文回報。紀錄在 `docs/acceptance/`。
-
-### 泛化測試（陌生角色）
-
-`scripts/generalization.py` 對每張圖開一個全新的 Claude Code session，只給一句話與圖片，在只有 Skill 的沙盒中執行。門檻在執行前凍結，之後每次變更都登記在 `examples/generalization/manifest.json`。
-
-| 測試集 | 用途 | PASS | 可處理（PASS 或 PARTIAL） |
-|---|---|---|---|
-| 開發集 A–E | 用來改過程式，不是泛化證據 | 0/5 | 4/5 |
-| 保留集 H1–H4 | 修改完成後才第一次執行 | 0/4 | 2/4 |
-| 保留集 N1–N4 | v1.0 修改完成後預登記、第一次執行 | 0/4 | 2/4 |
-
-目前沒有一種角色類型能完全自動完成（PASS），主因是被遮擋的部件一定要人工補畫。每個案例的分層預覽、驗收圖、Happy 預覽、異常影格與 Skill session 紀錄都在 `docs/generalization/<案例>/`，判定細節見 `docs/GENERALIZATION_TEST_MATRIX.md` 與 `docs/SKILL_V1_REPORT.md`。
-
-## 輸出
-
-`output/<圖片檔名>/`：
-
-| 檔案 | 內容 |
-|---|---|
-| `layers/*.png`、`metadata.json` | 透明分層 PNG 與每個部件的位置、尺寸、pivot、前後順序 |
-| `layer_preview.png` | 原圖、圖層重組、部件標示三欄並排的檢查圖 |
-| `missing_parts.json`、`repair_tasks.md` | 缺少的部件與需要人工修補的圖層，附接續指令 |
-| `spine/character.json`、`spine/images/` | Spine JSON 與圖片（Spine 4.3 格式，`--spine-version` 可改） |
-| `spine/character.spine` | 只有完整版 Spine 可用時才會產生 |
-| `validation_report.json` | 每個檢查項目的 PASS／FAIL／BLOCKED／NOT_TESTED |
-| `quality/quality_report.json`、`quality/round_N/*.png` | 逐格品質檢查、每輪自動修正的紀錄與異常影格 |
-| `tuning.json` | 自動修正後各骨頭的動作幅度係數 |
-| `report/` | 修補優先順序 `repair_priority.md`、每個部件的三格對照圖、視覺驗收總覽 `visual_check.png` |
-| `preview/*_python_simulation_preview.gif` | 用 Python 模擬的動畫預覽，**不是** Spine 算圖 |
-
-## CLI（開發與除錯）
-
-```powershell
-# 1. 分析：沒有 parts.json 時結束碼 2，並輸出範本與座標格線圖
-c2s analyze character.png
-
-# 2. 看 output\character\grid_overlay.png，在圖片旁寫 character.parts.json
-#    格式見 skills/character-to-spine/references/parts-format.md
-
-# 3. 一次跑完
-c2s run character.png --motion happy
-```
-
-也可以分步執行，後面的指令會接續同一個工作目錄：
-
-```powershell
-c2s analyze character.png
-c2s prepare
-c2s rig --preset humanoid-chibi
-c2s animate --motion happy
-c2s refine            # 逐格品質檢查＋自動修正，結束時 export
-c2s validate
-c2s preview
-```
-
-人工修補某個部件後匯回（存到圖片旁的 `character.overrides/`，之後重建都會沿用）：
-
-```powershell
-c2s prepare --replace arm_l=fixed_arm.png
-```
-
-## 限制與已知問題
-
-- 部件辨識靠 Agent 看圖，Python 本身不做語意辨識；邊界不準時要修正 `parts.json` 或改用遮罩。
-- 被遮擋的區域只做 OpenCV 邊緣延伸，不使用任何 AI 補圖。以下情況列為人工修補任務：
-  - 大面積遮擋（超過 35%）。
-  - 實測為不可靠（紋理補不回來或輪廓靠猜），而且在動畫中露出的補圖。
-- 自動修正只會降低動作幅度，不會修改部件範圍；修不掉的問題標成 BLOCKED，並附上異常影格。需人工的草稿在補畫前不讓它露出，所以有些手臂動作偏小，補畫匯回後會自動放寬。
-- Happy 是站姿跳躍模板。坐姿、跑步等姿勢只剩整體跳動。
-- 四肢碰到其他部件（叉腰、手貼身體）時，碰巧圍出的背景仍可能被誤判為破洞或縫隙。
-- 第一版只支援人形／Q 版骨架；沒有 Mesh、IK、物理、表情切換。
-- 沒有完整版 Spine 時，`.spine` 的建立與 Editor 內可編輯性都無法驗證。
-
-完整清單見 `docs/KNOWN_ISSUES.md`。
-
-## 開發者
-
-```powershell
-uv venv .venv --python 3.11
+uv venv .venv --python 3.12
 .venv\Scripts\python.exe -m ensurepip
-.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.venv\Scripts\python.exe -m pytest -q            # 回歸測試
-.venv\Scripts\python.exe scripts\build_skill.py  # 產生 dist\character-to-spine\ 與 Skill zip
+.venv\Scripts\python.exe -m pip install -e ".[build,assistant,dev]"
 ```
-
-`build_skill.py` 把 Python Core 打成 wheel 放進 Skill 的 `core/`，再壓成 zip。在本專案用 Claude Code 測 Skill 時，把 `dist\character-to-spine\` 複製到 `.claude\skills\`。
-
-重現泛化測試：
 
 ```powershell
-.venv\Scripts\python.exe scripts\generalization.py skill <案例>   # Skill 實測（會開 claude -p）
-.venv\Scripts\python.exe scripts\generalization.py run A B C D E ren zc2 H1 H2 H3 H4
-.venv\Scripts\python.exe scripts\generalization.py report
+.venv\Scripts\python.exe -m pytest tests\test_mesh.py -q             # 單一測試檔
+.venv\Scripts\python.exe scripts\release\run_tests.py --name dev     # 分批跑全部，可加 --resume 接續
+.venv\Scripts\python.exe scripts\release\check_layout.py             # 目錄規範與文件裡的路徑
 ```
 
-文件：
+- 跑 APP 的測試前，設定 `QT_QPA_PLATFORM=offscreen`。
+- 整輪回歸在 2026-12-04 的 commit 65b972d 上是 1,109 passed、0 failed、1 skipped，共 76 個測試檔；之後每個 release commit 的結果記在交付物的 `Tests/` 資料夾。
 
-| 文件 | 內容 |
-|---|---|
-| `docs/ARCHITECTURE.md` | 架構摘要 |
-| `docs/DECISIONS.md` | 設計決策與理由 |
-| `docs/TEST_RESULTS.md` | 測試執行紀錄與 spec scenario 對照 |
-| `docs/SKILL_V1_REPORT.md` | Skill v1.0 實測報告 |
-| `docs/GENERALIZATION_TEST_REPORT.md`、`docs/GENERALIZATION_TEST_MATRIX.md` | 泛化測試報告與判定矩陣 |
-| `docs/KNOWN_ISSUES.md` | 已知問題 |
-| `openspec/` | 規格（`openspec/specs/`）與變更（`openspec/changes/`） |
+建置與交付：
+
+```powershell
+.venv\Scripts\python.exe scripts\release\build_core.py --out build\core                       # 核心編成原生模組，需要 MSVC Build Tools
+.venv\Scripts\python.exe scripts\release\build_assistant.py --core cython --out <輸出資料夾>   # APP、c2s.exe、可攜版、安裝檔
+.venv\Scripts\python.exe scripts\release\build_skill.py                                       # Skill 安裝包
+.venv\Scripts\python.exe scripts\release\audit_package.py <資料夾>                             # 發布包稽核，命中 0 才算通過
+```
+
+安裝檔需要 Inno Setup 6。沒有時只產生可攜版。打包細節見 [packaging/README.md](packaging/README.md)。
+
+## 授權與第三方
+
+- 這個 repo 沒有開源授權檔。
+- 隨 APP 散布的第三方元件列在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，逐項說明在 [LICENSES.md](LICENSES.md)。授權全文在安裝資料夾的 `licenses\`。
+- See-through 的授權說明在 [seethrough-licenses.md](skills/character-to-spine/references/seethrough-licenses.md)。
+- 官方 Skeleton Viewer、Java、See-through 與 MI-GAN 的模型都不隨產品散布，由你自己下載。
+- README 的角色圖來自 repo 內已追蹤的驗收角色。

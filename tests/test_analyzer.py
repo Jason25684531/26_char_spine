@@ -160,3 +160,9 @@ def test_malformed_parts_json_is_needs_parts(synth, tmp_path, content, expect):
     r = analyze(img, tmp_path / "w", parts_path=bad)
     assert r["status"] == "needs_parts" and any(expect in e for e in r["parts_errors"]), r["parts_errors"]
     assert cli.main(["analyze", str(img), "--parts", str(bad), "-w", str(tmp_path / "w2")]) == 2
+
+
+def test_motion_override_speed_range():
+    from character_to_spine.analyzer import check_motion_overrides
+    assert check_motion_overrides({"happy": {"speed": 2.0, "energy": 1.2}}) == []
+    assert check_motion_overrides({"happy": {"speed": 3}}) and check_motion_overrides({"happy": {"speed": 0.2}})

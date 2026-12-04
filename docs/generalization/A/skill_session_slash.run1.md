@@ -28,19 +28,19 @@
 ## 全部工具呼叫
 
 1. PowerShell：`{"command": ".\\.venv\\Scripts\\c2s.exe analyze examples/generalization/A/gen_a.png; \"EXIT=$LASTEXITCODE\"; Get-ChildItem examples/generalization/A", "description": "Run c2s analyze on gen_a.png"}`
-2. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\grid_overlay.png"}`
+2. Read：`{"file_path": "<專案根>\\output\\gen_a\\grid_overlay.png"}`
 3. PowerShell：`{"command": "Get-Content examples/generalization/B/gen_b.parts.json -Raw; Get-ChildItem examples/generalization -Recurse -Filter *.parts.json | Select FullName", "description": "Show an existing parts.json example"}`
 4. PowerShell：`{"command": ".\\.venv\\Scripts\\python.exe -c \"from PIL import Image; im=Image.open('output/gen_a/grid_overlay.png'); im.crop((230,500,750,960)).resize((1040,920)).save('output/gen_a/_zoom_lower.png')\"", "description": "Crop and enlarge the lower body for inspection"}`
-5. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\_zoom_lower.png"}`
-6. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\A\\gen_a.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"braid_l\", \"z\": 0, \"parent\": \"head\", \"role\": \"hair\", \"pivot\": [320, 515],\n     \"polygon\":`
+5. Read：`{"file_path": "<專案根>\\output\\gen_a\\_zoom_lower.png"}`
+6. Write：`{"file_path": "<專案根>\\examples\\generalization\\A\\gen_a.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"braid_l\", \"z\": 0, \"parent\": \"head\", \"role\": \"hair\", \"pivot\": [320, 515],\n     \"polygon\":`
 7. PowerShell：`{"command": ".\\.venv\\Scripts\\c2s.exe run examples/generalization/A/gen_a.png --motion happy | Select-Object -Last 60; \"EXIT=$LASTEXITCODE\"", "description": "Run full c2s pipeline", "timeout": 600000}`
-8. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\layer_preview.png"}`
+8. Read：`{"file_path": "<專案根>\\output\\gen_a\\layer_preview.png"}`
 9. PowerShell：`{"command": "Get-Content output/gen_a/missing_parts.json -Raw; Get-Content output/gen_a/quality/quality_report.json -Raw | .\\.venv\\Scripts\\python.exe -c \"import json,sys; d=json.load(sys.stdin); print(json.dumps(d.get('unresolved'),ensure_ascii=False,indent=1)[:3000])\"", "description": "Show mi`
-10. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\A\\gen_a.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"braid_l\", \"z\": 0, \"parent\": \"head\", \"role\": \"hair\", \"pivot\": [320, 515],\n     \"polygon\":`
+10. Write：`{"file_path": "<專案根>\\examples\\generalization\\A\\gen_a.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"braid_l\", \"z\": 0, \"parent\": \"head\", \"role\": \"hair\", \"pivot\": [320, 515],\n     \"polygon\":`
 11. PowerShell：`{"command": ".\\.venv\\Scripts\\c2s.exe run examples/generalization/A/gen_a.png --motion happy *> $null; \"EXIT=$LASTEXITCODE\"; .\\.venv\\Scripts\\python.exe -c \"import json;m=json.load(open('output/gen_a/missing_parts.json',encoding='utf-8-sig'));print('unassigned',m['unassigned_ratio']);[print(r`
 12. PowerShell：`{"command": "$p='examples/generalization/A/gen_a.parts.json'; $t=Get-Content $p -Raw -Encoding utf8; $t=$t.Replace('[[222, 432], [290, 440], [355, 480], [358, 560]','[[222, 432], [244, 440], [262, 492], [300, 518], [340, 508], [358, 525], [358, 560]').Replace('\"pivot\": [440, 785], \"motion\": 0.4,`
 13. PowerShell：`{"command": ".\\.venv\\Scripts\\python.exe scripts/visual_report.py output/gen_a *> $null; \"EXIT=$LASTEXITCODE\"; Get-Content output/gen_a/report/repair_priority.md -Encoding utf8 | Select-Object -First 40", "description": "Generate visual and repair priority report", "timeout": 300000}`
-14. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\report\\visual_check.png"}`
+14. Read：`{"file_path": "<專案根>\\output\\gen_a\\report\\visual_check.png"}`
 
 ## 最後回覆（原文）
 

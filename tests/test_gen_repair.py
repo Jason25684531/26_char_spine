@@ -161,6 +161,7 @@ def test_visual_review_gates_status(wd, tmp_path):
 
 
 def test_visual_fail_withdraws_the_repair_and_counts(wd, tmp_path):
+    prepare(wd)  # 撤回後比的是 prepare 的草稿；流程跑完的圖層已被 expose 裁成露出圈，不是同一個階段
     before = (wd / "layers" / "body.png").read_bytes()
     prepare(wd, generated=("body", good(tmp_path), "p"))
     assert meta_parts(wd)["body"]["status"] == "ai_repaired"
@@ -178,12 +179,15 @@ def test_no_generated_parts_means_review_passes(built):
 
 
 def test_local_input_is_cropped_to_the_part(wd):
-    """mask-local 策略：交給生成工具的圖只有部件附近，解析度相對更高；仍是原圖像素加洋紅標記。"""
+    """mask-local 策略：交給生成工具的圖只有部件附近，解析度相對更高；留下來的仍是原圖像素加洋紅標記。
+    expose 之後只留部件自己看得見的像素（v1.4.1），其餘透明。"""
     full = Image.open(wd / "gen_inputs" / "body.png")
     local = Image.open(wd / "gen_inputs" / "body_local.png")
     assert local.width < full.width and local.height < full.height
     box = load_json(wd / "gen_inputs" / "body_local.json")["box"]
-    assert np.array_equal(np.array(full.crop(box)), np.array(local))
+    crop, got = np.array(full.crop(box)), np.array(local)
+    kept = got[..., 3] > 0
+    assert kept.any() and np.array_equal(crop[kept], got[kept])
 
 
 def test_review_leaves_no_stale_validation_report(wd, tmp_path):
@@ -215,3 +219,18 @@ def test_second_reviewer_cannot_loosen_a_stricter_verdict(wd, tmp_path):
     a = prov(wd)["attempts"][0]
     assert a["review"]["verdict"] == "unsure" and [r["by"] for r in a["reviews"]] == ["reviewer-a", "reviewer-b"]
     assert checks(wd)["visual_review"]["status"] == "BLOCKED"
+
+
+def test_local_candidates_do_not_use_up_cloud_attempts():
+    """本機 See-through 候選三次沒過關：雲端生圖的三次額度還在（v1.4.1 實測：預中獎的 body 因此一次都沒送出去）。"""
+    from character_to_spine.gen_repair import remaining
+    rec = {"attempts": [{"verdict": "reject", "strategy": "seethrough"}] * 3 + [{"verdict": "reject", "strategy": "mask-local"}], "accepted": None}
+    assert remaining(rec) <= 0 and remaining(rec, cloud=True) == 2
+
+
+def test_local_rejects_alone_do_not_mark_a_part_exhausted(tmp_path):
+    """只有本機候選沒過關：exhausted 不成立，部件不會在試雲端之前就被列人工。"""
+    from character_to_spine import gen_repair
+    rec = {"attempts": [{"verdict": "reject", "strategy": "seethrough"}] * 3, "accepted": None}
+    gen_repair._save(tmp_path, {"parts": {"body": rec}}, rec)
+    assert rec["exhausted"] is False

@@ -1,0 +1,23 @@
+# See-through 推論需要的套件（版本取自官方 requirements.txt，2026-03-24 釘選；不含 UI、訓練與 notebook 套件）
+# torch 另外以 https://download.pytorch.org/whl/cu128 安裝：torch==2.8.0+cu128 torchvision==0.23.0+cu128
+numpy==2.2.6
+opencv-python==4.13.0.92
+pillow==12.1.1
+transformers==5.0.0
+diffusers==0.37.0
+huggingface-hub==1.7.2
+tokenizers==0.22.2
+accelerate==1.13.0
+safetensors==0.7.0
+einops==0.8.2
+scikit-learn==1.7.2
+scipy==1.15.3
+scikit-image==0.25.2
+psd-tools[composite]==1.14.2
+pycocotools==2.0.11
+matplotlib==3.9.4
+pyyaml==6.0.3
+tqdm==4.67.3
+bitsandbytes==0.49.2
+kornia==0.8.2
+omegaconf==2.3.0

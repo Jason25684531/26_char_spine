@@ -14,11 +14,11 @@
 
 ## c2s 指令
 
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\N2\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" --version`
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\N2\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" analyze gen_n2.png; "exit=$LASTEXITCODE"`
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\N2\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run gen_n2.png; "exit=$LASTEXITCODE"`
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\N2\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run gen_n2.png | Select-String -Pattern '"status"|unassigned_ratio|needs_manual|unresolved|detail' ; "exit=$LASTEXITCODE"`
-- `python "C:\Users\Norlan\AppData\Local\Temp\c2s_sandbox\N2\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run gen_n2.png | Select-String -Pattern '"status"|unassigned_ratio|unresolved|detail' ; "exit=$LASTEXITCODE"`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\N2\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" --version`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\N2\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" analyze gen_n2.png; "exit=$LASTEXITCODE"`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\N2\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run gen_n2.png; "exit=$LASTEXITCODE"`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\N2\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run gen_n2.png | Select-String -Pattern '"status"|unassigned_ratio|needs_manual|unresolved|detail' ; "exit=$LASTEXITCODE"`
+- `python "<使用者目錄>\AppData\Local\Temp\c2s_sandbox\N2\sandbox_nl\.claude\skills\character-to-spine/scripts/c2s.py" run gen_n2.png | Select-String -Pattern '"status"|unassigned_ratio|unresolved|detail' ; "exit=$LASTEXITCODE"`
 
 ## 讀到答案
 
@@ -31,21 +31,21 @@
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "gen_n2.png"}`
-2. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" --version", "description": "Check c2s version and set up environment", "timeout": 600000}`
-3. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\.claude\\skills\\character-to-spine\\references\\parts-format.md"}`
-4. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" analyze gen_n2.png; \"exit=$LASTEXITCODE\"", "description": "Analyze character image"}`
-5. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\output\\gen_n2\\grid_overlay.png"}`
-6. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\gen_n2.png"}`
-7. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\gen_n2.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[5,762],[385,762],[385,796],[5,796]], \"z\": 0, \"role\": \"ground\"}`
-8. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run gen_n2.png; \"exit=$LASTEXITCODE\"", "description": "Run full character-to-spine pipeline", "timeout": 600000}`
-9. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\output\\gen_n2\\layer_preview.png"}`
-10. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\output\\gen_n2\\report\\visual_check.png"}`
-11. Write：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\gen_n2.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[2,760],[388,760],[388,799],[2,799]], \"z\": 0, \"role\": \"ground\"}`
-12. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run gen_n2.png | Select-String -Pattern '\"status\"|unassigned_ratio|needs_manual|unresolved|detail' ; \"exit=$LASTEXITCODE\"", "description": "Rerun pipel`
-13. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\output\\gen_n2\\report\\visual_check.png"}`
-14. Read：`{"file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\output\\gen_n2\\report\\repair_priority.md"}`
-15. Edit：`{"replace_all": false, "file_path": "C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\gen_n2.parts.json", "old_string": "[380,790],[336,790],[312,534]", "new_string": "[380,790],[336,792],[314,772],[310,534]"}`
-16. PowerShell：`{"command": "python \"C:\\Users\\Norlan\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run gen_n2.png | Select-String -Pattern '\"status\"|unassigned_ratio|unresolved|detail' ; \"exit=$LASTEXITCODE\"", "description": "Rerun pipeline after swo`
+2. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" --version", "description": "Check c2s version and set up environment", "timeout": 600000}`
+3. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\.claude\\skills\\character-to-spine\\references\\parts-format.md"}`
+4. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" analyze gen_n2.png; \"exit=$LASTEXITCODE\"", "description": "Analyze character image"}`
+5. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\output\\gen_n2\\grid_overlay.png"}`
+6. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\gen_n2.png"}`
+7. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\gen_n2.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[5,762],[385,762],[385,796],[5,796]], \"z\": 0, \"role\": \"ground\"}`
+8. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run gen_n2.png; \"exit=$LASTEXITCODE\"", "description": "Run full character-to-spine pipeline", "timeout": 600000}`
+9. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\output\\gen_n2\\layer_preview.png"}`
+10. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\output\\gen_n2\\report\\visual_check.png"}`
+11. Write：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\gen_n2.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"shadow\", \"polygon\": [[2,760],[388,760],[388,799],[2,799]], \"z\": 0, \"role\": \"ground\"}`
+12. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run gen_n2.png | Select-String -Pattern '\"status\"|unassigned_ratio|needs_manual|unresolved|detail' ; \"exit=$LASTEXITCODE\"", "description": "Rerun pipel`
+13. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\output\\gen_n2\\report\\visual_check.png"}`
+14. Read：`{"file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\output\\gen_n2\\report\\repair_priority.md"}`
+15. Edit：`{"replace_all": false, "file_path": "<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\gen_n2.parts.json", "old_string": "[380,790],[336,790],[312,534]", "new_string": "[380,790],[336,792],[314,772],[310,534]"}`
+16. PowerShell：`{"command": "python \"<使用者目錄>\\AppData\\Local\\Temp\\c2s_sandbox\\N2\\sandbox_nl\\.claude\\skills\\character-to-spine/scripts/c2s.py\" run gen_n2.png | Select-String -Pattern '\"status\"|unassigned_ratio|unresolved|detail' ; \"exit=$LASTEXITCODE\"", "description": "Rerun pipeline after swo`
 
 ## 最後回覆（原文）
 

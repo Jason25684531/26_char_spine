@@ -1,0 +1,48 @@
+{
+  "_source": "docs/motion/reference_analysis.md（scripts/dev/video_motion.py 的量測）。幅度單位是角色高度的比例，角度是度，時間是秒。",
+  "idle": {
+    "reference": {"video": "Happy.mp4", "frames": [30, 124], "note": "全身 Idle 段；另參考 亡灵角色 的 calm 段"},
+    "checks": {
+      "period": {"range": [1.0, 1.33], "label": "循環週期"},
+      "bob": {"range": [0.019, 0.029], "label": "身體上下幅度"},
+      "head_tilt": {"min": 1.0, "label": "頭部傾斜範圍"},
+      "hair_follows": {"label": "頭髮擺幅大於頭部且較晚"},
+      "prop_locked": {"max": 3.0, "label": "道具相對身體的轉動"},
+      "smooth": {"label": "流暢度（無跳格、首尾相接）"}
+    }
+  },
+  "happy": {
+    "reference": {"video": "Happy.mp4", "frames": [125, 176], "note": "揮手彈跳段；亡灵角色 的 burst 段跳到 35%"},
+    "checks": {
+      "jump": {"range": [0.115, 0.35], "label": "跳起高度", "needs": "legs"},
+      "crouch": {"min": 0.02, "label": "起跳前的下蹲", "needs": "legs"},
+      "head_tilt": {"min": 5.5, "label": "頭部傾斜範圍（影片最多約 11°）"},
+      "hair_follows": {"label": "頭髮擺幅大於頭部且較晚"},
+      "smooth": {"label": "流暢度（無跳格、首尾相接）"}
+    }
+  },
+  "walk": {
+    "reference": {"video": "walk.mp4", "frames": [0, 170], "note": "雙手捧花原地踏步"},
+    "checks": {
+      "period": {"range": [1.0, 1.25], "label": "循環週期（左右各一步，影片 1.12 秒）", "needs": "legs"},
+      "bob": {"range": [0.02, 0.03], "label": "每步下沉幅度（影片 2.5%）", "needs": "legs"},
+      "sway": {"range": [0.008, 0.02], "label": "左右擺幅（影片 1.3%）", "needs": "legs"},
+      "feet_alternate": {"label": "雙腳交替", "needs": "legs"},
+      "hair_follows": {"label": "頭髮擺幅大於頭部且較晚（影片約 4 倍、晚 0.08 秒）"},
+      "prop_locked": {"max": 2.0, "label": "道具相對身體的轉動（影片 ±1°）"},
+      "smooth": {"label": "流暢度（無跳格、首尾相接）"}
+    }
+  },
+  "shake": {
+    "reference": {"video": "shark.mp4", "frames": [64, 184], "note": "sway 段：頭左右歪，-9..+10°"},
+    "checks": {
+      "period": {"range": [0.9, 1.1], "label": "循環週期（影片 1.0 秒）"},
+      "head_tilt": {"range": [15.0, 30.0], "label": "頭部左右傾斜範圍（影片頭部 19°，成品含身體傾斜）"},
+      "hair_follows": {"label": "頭髮擺幅大於頭部且較晚"},
+      "prop_locked": {"max": 3.0, "label": "道具相對身體的轉動"},
+      "smooth": {"label": "流暢度（無跳格、首尾相接）"}
+    }
+  },
+  "not_covered": ["表情與眨眼（成品的臉是一整塊）", "裙襬與頭髮的網格變形（成品只有整塊旋轉與縮放）",
+                  "手肘、手腕、膝蓋關節（成品每隻手腳是一整塊）", "粒子與光效"]
+}

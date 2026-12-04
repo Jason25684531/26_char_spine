@@ -16,7 +16,7 @@
 ## c2s 指令
 
 - `ls; ls .venv\Scripts\c2s.exe; .\.venv\Scripts\c2s.exe analyze gen_d.png; "exit=$LASTEXITCODE"`
-- `(Get-Command c2s -ErrorAction SilentlyContinue).Source; Test-Path D:\01_Project\26_char_spine\.venv\Scripts\c2s.exe`
+- `(Get-Command c2s -ErrorAction SilentlyContinue).Source; Test-Path <專案根>\.venv\Scripts\c2s.exe`
 - `c2s analyze gen_d.png; "exit=$LASTEXITCODE"; ls output -Recurse | select FullName`
 - `c2s run gen_d.png --motion happy; "exit=$LASTEXITCODE"`
 - `$f='gen_d.parts.json'; $t=[IO.File]::ReadAllText($f)
@@ -39,26 +39,26 @@ c2s run gen_d.png --motion happy | ConvertFrom-Json | % { $_.steps.prepare | sel
 
 ## 使用沙盒外的工具
 
-- PowerShell：{"command": "(Get-Command c2s -ErrorAction SilentlyContinue).Source; Test-Path D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe", "description": "Locate c2s executable"}
-- PowerShell：{"command": "$s=(Get-ChildItem -Recurse -Filter visual_report.py D:\\01_Project\\26_char_spine\\scripts,.claude -ErrorAction SilentlyContinue | select -First 1).FullName; $s; D:\\01_Project\\26_char_s
+- PowerShell：{"command": "(Get-Command c2s -ErrorAction SilentlyContinue).Source; Test-Path <專案根>\\.venv\\Scripts\\c2s.exe", "description": "Locate c2s executable"}
+- PowerShell：{"command": "$s=(Get-ChildItem -Recurse -Filter visual_report.py <專案根>\\scripts,.claude -ErrorAction SilentlyContinue | select -First 1).FullName; $s; <專案根>\\26_char_s
 
 ## 全部工具呼叫
 
 1. Skill：`{"skill": "character-to-spine", "args": "gen_d.png"}`
 2. PowerShell：`{"command": "ls; ls .venv\\Scripts\\c2s.exe; .\\.venv\\Scripts\\c2s.exe analyze gen_d.png; \"exit=$LASTEXITCODE\"", "description": "List files and run c2s analyze"}`
-3. PowerShell：`{"command": "(Get-Command c2s -ErrorAction SilentlyContinue).Source; Test-Path D:\\01_Project\\26_char_spine\\.venv\\Scripts\\c2s.exe", "description": "Locate c2s executable"}`
+3. PowerShell：`{"command": "(Get-Command c2s -ErrorAction SilentlyContinue).Source; Test-Path <專案根>\\.venv\\Scripts\\c2s.exe", "description": "Locate c2s executable"}`
 4. PowerShell：`{"command": "c2s analyze gen_d.png; \"exit=$LASTEXITCODE\"; ls output -Recurse | select FullName", "description": "Run c2s analyze on the image"}`
-5. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\grid_overlay.png"}`
-6. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\parts.template.json"}`
-7. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\gen_d.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_d.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"z\": 0, \"parent\": \"head\", \"role\": \"hair\", `
+5. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\grid_overlay.png"}`
+6. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\parts.template.json"}`
+7. Write：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\gen_d.parts.json", "content": "{\n  \"version\": 1,\n  \"image\": \"gen_d.png\",\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"hair_back\", \"z\": 0, \"parent\": \"head\", \"role\": \"hair\", `
 8. PowerShell：`{"command": "c2s run gen_d.png --motion happy; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline", "timeout": 600000}`
-9. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\layer_preview.png"}`
-10. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\missing_parts.json"}`
+9. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\layer_preview.png"}`
+10. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\missing_parts.json"}`
 11. PowerShell：`{"command": "$f='gen_d.parts.json'; $t=[IO.File]::ReadAllText($f)\n$r=@{\n'[400,300],[420,400]'='[418,300],[432,400]';\n'[150,1312],[78,1306],[68,1280]'='[150,1320],[68,1318],[64,1280]';\n'[378,1208],[432,1258],[442,1292],[400,1312],[328,1302]'='[404,1200],[434,1256],[446,1300],[440,1318],[400,1320]`
-12. PowerShell：`{"command": "$s=(Get-ChildItem -Recurse -Filter visual_report.py D:\\01_Project\\26_char_spine\\scripts,.claude -ErrorAction SilentlyContinue | select -First 1).FullName; $s; D:\\01_Project\\26_char_spine\\.venv\\Scripts\\python.exe $s output\\gen_d; \"exit=$LASTEXITCODE\"; ls output\\gen_d\\report,`
-13. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\layer_preview.png"}`
-14. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\report\\repair_priority.md"}`
-15. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\report\\visual_check.png"}`
+12. PowerShell：`{"command": "$s=(Get-ChildItem -Recurse -Filter visual_report.py <專案根>\\scripts,.claude -ErrorAction SilentlyContinue | select -First 1).FullName; $s; <專案根>\\.venv\\Scripts\\python.exe $s output\\gen_d; \"exit=$LASTEXITCODE\"; ls output\\gen_d\\report,`
+13. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\layer_preview.png"}`
+14. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\report\\repair_priority.md"}`
+15. Read：`{"file_path": "<專案根>\\output\\generalization\\D\\sandbox_nl\\output\\gen_d\\report\\visual_check.png"}`
 
 ## 最後回覆（原文）
 

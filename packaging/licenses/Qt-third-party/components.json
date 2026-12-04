@@ -1,0 +1,1617 @@
+{
+ "qt_version": "6.12.0",
+ "tag": "v6.12.0",
+ "repos": [
+  "https://github.com/qt/qtbase",
+  "https://github.com/qt/qtsvg",
+  "https://github.com/qt/qtimageformats"
+ ],
+ "binaries": {
+  "Qt6Core.dll": [
+   "blake2",
+   "doubleconversion",
+   "easing",
+   "md4",
+   "md5",
+   "pcre2",
+   "pcre2-sljit",
+   "rfc6234",
+   "sha1",
+   "sha3_endian",
+   "sha3_keccak",
+   "siphash",
+   "tinycbor",
+   "zlib",
+   "tlexpected",
+   "tika-mimetypes",
+   "unicode-character-database",
+   "unicode-cldr"
+  ],
+  "Qt6Gui.dll": [
+   "freetype",
+   "freetype-zlib",
+   "freetype-bdf",
+   "freetype-pcf",
+   "harfbuzz-ng",
+   "libpng",
+   "emoji-segmenter",
+   "md4c",
+   "icc-srgb-color-profile",
+   "d3d12memoryallocator",
+   "vulkanmemoryallocator",
+   "vulkan-xml-spec",
+   "rhi-miniengine-d3d12-mipmap",
+   "opengl-headers",
+   "opengl-es2-headers",
+   "grayraster",
+   "smooth-scaling-algorithm",
+   "xserverhelper",
+   "aglfn",
+   "xsvg",
+   "webgradients"
+  ],
+  "Qt6Widgets.dll": [],
+  "Qt6Network.dll": [
+   "psl-data",
+   "libpsl"
+  ],
+  "Qt6Svg.dll": [],
+  "opengl32sw.dll": [
+   "mesa-llvmpipe",
+   "llvm"
+  ],
+  "plugins/platforms/qwindows.dll": [
+   "wintab"
+  ],
+  "plugins/platforms/qdirect2d.dll": [
+   "wintab"
+  ],
+  "plugins/platforms/qminimal.dll": [],
+  "plugins/platforms/qoffscreen.dll": [],
+  "plugins/styles/qmodernwindowsstyle.dll": [],
+  "plugins/imageformats/qgif.dll": [],
+  "plugins/imageformats/qicns.dll": [],
+  "plugins/imageformats/qico.dll": [],
+  "plugins/imageformats/qjpeg.dll": [
+   "libjpeg"
+  ],
+  "plugins/imageformats/qsvg.dll": [],
+  "plugins/imageformats/qtga.dll": [],
+  "plugins/imageformats/qtiff.dll": [
+   "libtiff",
+   "libjpeg"
+  ],
+  "plugins/imageformats/qwbmp.dll": [],
+  "plugins/imageformats/qwebp.dll": [
+   "libwebp"
+  ],
+  "plugins/iconengines/qsvgicon.dll": [],
+  "plugins/generic/qtuiotouchplugin.dll": [],
+  "plugins/networkinformation/qnetworklistmanager.dll": [],
+  "plugins/tls/qcertonlybackend.dll": [],
+  "plugins/tls/qopensslbackend.dll": [],
+  "plugins/tls/qschannelbackend.dll": []
+ },
+ "components": [
+  {
+   "id": "d3d12memoryallocator",
+   "name": "D3D12 Memory Allocator",
+   "version": "v3.1.0",
+   "usage": "Memory management for the D3D12 backend of QRhi.",
+   "license_id": "MIT",
+   "license": "MIT License",
+   "status": "收錄",
+   "reason": "QRhi 的 D3D12 後端（Windows）；字串：Qt6Gui.dll 有 D3D12MA",
+   "copyright": [
+    "Copyright (c) 2019-2026 Advanced Micro Devices, Inc. All rights reserved."
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "d3d12memoryallocator/LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/D3D12MemoryAllocator/LICENSE.txt",
+     "sha256": "5478a2f36b736e13dd3250b9c71a4ab521bc327fb9d112a92c647bf3e69ddb68"
+    }
+   ]
+  },
+  {
+   "id": "vulkanmemoryallocator",
+   "name": "Vulkan Memory Allocator",
+   "version": "3.3.0",
+   "usage": "Memory management for the Vulkan backend of QRhi.",
+   "license_id": "MIT",
+   "license": "MIT License",
+   "status": "收錄",
+   "reason": "QRhi 的 Vulkan 後端；字串：Qt6Gui.dll 有 vkCreateInstance 與 Vma",
+   "copyright": [
+    "Copyright (c) 2017-2025 Advanced Micro Devices, Inc. All rights reserved."
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "vulkanmemoryallocator/LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/VulkanMemoryAllocator/LICENSE.txt",
+     "sha256": "846d97c8b74ccaa92b9ad031140a04363b3b3985f318094552f297b8bda1c68e"
+    }
+   ]
+  },
+  {
+   "id": "blake2",
+   "name": "BLAKE2 (reference implementation)",
+   "version": "ed1974ea83433eba7b2d95c5dcd9ac33cb847913",
+   "usage": "Used in Qt Core (QCryptographicHash).",
+   "license_id": "CC0-1.0 OR Apache-2.0",
+   "license": "Creative Commons Zero v1.0 Universal or Apache License 2.0",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附（QCryptographicHash）",
+   "copyright": [
+    "Copyright 2012, Samuel Neves <sneves@dei.uc.pt>"
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "blake2/COPYING",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/blake2/COPYING",
+     "sha256": "4103f471877ed0bae500752c5fcd7ecca409d4a4a8dc2ad40437daba60f1a2bc"
+    }
+   ]
+  },
+  {
+   "id": "doubleconversion",
+   "name": "Efficient Binary-Decimal and Decimal-Binary Conversion Routines for IEEE Doubles",
+   "version": "3.4.0",
+   "usage": "Used in Qt Core. Configure with -system-doubleconversion or -no-doubleconversion to avoid.",
+   "license_id": "BSD-3-Clause",
+   "license": "BSD 3-clause \"New\" or \"Revised\" License",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附；Windows 沒有系統版可用（-system-doubleconversion 不適用）",
+   "copyright": [
+    "Copyright 2006-2012, the V8 project authors"
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "doubleconversion/LICENSE",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/double-conversion/LICENSE",
+     "sha256": "4af93c12062c58058378de2397dc1c92bbff9ddfb1d583a01c84127557ce97ca"
+    }
+   ]
+  },
+  {
+   "id": "easing",
+   "name": "Easing Equations by Robert Penner",
+   "version": null,
+   "usage": "Used in Qt Core (QEasingCurve).",
+   "license_id": "BSD-3-Clause",
+   "license": "BSD 3-clause \"New\" or \"Revised\" License",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附（QEasingCurve）",
+   "copyright": [
+    "Copyright (c) 2001 Robert Penner"
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "easing/LICENSE",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/easing/LICENSE",
+     "sha256": "92fac99458f1754b73edf50f9c9983e0efaa06ad96e2afd5e538c79f45b4b191"
+    }
+   ]
+  },
+  {
+   "id": "emoji-segmenter",
+   "name": "Emoji Segmenter",
+   "version": "0.4.0",
+   "usage": "Used in QtGui for parsing complex emoji sequences. Can be configured using the -emojisegmenter option.",
+   "license_id": "Apache-2.0",
+   "license": "Apache License 2.0",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt GUI，Qt6Gui.dll 有隨附；字串：Qt6Gui.dll 有 emojisegmenter",
+   "copyright": [
+    "Copyright 2019 Google LLC"
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "emoji-segmenter/Apache-2.0.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/Apache-2.0.txt",
+     "sha256": "e3ba223bb1423f0aad8c3dfce0fe3148db48926d41e6fbc3afbbf5ff9e1c89cb"
+    }
+   ]
+  },
+  {
+   "id": "freetype",
+   "name": "Freetype 2",
+   "version": "2.14.3",
+   "usage": "Optionally used in Qt GUI and platform plugins. Configure with -no-freetype, or -system-freetype to avoid.",
+   "license_id": "FTL OR GPL-2.0-only",
+   "license": "Freetype Project License or GNU General Public License v2.0 only",
+   "status": "收錄",
+   "reason": "官方 Windows 套件用 Qt 內附的 FreeType；字串：Qt6Gui.dll 有 FreeType font engine 與各字型驅動名稱",
+   "copyright": [
+    "Copyright (c) 2007-2014 Adobe Systems Incorporated",
+    "Copyright (c) 2004-2026 Albert Chin-A-Young",
+    "Copyright (c) 2018-2026 Armin Hasitzka, David Turner, Robert Wilhelm, and Werner Lemberg",
+    "Copyright (c) 2000 Computing Research Labs, New Mexico State University",
+    "Copyright (c) 1996-2026 David Turner, Robert Wilhelm, Dominik Röttsches, and Werner Lemberg",
+    "Copyright (c) 2004-2026 David Turner, Robert Wilhelm, Werner Lemberg and George Williams",
+    "Copyright (c) 2022-2026 David Turner, Robert Wilhelm, Werner Lemberg, and Moazin Khatti",
+    "Copyright (c) 2008-2026 David Turner, Robert Wilhelm, Werner Lemberg, and suzuki toshiya",
+    "Copyright (c) 2003-2026 David Turner, Robert Wilhelm, and Werner Lemberg",
+    "Copyright (c) 2005-2026 David Turner",
+    "Copyright (c) 2007-2026 Derek Clegg and Michael Toftdal",
+    "Copyright (c) 2007 Dmitry Timoshkov for Codeweavers",
+    "Copyright (c) 2001-2015 Francesco Zappa Nardelli",
+    "Copyright (c) 2005, 2007, 2008, 2013 George Williams",
+    "Copyright (c) 2013-2026 Google, Inc. Google Author(s) Behdad Esfahbod and Stuart Gill",
+    "Copyright (c) 2013-2022 Google, Inc.",
+    "Copyright (c) 2003 Huw D M Davies for Codeweavers",
+    "Copyright (c) 2010-2026 Joel Klinghed",
+    "Copyright (c) 1996-2026 Just van Rossum, David Turner, Robert Wilhelm, and Werner Lemberg",
+    "Copyright (c) 2003-2026 Masatake YAMATO and Redhat K.K.",
+    "Copyright (c) 2004-2026 Masatake YAMATO, Redhat K.K, David Turner, Robert Wilhelm, and Werner Lemberg",
+    "Copyright (c) 2019-2026 Nikhil Ramakrishnan, David Turner, Robert Wilhelm, and Werner Lemberg",
+    "Copyright (c) 2009-2026 Oran Agra and Mickey Gabel",
+    "Copyright (c) 2007-2026 Rahul Bhalerao <rahul.bhalerao@redhat.com>",
+    "Copyright (c) 2002-2026 Roberto Alameda",
+    "Copyright (c) 2015-2026 Werner Lemberg",
+    "Copyright (c) 2004-2026 suzuki toshiya, Masatake YAMATO, Red Hat K.K., David Turner, Robert Wilhelm, and Werner Lemberg",
+    "Copyright (c) 2019 nyorain",
+    "Copyright (c) 2022-2026 David Turner, Robert Wilhelm, Werner Lemberg, George Williams, and Dominik Röttsches",
+    "Copyright (C) 2009, 2023  Red Hat, Inc."
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "freetype/LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/freetype/LICENSE.txt",
+     "sha256": "bf543cdda11864477b8d2ca2aa9afc2aaa8f9133461b4d962ed6ec73646256a1"
+    }
+   ]
+  },
+  {
+   "id": "freetype-zlib",
+   "name": "Freetype 2 - zlib",
+   "version": null,
+   "usage": "Optionally used in Qt GUI and platform plugins. Configure with -no-freetype, or -system-freetype to avoid.",
+   "license_id": "Zlib",
+   "license": "zlib License",
+   "status": "收錄（未確認是否編入）",
+   "reason": "FreeType 的 gzip 模組（src/gzip）；無法從二進位檔確認是否編入",
+   "copyright": [
+    "Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler"
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "freetype-zlib/ZLIB-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/freetype/ZLIB-LICENSE.txt",
+     "sha256": "2b1f5d615382a151af3eb71462ad17d89e2efee8fa7664058d35d3d9237ebb19"
+    }
+   ]
+  },
+  {
+   "id": "freetype-bdf",
+   "name": "Freetype 2 - Bitmap Distribution Format (BDF) support",
+   "version": null,
+   "usage": "Optionally used in Qt GUI and platform plugins. Configure with -no-freetype, or -system-freetype to avoid.",
+   "license_id": "MIT",
+   "license": "MIT License",
+   "status": "收錄",
+   "reason": "FreeType 的 BDF 驅動；字串：Qt6Gui.dll 的字型驅動表有 bdf",
+   "copyright": [
+    "Copyright (c) 2000 Computing Research Labs, New Mexico State University",
+    "Copyright (c) 2001-2014 Francesco Zappa Nardelli"
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "freetype-bdf/BDF-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/freetype/BDF-LICENSE.txt",
+     "sha256": "e4e792f29e66750f2e410fd7b50a567652c180f6ee15e1a4dfa0bb5cde524537"
+    }
+   ]
+  },
+  {
+   "id": "freetype-pcf",
+   "name": "Freetype 2 - Portable Compiled Format (PCF) support",
+   "version": null,
+   "usage": "Optionally used in Qt GUI and platform plugins. Configure with -no-freetype, or -system-freetype to avoid.",
+   "license_id": "MIT AND MIT-open-group",
+   "license": "MIT License and MIT Open Group variant",
+   "status": "收錄",
+   "reason": "FreeType 的 PCF 驅動；字串：Qt6Gui.dll 的字型驅動表有 pcf",
+   "copyright": [
+    "Copyright (c) 2001, 2012 David Turner, Robert Wilhelm, and Werner Lemberg",
+    "Copyright (c) 2000-2014 Francesco Zappa Nardelli",
+    "Copyright (c) 1990, 1994, 1998 The Open Group"
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "freetype-pcf/PCF-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/freetype/PCF-LICENSE.txt",
+     "sha256": "6938597bfdeca0db191a8f9ede52eaf2482c2c71a0094c084747a1235f9958fe"
+    }
+   ]
+  },
+  {
+   "id": "harfbuzz-ng",
+   "name": "HarfBuzz-NG",
+   "version": "14.5.0",
+   "usage": "Optionally used in Qt GUI. Configure with -system-harfbuzz to force the use of the system library, or -qt-harfbuzz to link statically to the library that is bundled with your Qt version.",
+   "license_id": "MIT",
+   "license": "MIT License",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt GUI，Qt6Gui.dll 有隨附；官方 Windows 套件用 Qt 內附的 HarfBuzz；字串：Qt6Gui.dll 有 harfbuzz",
+   "copyright": [
+    "Copyright © 2010-2022  Google, Inc.",
+    "Copyright © 2015-2020  Ebrahim Byagowi",
+    "Copyright © 2019,2020  Facebook, Inc.",
+    "Copyright © 2012,2015  Mozilla Foundation",
+    "Copyright © 2011  Codethink Limited",
+    "Copyright © 2008,2010  Nokia Corporation and/or its subsidiary(-ies)",
+    "Copyright © 2009  Keith Stribley",
+    "Copyright © 2011  Martin Hosken and SIL International",
+    "Copyright © 2007  Chris Wilson",
+    "Copyright © 2005,2006,2020,2021,2022,2023  Behdad Esfahbod",
+    "Copyright © 2004,2007,2008,2009,2010,2013,2021,2022,2023  Red Hat, Inc.",
+    "Copyright © 1998-2005  David Turner and Werner Lemberg",
+    "Copyright © 2016  Igalia S.L.",
+    "Copyright © 2022  Matthias Clasen",
+    "Copyright © 2018,2021  Khaled Hosny",
+    "Copyright © 2018,2019,2020  Adobe, Inc",
+    "Copyright © 2013-2015  Alexei Podtelezhnikov"
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "harfbuzz-ng/COPYING",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/harfbuzz-ng/COPYING",
+     "sha256": "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64"
+    }
+   ]
+  },
+  {
+   "id": "icc-srgb-color-profile",
+   "name": "sRGB color profile icc file",
+   "version": null,
+   "usage": "Used in Qt Gui (Embedded into PDF/A-1b files generated by QPrinter/QPdfWriter).",
+   "license_id": "LicenseRef-ICC-License",
+   "license": "International Color Consortium License",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt GUI，Qt6Gui.dll 有隨附（QPdfWriter 的 PDF/A）；字串：Qt6Gui.dll 有 sRGB2014",
+   "copyright": [
+    "Copyright International Color Consortium, 2015"
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "icc-srgb-color-profile/LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/icc/LICENSE.txt",
+     "sha256": "9e34ff47b3a44814e183342e7e198d127a6740e29d20e8381fba7688dafc79dd"
+    }
+   ]
+  },
+  {
+   "id": "libjpeg",
+   "name": "LibJPEG-turbo",
+   "version": "3.2.0",
+   "usage": "Used in the qjpeg image plugin. Configure with -system-libjpeg or -no-libjpeg to avoid.",
+   "license_id": "IJG AND BSD-3-Clause",
+   "license": "Independent JPEG Group License and BSD 3-Clause \"New\" or \"Revised\" License",
+   "status": "收錄",
+   "reason": "QtUsage：qjpeg 外掛；字串：qjpeg.dll 與 qtiff.dll 有 libjpeg-turbo version 3.2.0",
+   "copyright": [],
+   "binaries": [
+    "plugins/imageformats/qjpeg.dll",
+    "plugins/imageformats/qtiff.dll"
+   ],
+   "files": [
+    {
+     "path": "libjpeg/LICENSE",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/libjpeg/LICENSE",
+     "sha256": "ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579"
+    },
+    {
+     "path": "libjpeg/ijg-license.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/libjpeg/ijg-license.txt",
+     "sha256": "1cb448f5e2e6d3aca60943f4eee1a04675628dc0266a074a42bc1560ebc28d61"
+    }
+   ]
+  },
+  {
+   "id": "libpng",
+   "name": "LibPNG",
+   "version": "1.6.58",
+   "usage": "Used in the qpng image plugin. Configure with -system-libpng or -no-libpng to avoid.",
+   "license_id": "Libpng AND libpng-2.0",
+   "license": "libpng License and PNG Reference Library version 2",
+   "status": "收錄",
+   "reason": "PNG 讀寫編在 Qt6Gui.dll（QtUsage 寫 qpng 外掛，但 Qt 6 沒有獨立的 qpng 外掛）；字串：Qt6Gui.dll 有 1.6.58",
+   "copyright": [
+    "Copyright (c) 1995-2026 The PNG Reference Library Authors",
+    "Copyright (c) 2000-2026 Cosmin Truta",
+    "Copyright (c) 1998-2018 Glenn Randers-Pehrson",
+    "Copyright (c) 1996-1997 Andreas Dilger",
+    "Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.",
+    "Copyright (c) 2000-2017 Simon-Pierre Cadieux",
+    "Copyright (c) 2000-2017 Eric S. Raymond",
+    "Copyright (c) 2000-2017 Mans Rullgard",
+    "Copyright (c) 2000-2017 Gilles Vollant",
+    "Copyright (c) 2000-2017 James Yu",
+    "Copyright (c) 2000-2017 Mandar Sahastrabuddhe",
+    "Copyright (c) 1998-2000 Tom Lane",
+    "Copyright (c) 1998-2000 Willem van Schaik",
+    "Copyright (c) 1996-1997 John Bowler",
+    "Copyright (c) 1996-1997 Kevin Bracey",
+    "Copyright (c) 1996-1997 Sam Bushell",
+    "Copyright (c) 1996-1997 Magnus Holmgren",
+    "Copyright (c) 1996-1997 Greg Roelofs",
+    "Copyright (c) 1996-1997 Tom Tanner",
+    "Copyright (c) 1995-1996 Dave Martindale",
+    "Copyright (c) 1995-1996 Paul Schmidt",
+    "Copyright (c) 1995-1996 Tim Wegner"
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "libpng/LICENSE",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/libpng/LICENSE",
+     "sha256": "bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526"
+    }
+   ]
+  },
+  {
+   "id": "psl-data",
+   "name": "The Public Suffix List",
+   "version": "2026-05-14_08-35-31_UTC",
+   "usage": "Used in Qt Network to avoid setting \"supercookies\" in the cookie jar\nsupported by Qt (by the QNetworkCookieJar class).",
+   "license_id": "MPL-2.0",
+   "license": "Mozilla Public License 2.0",
+   "status": "收錄",
+   "reason": "QtUsage：Qt Network 的 QNetworkCookieJar；執行：網域 .co.uk 的 cookie 被拒、.example.co.uk 被接受",
+   "copyright": [
+    "The list was originally provided by Jo Hermans <jo.hermans@gmail.com>.\nIt is now maintained on github (https://github.com/publicsuffix/list)."
+   ],
+   "binaries": [
+    "Qt6Network.dll"
+   ],
+   "files": [
+    {
+     "path": "psl-data/PSL-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/libpsl/PSL-LICENSE.txt",
+     "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
+    }
+   ]
+  },
+  {
+   "id": "libpsl",
+   "name": "libpsl - C library to handle the Public Suffix List",
+   "version": "664f3dc85259ec65e30248a61fa1c45b7b0e4c3f",
+   "usage": "Used to compress the embedded copy of publicsuffix list and\nto lookup entries in it.",
+   "license_id": "BSD-3-Clause",
+   "license": "BSD 3-clause \"New\" or \"Revised\" License",
+   "status": "收錄",
+   "reason": "壓縮與查詢上面那份 Public Suffix List，同在 Qt6Network.dll",
+   "copyright": [
+    "Copyright 2014-2016 The Chromium Authors. All rights reserved."
+   ],
+   "binaries": [
+    "Qt6Network.dll"
+   ],
+   "files": [
+    {
+     "path": "libpsl/LICENSE.chromium",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/libpsl/src/LICENSE.chromium",
+     "sha256": "1d7f52747a9169751cdf2641a8299c0098e9ecdf9429296ffd55bdb14c9ed5b3"
+    }
+   ]
+  },
+  {
+   "id": "md4",
+   "name": "MD4",
+   "version": null,
+   "usage": "Used in Qt Core (QCryptographicHash).",
+   "license_id": "CC0-1.0",
+   "license": "Public Domain",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附（QCryptographicHash）",
+   "copyright": [
+    "Written by Alexander Peslyak - better known as Solar Designer <solar@openwall.com> - in 2001, and placed in the public domain. There's absolutely no warranty."
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "md4/CC0-1.0.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/CC0-1.0.txt",
+     "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+    }
+   ]
+  },
+  {
+   "id": "md4c",
+   "name": "MD4C",
+   "version": "0.5.3",
+   "usage": "Optionally used in QTextDocument if configured with textmarkdownreader.",
+   "license_id": "MIT",
+   "license": "MIT License",
+   "status": "收錄",
+   "reason": "textmarkdownreader 功能；執行：PySide6 的 QTextDocument.setMarkdown 能解析 Markdown 標題",
+   "copyright": [
+    "Copyright © 2016-2024 Martin Mitáš"
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "md4c/LICENSE.md",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/md4c/LICENSE.md",
+     "sha256": "d30937367d5413e7eaa218b1640b8946ff76fd34d97152f6979fd96169d5d0fc"
+    }
+   ]
+  },
+  {
+   "id": "md5",
+   "name": "MD5",
+   "version": null,
+   "usage": "Used in Qt Core (QCryptographicHash).",
+   "license_id": "CC0-1.0",
+   "license": "Public Domain",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附（QCryptographicHash）",
+   "copyright": [
+    "Written by Colin Plumb in 1993, no copyright is claimed. Ian Jackson <ian@chiark.greenend.org.uk>."
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "md5/CC0-1.0.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/CC0-1.0.txt",
+     "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+    }
+   ]
+  },
+  {
+   "id": "pcre2",
+   "name": "PCRE2",
+   "version": "10.48",
+   "usage": "Used in Qt Core (QRegularExpression).",
+   "license_id": "LicenseRef-BSD-3-Clause-with-PCRE2-Binary-Like-Packages-Exception",
+   "license": "BSD 3-clause \"New\" or \"Revised\" License with PCRE2 binary-like Packages Exception",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附（QRegularExpression）；字串：Qt6Core.dll 有 PCRE2 的錯誤訊息",
+   "copyright": [
+    "Copyright (c) 1997-2007 University of Cambridge",
+    "Copyright (c) 2007-2024 Philip Hazel",
+    "Copyright (c) 2010-2024 Zoltan Herczeg"
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "pcre2/LICENCE.md",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/pcre2/LICENCE.md",
+     "sha256": "197d8a73ffee0d6b09adba2f9c677b5f5aede24edf89258a68e48248d010d811"
+    }
+   ]
+  },
+  {
+   "id": "pcre2-sljit",
+   "name": "PCRE2 - Stack-less Just-In-Time Compiler",
+   "version": "10.48",
+   "usage": "Used in Qt Core (QRegularExpression).",
+   "license_id": "BSD-2-Clause",
+   "license": "BSD 2-clause \"Simplified\" License",
+   "status": "收錄（未確認是否編入）",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附；JIT 是否在 Windows x64 官方套件編入無法從二進位檔確認",
+   "copyright": [
+    "Copyright Zoltan Herczeg"
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "pcre2-sljit/LICENSE-SLJIT",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/pcre2/LICENSE-SLJIT",
+     "sha256": "5f216505c0f6ea3273caec89e766eef93cdeb7bbb0c429f9360116d7c938feeb"
+    }
+   ]
+  },
+  {
+   "id": "rfc6234",
+   "name": "Secure Hash Algorithms SHA-384 and SHA-512",
+   "version": null,
+   "usage": "Used in Qt Core (QCryptographicHash and QMessageAuthenticationCode)",
+   "license_id": "BSD-3-Clause",
+   "license": "BSD 3-clause \"New\" or \"Revised\" License",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附（QCryptographicHash、QMessageAuthenticationCode）",
+   "copyright": [
+    "Copyright (c) 2011 IETF Trust and the persons identified as authors of the code."
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "rfc6234/LICENSE",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/rfc6234/LICENSE",
+     "sha256": "7ccebd514aaabc86192f957d773cebf06577c12fe9f25ecd419c6cac5da7a14c"
+    }
+   ]
+  },
+  {
+   "id": "sha1",
+   "name": "Secure Hash Algorithm SHA-1",
+   "version": null,
+   "usage": "Used in Qt Core (QCryptographicHash).",
+   "license_id": "LicenseRef-SHA1-Public-Domain",
+   "license": "Public Domain",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附（QCryptographicHash）",
+   "copyright": [
+    "Copyright (C) Dominik Reichl <dominik.reichl@t-online.de>",
+    "Copyright (C) 2016 The Qt Company Ltd"
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "sha1/LicenseRef-SHA1-Public-Domain.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/LicenseRef-SHA1-Public-Domain.txt",
+     "sha256": "65d86b8ec6b1cd8b8f6e64fd8710274ba00d6a3c520e00dfdcd1c3d2071f3305"
+    }
+   ]
+  },
+  {
+   "id": "sha3_endian",
+   "name": "Secure Hash Algorithm SHA-3 - brg_endian",
+   "version": "1.0.0",
+   "usage": "Used in Qt Core (QCryptographicHash).",
+   "license_id": "BSD-2-Clause",
+   "license": "BSD 2-clause \"Simplified\" License",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附（QCryptographicHash）",
+   "copyright": [
+    "Copyright (c) 1998-2013, Brian Gladman, Worcester, UK. All rights reserved."
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "sha3_endian/BRG_ENDIAN_LICENSE",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/sha3/BRG_ENDIAN_LICENSE",
+     "sha256": "2fed6f252ca4a7e813811de3cd3cd08183edd4138bdee909410ef6eee394e82c"
+    }
+   ]
+  },
+  {
+   "id": "sha3_keccak",
+   "name": "Secure Hash Algorithm SHA-3 - Keccak",
+   "version": "3.2",
+   "usage": "Used in Qt Core (QCryptographicHash).",
+   "license_id": "CC0-1.0",
+   "license": "Creative Commons Zero v1.0 Universal",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附（QCryptographicHash）",
+   "copyright": [
+    "Guido Bertoni, Joan Daemen, Michaël Peeters and Gilles Van Assche.\nTo the extent possible under law, the implementers have waived all copyright\nand related or neighboring rights to the source code in this file."
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "sha3_keccak/CC0_LICENSE",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/sha3/CC0_LICENSE",
+     "sha256": "1f2786e2c5befeb4dcba6638db6528bf96ef5d2cf24bc85ab5a81ef00abef59d"
+    }
+   ]
+  },
+  {
+   "id": "siphash",
+   "name": "SipHash Algorithm",
+   "version": null,
+   "usage": "Used in Qt Core (QHash)",
+   "license_id": "CC0-1.0",
+   "license": "Creative Commons Zero v1.0 Universal",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附（QHash）",
+   "copyright": [
+    "Copyright (C) 2012-2014 Jean-Philippe Aumasson",
+    "Copyright (C) 2012-2014 Daniel J. Bernstein <djb@cr.yp.to>",
+    "Copyright (C) 2016 Intel Corporation"
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "siphash/CC0-1.0.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/CC0-1.0.txt",
+     "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+    }
+   ]
+  },
+  {
+   "id": "tinycbor",
+   "name": "TinyCBOR",
+   "version": "7.0",
+   "usage": "Used for QCborStreamReader and QCborStreamWriter.",
+   "license_id": "MIT",
+   "license": "MIT License",
+   "status": "收錄",
+   "reason": "QtUsage：QCborStreamReader／QCborStreamWriter，在 Qt6Core.dll",
+   "copyright": [
+    "Copyright (C) 2015-2025 Intel Corporation"
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "tinycbor/LICENSE",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/tinycbor/LICENSE",
+     "sha256": "3c6ba0b5bfa7830505301ffb336a17b0748e0d61c4d34216e9dc98f10e40395e"
+    }
+   ]
+  },
+  {
+   "id": "wintab",
+   "name": "Wintab API",
+   "version": null,
+   "usage": "Used in the Qt platform plugin for Windows. Configure with -no-feature-tabletevent to avoid.",
+   "license_id": "LicenseRef-Lcs-Telegraphics",
+   "license": "LCS-Telegraphics License",
+   "status": "收錄",
+   "reason": "QtUsage：Windows 平台外掛；字串：qwindows.dll、qdirect2d.dll 有 WTInfo",
+   "copyright": [
+    "Copyright 1991-1998 by LCS/Telegraphics."
+   ],
+   "binaries": [
+    "plugins/platforms/qwindows.dll",
+    "plugins/platforms/qdirect2d.dll"
+   ],
+   "files": [
+    {
+     "path": "wintab/LicenseRef-Lcs-Telegraphics.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/LicenseRef-Lcs-Telegraphics.txt",
+     "sha256": "c10225ebbd5191bfdd761b0d7752c785f2453ab665d6c454473fb12d254668aa"
+    }
+   ]
+  },
+  {
+   "id": "zlib",
+   "name": "Data Compression Library (zlib)",
+   "version": "1.3.2",
+   "usage": "Optionally used in Qt Core and development tools. Configure with -system-zlib to avoid.",
+   "license_id": "Zlib",
+   "license": "zlib License",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附；Windows 沒有系統 zlib；字串：Qt6Core.dll 有 zlib 1.3.2 的錯誤訊息",
+   "copyright": [
+    "(C) 1995-2026 Jean-loup Gailly and Mark Adler"
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "zlib/LICENSE",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/zlib/LICENSE",
+     "sha256": "d7e3139972874dc8abdbbfce27ec1e6f942b28279dd7d27453630a8b4610e080"
+    }
+   ]
+  },
+  {
+   "id": "tlexpected",
+   "name": "tl::expected",
+   "version": "41d3e1f48d682992a2230b2a715bca38b848b269",
+   "usage": "Available as a private type in all Qt modules",
+   "license_id": "CC0-1.0",
+   "license": "Creative Commons Zero v1.0 Universal",
+   "status": "收錄",
+   "reason": "QtUsage：所有 Qt 模組可用的私有型別（只有標頭檔）",
+   "copyright": [
+    "To the extent possible under law, Sy Brand has waived all copyright and related or neighboring rights to the expected library. This work is published from: United Kingdom."
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "tlexpected/CC0-1.0.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/CC0-1.0.txt",
+     "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+    }
+   ]
+  },
+  {
+   "id": "tika-mimetypes",
+   "name": "Apache Tika MimeType Definitions",
+   "version": "c29724782854bb5a319f4a1940d0828a58ace3f9",
+   "usage": "Qt Core uses a copy of the Apache Tika MimeType Definitions if shared-mime-info isn't installed on the system.",
+   "license_id": "Apache-2.0",
+   "license": "Apache License 2.0",
+   "status": "收錄",
+   "reason": "Windows 沒有 shared-mime-info，Qt Core 內嵌這份定義；字串：Qt6Core.dll 有 tika",
+   "copyright": [
+    "Copyright 2026 The Apache Software Foundation"
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "tika-mimetypes/Apache-2.0.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/Apache-2.0.txt",
+     "sha256": "e3ba223bb1423f0aad8c3dfce0fe3148db48926d41e6fbc3afbbf5ff9e1c89cb"
+    }
+   ]
+  },
+  {
+   "id": "unicode-character-database",
+   "name": "Unicode Character Database (UCD)",
+   "version": "36",
+   "usage": "Qt Core uses data obtained from UCD files for working with characters and strings.",
+   "license_id": "Unicode-3.0",
+   "license": "Unicode License Agreement - Data Files and Software (2016)",
+   "status": "收錄",
+   "reason": "QtUsage：Qt Core 的字元與字串處理",
+   "copyright": [
+    "Copyright (C) 1991-2025 Unicode, Inc."
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "unicode-character-database/Unicode-3.0.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/Unicode-3.0.txt",
+     "sha256": "80bb6294022d8764adb36a9d65ebb6bd94efb1865918a71e31e6c247607d7634"
+    }
+   ]
+  },
+  {
+   "id": "unicode-cldr",
+   "name": "Unicode Common Locale Data Repository (CLDR)",
+   "version": "v48.2",
+   "usage": "Used in Qt Core (QTimeZone, QLocale).",
+   "license_id": "Unicode-3.0",
+   "license": "Unicode License v3",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt Core，Qt6Core.dll 有隨附（QTimeZone、QLocale）",
+   "copyright": [
+    "Copyright (C) 2004-2025 Unicode, Inc."
+   ],
+   "binaries": [
+    "Qt6Core.dll"
+   ],
+   "files": [
+    {
+     "path": "unicode-cldr/Unicode-3.0.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/Unicode-3.0.txt",
+     "sha256": "80bb6294022d8764adb36a9d65ebb6bd94efb1865918a71e31e6c247607d7634"
+    }
+   ]
+  },
+  {
+   "id": "opengl-headers",
+   "name": "OpenGL Headers",
+   "version": "Revision 27684",
+   "usage": "Used on Windows and Linux in the OpenGL related headers of Qt GUI.",
+   "license_id": "MIT",
+   "license": "MIT License",
+   "status": "收錄",
+   "reason": "QtUsage：Windows 與 Linux 的 Qt GUI OpenGL 標頭",
+   "copyright": [
+    "Copyright (c) 2013-2014 The Khronos Group Inc."
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "opengl-headers/LICENSE.KHRONOS.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/gui/opengl/LICENSE.KHRONOS.txt",
+     "sha256": "2e484f3c26ff5008c704a3ca9dd809d43f24a004a1abb6c202660fbff0d19715"
+    }
+   ]
+  },
+  {
+   "id": "opengl-es2-headers",
+   "name": "OpenGL ES 2 Headers",
+   "version": "Revision 27673",
+   "usage": "Used on Windows and Linux in the OpenGL related headers of Qt GUI.",
+   "license_id": "MIT",
+   "license": "MIT License",
+   "status": "收錄",
+   "reason": "QtUsage：Windows 與 Linux 的 Qt GUI OpenGL 標頭",
+   "copyright": [
+    "Copyright (c) 2013-2014 The Khronos Group Inc."
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "opengl-es2-headers/LICENSE.KHRONOS.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/gui/opengl/LICENSE.KHRONOS.txt",
+     "sha256": "2e484f3c26ff5008c704a3ca9dd809d43f24a004a1abb6c202660fbff0d19715"
+    }
+   ]
+  },
+  {
+   "id": "grayraster",
+   "name": "Anti-aliasing rasterizer from FreeType 2",
+   "version": null,
+   "usage": "Used in Qt GUI.",
+   "license_id": "FTL OR GPL-2.0-only",
+   "license": "Freetype Project License or GNU General Public License v2.0 only",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt GUI，Qt6Gui.dll 有隨附",
+   "copyright": [
+    "Copyright 2000-2016 by David Turner, Robert Wilhelm, and Werner Lemberg."
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "grayraster/LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/3rdparty/freetype/LICENSE.txt",
+     "sha256": "bf543cdda11864477b8d2ca2aa9afc2aaa8f9133461b4d962ed6ec73646256a1"
+    }
+   ]
+  },
+  {
+   "id": "smooth-scaling-algorithm",
+   "name": "Smooth Scaling Algorithm",
+   "version": null,
+   "usage": "Used in Qt Gui (QImage::transformed() functions).",
+   "license_id": "BSD-2-Clause AND Imlib2",
+   "license": "BSD 2-clause \"Simplified\" License and Imlib2 License",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt GUI，Qt6Gui.dll 有隨附（QImage::transformed()）",
+   "copyright": [
+    "Copyright (C) 2004, 2005 Daniel M. Duley.",
+    "(C) Carsten Haitzler and various contributors.",
+    "(C) Willem Monsuwe <willem@stack.nl>"
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "smooth-scaling-algorithm/LICENSE.QIMAGETRANSFORM.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/gui/painting/LICENSE.QIMAGETRANSFORM.txt",
+     "sha256": "46b3cbfa2f2946b93291506351e9be1dd0a28d2a53260f5aa488abd36fbeca9d"
+    }
+   ]
+  },
+  {
+   "id": "xserverhelper",
+   "name": "X Server helper",
+   "version": null,
+   "usage": "Used in Qt GUI (QRegion).",
+   "license_id": "X11 AND HPND",
+   "license": "X11 License and Historical Permission Notice and Disclaimer",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt GUI，Qt6Gui.dll 有隨附（QRegion）",
+   "copyright": [
+    "Copyright (c) 1987, 1988 X Consortium",
+    "Copyright 1987, 1988 by Digital Equipment Corporation, Maynard, Massachusetts."
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "xserverhelper/LICENSE.XCONSORTIUM.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/gui/painting/LICENSE.XCONSORTIUM.txt",
+     "sha256": "a216b01291eb38fc1af93cfccf1fc67b48d9923612e517c2a695e95b3f03c22c"
+    }
+   ]
+  },
+  {
+   "id": "rhi-miniengine-d3d12-mipmap",
+   "name": "Mipmap generator for D3D12",
+   "version": "0aa79bad78992da0b6a8279ddb9002c1753cb849",
+   "usage": "Compute shader for mipmap generation with Direct 3D 12",
+   "license_id": "MIT",
+   "license": "MIT License",
+   "status": "收錄",
+   "reason": "QRhi 的 D3D12 後端（Windows）產生 mipmap 的著色器",
+   "copyright": [
+    "Copyright (c) 2015 Microsoft"
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "rhi-miniengine-d3d12-mipmap/LICENSE.MiniEngine.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/gui/rhi/LICENSE.MiniEngine.txt",
+     "sha256": "cf248820bf1178370bb4f1670a59f8748d46bc96d0f64080cd631511c6046409"
+    }
+   ]
+  },
+  {
+   "id": "aglfn",
+   "name": "Adobe Glyph List For New Fonts",
+   "version": "1.7",
+   "usage": "Used by PDF generator to make it easier for reader applications to resolve  the original contents of rendered text.",
+   "license_id": "BSD-3-Clause",
+   "license": "BSD 3-Clause \"New\" or \"Revised\" License",
+   "status": "收錄",
+   "reason": "Qt GUI 的 PDF 產生器（QPdfWriter）",
+   "copyright": [
+    "Copyright 2002, 2003, 2005, 2006, 2008, 2010, 2015 Adobe Systems"
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "aglfn/LICENSE.AGLFN.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/gui/text/LICENSE.AGLFN.txt",
+     "sha256": "40818155548ff41c67d3a40edf355e9658992b292c227f4c1147425cedc746c6"
+    }
+   ]
+  },
+  {
+   "id": "xsvg",
+   "name": "XSVG",
+   "version": null,
+   "usage": "Used in the Qt GUI library.",
+   "license_id": "HPND-sell-variant",
+   "license": "Historical Permission Notice and Disclaimer - sell variant",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt GUI，Qt6Gui.dll 有隨附",
+   "copyright": [
+    "Copyright 2002 USC/Information Sciences Institute"
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "xsvg/LICENSE.XSVG.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/gui/util/LICENSE.XSVG.txt",
+     "sha256": "3a946598a9f674d44df764279ca0b85b5d6faba08f3bc75d8e0fcf6cd729a9bd"
+    }
+   ]
+  },
+  {
+   "id": "vulkan-xml-spec",
+   "name": "Vulkan API Registry",
+   "version": "1.4.308",
+   "usage": "Used to dynamically generate the sources for the QVulkan(Device)Functions classes.",
+   "license_id": "Apache-2.0 OR MIT",
+   "license": "Apache License 2.0 or MIT License",
+   "status": "收錄",
+   "reason": "QVulkanFunctions 的原始碼由它產生，Vulkan 功能有編入（同上）",
+   "copyright": [
+    "Copyright (c) 2015-2025 The Khronos Group Inc."
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "vulkan-xml-spec/LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/src/gui/vulkan/LICENSE.txt",
+     "sha256": "5f618873b0cdd1e84c611c5529212c2524bfc887bdfd7d1f3b568bad3c649612"
+    }
+   ]
+  },
+  {
+   "id": "webgradients",
+   "name": "WebGradients",
+   "version": null,
+   "usage": "Used in Qt GUI to provide presets for QGradient.",
+   "license_id": "MIT",
+   "license": "MIT License",
+   "status": "收錄",
+   "reason": "QtUsage 寫明用在 Qt GUI，Qt6Gui.dll 有隨附（QGradient 預設集）；字串：Qt6Gui.dll 有 WarmFlame 等名稱",
+   "copyright": [
+    "Copyright (c) 2017 itmeo"
+   ],
+   "binaries": [
+    "Qt6Gui.dll"
+   ],
+   "files": [
+    {
+     "path": "webgradients/LICENSE.WEBGRADIENTS.txt",
+     "source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/util/gradientgen/LICENSE.WEBGRADIENTS.txt",
+     "sha256": "9be732e45b638c74f9c0e5248541dd54dc7e8e9a5545df96b5c4b7c9ac0c68ba"
+    }
+   ]
+  },
+  {
+   "id": "libtiff",
+   "name": "TIFF Software Distribution (libtiff)",
+   "version": "4.7.2",
+   "usage": "Used in the qtiff image plugin if no system libtiff is found.",
+   "license_id": "libtiff",
+   "license": "libtiff License",
+   "status": "收錄",
+   "reason": "QtUsage：沒有系統 libtiff 時用在 qtiff 外掛（Windows 沒有）；字串：qtiff.dll 有 LIBTIFF",
+   "copyright": [
+    "Copyright (c) 1988-1997 Sam Leffler\nCopyright (c) 1991-1997 Silicon Graphics, Inc."
+   ],
+   "binaries": [
+    "plugins/imageformats/qtiff.dll"
+   ],
+   "files": [
+    {
+     "path": "libtiff/COPYRIGHT",
+     "source": "https://raw.githubusercontent.com/qt/qtimageformats/v6.12.0/src/3rdparty/libtiff/COPYRIGHT",
+     "sha256": "fbd6fed7938541d2c809c0826225fc85e551fdbfa8732b10f0c87e0847acafd7"
+    }
+   ]
+  },
+  {
+   "id": "libwebp",
+   "name": "WebP (libwebp)",
+   "version": "1.6.0",
+   "usage": "Used in the qwebp image plugin if no system libwebp is found.",
+   "license_id": "BSD-3-Clause",
+   "license": "BSD 3-clause \"New\" or \"Revised\" License",
+   "status": "收錄",
+   "reason": "QtUsage：沒有系統 libwebp 時用在 qwebp 外掛（Windows 沒有）；字串：qwebp.dll 有 VP8L",
+   "copyright": [
+    "Copyright (c) 2010, Google Inc. All rights reserved."
+   ],
+   "binaries": [
+    "plugins/imageformats/qwebp.dll"
+   ],
+   "files": [
+    {
+     "path": "libwebp/COPYING",
+     "source": "https://raw.githubusercontent.com/qt/qtimageformats/v6.12.0/src/3rdparty/libwebp/COPYING",
+     "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf"
+    }
+   ]
+  },
+  {
+   "id": "mesa-llvmpipe",
+   "name": "Mesa llvmpipe",
+   "version": "11.2.2",
+   "usage": "Qt 官方 Windows 套件附的軟體 OpenGL（opengl32sw.dll），沒有可用的 OpenGL 2 驅動時才載入。見 https://doc.qt.io/qt-6/windows-graphics.html 與 https://doc.qt.io/qt-6/qt-attribution-llvmpipe.html",
+   "license_id": "MIT AND BSL-1.0",
+   "license": null,
+   "status": "收錄",
+   "reason": "字串：opengl32sw.dll 有 Mesa 11.2.2 與 llvmpipe；Mesa 的授權說明 docs/license.html、Qt 文件列出的 Khronos 與 C11 threads 授權、llvmpipe 原始檔的授權",
+   "copyright": [
+    "Copyright (C) 1999-2007  Brian Paul   All Rights Reserved.",
+    "Copyright (c) 2013-2015 The Khronos Group Inc.",
+    "(C) Copyright yohhoy 2012.",
+    "Copyright 2008 VMware, Inc."
+   ],
+   "binaries": [
+    "opengl32sw.dll"
+   ],
+   "files": [
+    {
+     "path": "mesa-llvmpipe/license.html",
+     "source": "https://gitlab.freedesktop.org/mesa/mesa/-/raw/mesa-11.2.2/docs/license.html",
+     "sha256": "288ddfae338be168ef2492c21de42ee2f5c8ebc5a734b4e58b37007141bc2d6d"
+    },
+    {
+     "path": "mesa-llvmpipe/glext.h-license.txt",
+     "source": "https://gitlab.freedesktop.org/mesa/mesa/-/raw/mesa-11.2.2/include/GL/glext.h（第一段註解）",
+     "sha256": "46659ccaa91abe9b4e48da4fdeb9514777e0cbf9d1f6d24689dc238506ab4208"
+    },
+    {
+     "path": "mesa-llvmpipe/c11-threads.h-license.txt",
+     "source": "https://gitlab.freedesktop.org/mesa/mesa/-/raw/mesa-11.2.2/include/c11/threads.h（第一段註解）",
+     "sha256": "8fe9dbd6650de3c8c8a47853ccbc71f0dba26554551fece8ff2e054dd4d67f99"
+    },
+    {
+     "path": "mesa-llvmpipe/llvmpipe-lp_screen.c-license.txt",
+     "source": "https://gitlab.freedesktop.org/mesa/mesa/-/raw/mesa-11.2.2/src/gallium/drivers/llvmpipe/lp_screen.c（第一段註解）",
+     "sha256": "d301e2355cd2954be6057ace6a838e0a39f25be735364b5a454c32d9de33f7b9"
+    }
+   ]
+  },
+  {
+   "id": "llvm",
+   "name": "LLVM",
+   "version": "3.6.2",
+   "usage": "靜態連結在 opengl32sw.dll 裡，供 llvmpipe 即時編譯著色器。",
+   "license_id": "NCSA",
+   "license": null,
+   "status": "收錄",
+   "reason": "字串：opengl32sw.dll 有 LLVM 3.6.2。COPYRIGHT.regex（LLVM Support 的 regex）是否被連結進去無法確認，一併附上",
+   "copyright": [
+    "Copyright (c) 2003-2014 University of Illinois at Urbana-Champaign.",
+    "Copyright 1992, 1993, 1994 Henry Spencer.  All rights reserved.",
+    "Copyright (c) 1994 The Regents of the University of California.  All rights reserved."
+   ],
+   "binaries": [
+    "opengl32sw.dll"
+   ],
+   "files": [
+    {
+     "path": "llvm/LICENSE.TXT",
+     "source": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-3.6.2/llvm/LICENSE.TXT",
+     "sha256": "e3bc36440fc927c62d5cc24efeefe225a14d4e34ffeb0c92e430625cce9ee444"
+    },
+    {
+     "path": "llvm/COPYRIGHT.regex",
+     "source": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-3.6.2/llvm/lib/Support/COPYRIGHT.regex",
+     "sha256": "0424e57d4303164dc59a8509c20dae0518b853692e5c2b0e98b11816fdbc97c7"
+    }
+   ]
+  }
+ ],
+ "excluded": [
+  {
+   "id": "extra-cmake-modules",
+   "name": "extra-cmake-modules",
+   "where": "qtbase/cmake/3rdparty/extra-cmake-modules/",
+   "usage": "Used as part of the build system.",
+   "reason": "只用在建置系統"
+  },
+  {
+   "id": "kwin",
+   "name": "KWin",
+   "where": "qtbase/cmake/3rdparty/kwin/",
+   "usage": "Used as part of the build system.",
+   "reason": "只用在建置系統"
+  },
+  {
+   "id": "android-native-style",
+   "name": "Native Style for Android",
+   "where": "qtbase/src/3rdparty/android/",
+   "usage": "Used in Android platform plugin.",
+   "reason": "只用在 Android 平台外掛"
+  },
+  {
+   "id": "forkfd",
+   "name": "forkfd",
+   "where": "qtbase/src/3rdparty/forkfd/",
+   "usage": "Used on most Unix platforms in Qt Core.",
+   "reason": "只用在 Unix"
+  },
+  {
+   "id": "android-gradle-wrapper",
+   "name": "Gradle wrapper",
+   "where": "qtbase/src/3rdparty/gradle/",
+   "usage": "Needed to create Android packages",
+   "reason": "Android 打包工具"
+  },
+  {
+   "id": "pixman",
+   "name": "Pixman",
+   "where": "qtbase/src/3rdparty/pixman/",
+   "usage": "Used in Qt GUI on ARM NEON.",
+   "reason": "只用在 ARM NEON；隨附的是 x86-64"
+  },
+  {
+   "id": "sqlite",
+   "name": "SQLite",
+   "where": "qtbase/src/3rdparty/sqlite/",
+   "usage": "Used in Qt SQL Lite plugin. Configure Qt with -system-sqlite or -no-sqlite to avoid.",
+   "reason": "Qt SQL 的 SQLite 外掛沒有隨附（QtSql 被排除）"
+  },
+  {
+   "id": "dejayvu",
+   "name": "DejaVu Fonts",
+   "where": "qtbase/src/3rdparty/wasm/",
+   "usage": "Used for WebAssembly platform.",
+   "reason": "只用在 WebAssembly 平台"
+  },
+  {
+   "id": "appmenu",
+   "name": "Wayland KDE DBus Menu Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/appmenu/",
+   "usage": "Used in the Qt Wayland platform plugin",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-color-management-protocol",
+   "name": "Wayland Color Management Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/color-management/",
+   "usage": "Used in the Qt Wayland platform plugin.",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "fractional-scale-v1",
+   "name": "Wayland Fractional Scale Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/fractional-scale/",
+   "usage": "Used in the Qt Wayland platform plugin",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-fullscreen-protocol",
+   "name": "Wayland Fullscreen Shell Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/fullscreen-shell/",
+   "usage": "Used in the Qt Wayland platform plugin.",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-linux-dmabuf-v1",
+   "name": "Wayland Linux Dmabuf V1 Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/linux-dmabuf/",
+   "usage": "Used in the Qt Wayland Compositor",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-linux-dmabuf-unstable-v1",
+   "name": "Wayland Linux Dmabuf Unstable V1 Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/linux-dmabuf/",
+   "usage": "Used in the Qt Wayland Compositor",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-pointer-gestures-protocol",
+   "name": "Wayland Pointer Gestures Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/pointer-gestures/",
+   "usage": "Used in the Qt Wayland platform plugin",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-pointer-warp-protocol",
+   "name": "Wayland Pointer Warp Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/pointer-warp/",
+   "usage": "Used in the Qt Wayland platform plugin",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "presentation-time.xml",
+   "name": "Presentation Time Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/presentation-time/",
+   "usage": "Used in the Qt Wayland Compositor",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-scaler-protocol",
+   "name": "Wayland Scaler Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/scaler/",
+   "usage": "Used in the Qt Wayland Compositor API",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-session-management-protocol",
+   "name": "Wayland Session Management Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/session-management/",
+   "usage": "Used in the Qt Wayland platform plugin.",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-tablet-protocol",
+   "name": "Wayland Tablet Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/tablet/",
+   "usage": "Used in the Qt Wayland platform plugin",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-text-input-unstable-v1",
+   "name": "Wayland Text Input Protocol v1",
+   "where": "qtbase/src/3rdparty/wayland/protocols/text-input/v1/",
+   "usage": "Used in the Qt Wayland platform plugin",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-text-input-unstable-v2",
+   "name": "Wayland Text Input Protocol v2",
+   "where": "qtbase/src/3rdparty/wayland/protocols/text-input/v2/",
+   "usage": "Used in the Qt Wayland Compositor, and the Qt Wayland platform plugin.",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-text-input-unstable-v3",
+   "name": "Wayland Text Input Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/text-input/v3/",
+   "usage": "Used in the Qt Wayland Compositor, and the Qt Wayland platform plugin.",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-viewporter-protocol",
+   "name": "Wayland Viewporter Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/viewporter/",
+   "usage": "Used in the Qt Wayland Compositor API",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-protocol",
+   "name": "Wayland Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/wayland/",
+   "usage": "Used in the Qt Wayland Compositor, and the Qt Wayland platform plugin.",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-eglstream-controller",
+   "name": "Wayland EGLStream Controller Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/wl-eglstream/",
+   "usage": "Used in the Qt Wayland Compositor",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wlr-data-control-unstable-v1-protocol",
+   "name": "Wlr Data Control Unstable V1 Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/wlr-data-control/",
+   "usage": "Used in the Qt Wayland platform plugin",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-primary-selection-protocol",
+   "name": "Wayland Primary Selection Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/wp-primary-selection/",
+   "usage": "Used in the Qt Wayland platform plugin",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-xdg-activation",
+   "name": "Wayland xdg-activation Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/xdg-activation/",
+   "usage": "Used in the Qt Wayland platform plugin",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-xdg-decoration-protocol",
+   "name": "Wayland xdg-decoration Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/xdg-decoration/",
+   "usage": "Used in the Qt Wayland Compositor API, and the Qt Wayland platform plugin.",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "xdg-dialog-v1",
+   "name": "Wayland Dialog Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/xdg-dialog/",
+   "usage": "Used in the Qt Wayland platform plugin",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "xdg-foreign-unstable-v2",
+   "name": "Wayland XDG Foreign Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/xdg-foreign/",
+   "usage": "Used in the Qt Wayland platform plugin",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-xdg-output-protocol",
+   "name": "Wayland XDG Output Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/xdg-output/",
+   "usage": "Used in the Qt Wayland Compositor API, and the Qt Wayland platform plugin.",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-xdg-shell-protocol",
+   "name": "Wayland XDG Shell Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/xdg-shell/",
+   "usage": "Used in the Qt Wayland Compositor, and the Qt Wayland platform plugin.",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-xdg-system-bell-protocol",
+   "name": "Wayland XDG System Bell Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/xdg-system-bell/",
+   "usage": "Used in the Qt Wayland Compositor, and the Qt Wayland platform plugin.",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "wayland-xdg-toplevel-icon-protocol",
+   "name": "Wayland xdg-toplevel-icon Protocol",
+   "where": "qtbase/src/3rdparty/wayland/protocols/xdg-toplevel-icon/",
+   "usage": "Used in the Qt Wayland Compositor API, and the Qt Wayland platform plugin.",
+   "reason": "Wayland 平台外掛與 Wayland Compositor，Windows 不用"
+  },
+  {
+   "id": "xcb-xinput",
+   "name": "XCB-XInput",
+   "where": "qtbase/src/3rdparty/xcb/",
+   "usage": "Used in XCB platform plugin if xcb-xinput was not present on the system\n during Qt configuration or -bundled-xcb-xinput switch was used. To force using xcb-xinput from\n the system, pass -no-bundled-xcb-xinput.",
+   "reason": "只用在 XCB（Linux）平台外掛"
+  },
+  {
+   "id": "qeventdispatcher_cf",
+   "name": "QEventDispatcher on macOS",
+   "where": "qtbase/src/corelib/kernel/",
+   "usage": "Used in Qt Core on macOS.",
+   "reason": "只用在 macOS"
+  },
+  {
+   "id": "libdbus-1-headers",
+   "name": "libdbus-1 headers",
+   "where": "qtbase/src/dbus/",
+   "usage": "Qt D-Bus uses constants and typedefs from libdbus-1 headers.",
+   "reason": "Qt D-Bus 模組（Qt6DBus.dll）沒有隨附"
+  },
+  {
+   "id": "cocoa-platform-plugin",
+   "name": "Cocoa Platform Plugin",
+   "where": "qtbase/src/plugins/platforms/cocoa/",
+   "usage": "Code used in the Qt Platform Abstraction (QPA) for macOS.",
+   "reason": "macOS 平台外掛"
+  },
+  {
+   "id": "cmake-runcmake-test-modules",
+   "name": "cmake-runcmake-test-modules",
+   "where": "qtbase/src/testinternal/3rdparty/cmake/",
+   "usage": "Used as part of the build system.",
+   "reason": "只用在 Qt 自己的測試"
+  },
+  {
+   "id": "catch2",
+   "name": "Catch2",
+   "where": "qtbase/src/testlib/3rdparty/catch2/",
+   "usage": "Used for testing of the Qt Test module.",
+   "reason": "Qt Test 模組沒有隨附"
+  },
+  {
+   "id": "cycle",
+   "name": "Cycle",
+   "where": "qtbase/src/testlib/3rdparty/cycle/",
+   "usage": "Used in the Qt Test module.",
+   "reason": "Qt Test 模組沒有隨附"
+  },
+  {
+   "id": "linuxperf",
+   "name": "Linux Performance Events",
+   "where": "qtbase/src/testlib/3rdparty/linux/",
+   "usage": "Used on Linux and Android in the Qt Test module.",
+   "reason": "Qt Test 模組沒有隨附"
+  },
+  {
+   "id": "valgrind",
+   "name": "Valgrind",
+   "where": "qtbase/src/testlib/3rdparty/valgrind/",
+   "usage": "Used on Linux ond MacOS in the Qt Test module.",
+   "reason": "Qt Test 模組沒有隨附"
+  },
+  {
+   "id": "sbom-test-parent",
+   "name": "Sbom Test Parent",
+   "where": "qtbase/tests/auto/cmake/RunCMake/Sbom/attributions/multi_entry/",
+   "usage": "Used for testing SBOM attribution handling.",
+   "reason": "Qt 自己的測試資料"
+  },
+  {
+   "id": "sbom-test-child",
+   "name": "Sbom Test Child",
+   "where": "qtbase/tests/auto/cmake/RunCMake/Sbom/attributions/multi_entry/",
+   "usage": "Used for testing SBOM attribution handling.",
+   "reason": "Qt 自己的測試資料"
+  }
+ ],
+ "openssl": "OpenSSL：qopensslbackend.dll 只在執行時找 libssl-3-x64.dll／libcrypto-3-x64.dll。建置時 PyInstaller 會把建置機 PATH 上找到的這兩個檔一起收進來，packaging/assistant.spec 把它們排除，build_assistant.py 的內容掃描在它們出現時失敗，所以安裝包裡沒有給 Qt 用的 OpenSSL（Qt 另有 Windows 內建 Schannel 的後端 qschannelbackend.dll），不需要為 Qt 附 OpenSSL 的聲明。Python 自己的 libssl-3.dll／libcrypto-3.dll 隨 Python 散布，見 licenses/Python-LICENSE.txt。"
+}

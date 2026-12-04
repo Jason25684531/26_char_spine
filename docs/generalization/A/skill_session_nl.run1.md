@@ -25,25 +25,25 @@
 
 1. Skill：`{"skill": "character-to-spine", "args": "examples/generalization/A/gen_a.png"}`
 2. PowerShell：`{"command": ".\\.venv\\Scripts\\c2s.exe analyze examples/generalization/A/gen_a.png; \"exit=$LASTEXITCODE\"; Get-ChildItem examples/generalization/A", "description": "Analyze character image with c2s"}`
-3. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\grid_overlay.png"}`
-4. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\A\\gen_a.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"polygon\": [[400, 775], [485, 775], [492, 850], [488, 930], [415, 932], [398, 870]], \"z\": 1`
+3. Read：`{"file_path": "<專案根>\\output\\gen_a\\grid_overlay.png"}`
+4. Write：`{"file_path": "<專案根>\\examples\\generalization\\A\\gen_a.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"polygon\": [[400, 775], [485, 775], [492, 850], [488, 930], [415, 932], [398, 870]], \"z\": 1`
 5. PowerShell：`{"command": ".\\.venv\\Scripts\\c2s.exe run examples/generalization/A/gen_a.png --motion happy | Select-Object -Last 40; \"exit=$LASTEXITCODE\"", "description": "Run full c2s pipeline with happy motion", "timeout": 600000}`
-6. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\layer_preview.png"}`
-7. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\missing_parts.json"}`
-8. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\validation_report.json"}`
-9. Write：`{"file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\A\\gen_a.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"polygon\": [[400, 775], [485, 775], [492, 850], [488, 930], [415, 932], [398, 870]], \"z\": 1`
+6. Read：`{"file_path": "<專案根>\\output\\gen_a\\layer_preview.png"}`
+7. Read：`{"file_path": "<專案根>\\output\\gen_a\\missing_parts.json"}`
+8. Read：`{"file_path": "<專案根>\\output\\gen_a\\validation_report.json"}`
+9. Write：`{"file_path": "<專案根>\\examples\\generalization\\A\\gen_a.parts.json", "content": "{\n  \"version\": 1,\n  \"preset\": \"humanoid-chibi\",\n  \"parts\": [\n    {\"name\": \"leg_l\", \"polygon\": [[400, 775], [485, 775], [492, 850], [488, 930], [415, 932], [398, 870]], \"z\": 1`
 10. PowerShell：`{"command": ".\\.venv\\Scripts\\c2s.exe run examples/generalization/A/gen_a.png --motion happy | Out-Null; \"exit=$LASTEXITCODE\"; $m = Get-Content output/gen_a/missing_parts.json -Raw | ConvertFrom-Json; \"unassigned=$($m.unassigned_ratio)\"; $m.unassigned_regions | % { \"$($_.bbox -join ',') area=`
-11. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\quality\\round_3\\happy_t1.6_hole_character.png"}`
-12. Edit：`{"replace_all": false, "file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\A\\gen_a.parts.json", "old_string": "[[600, 520], [615, 460], [705, 450], [725, 600], [740, 750], [685, 755], [655, 650], [600, 650]]", "new_string": "[[615, 460], [705, 450], [725, 600], [740, 750], [685, `
-13. Edit：`{"replace_all": false, "file_path": "D:\\01_Project\\26_char_spine\\examples\\generalization\\A\\gen_a.parts.json", "old_string": "[604, 538], [600, 620], [580, 705]", "new_string": "[604, 530], [656, 530], [656, 648], [600, 648], [580, 705]"}`
+11. Read：`{"file_path": "<專案根>\\output\\gen_a\\quality\\round_3\\happy_t1.6_hole_character.png"}`
+12. Edit：`{"replace_all": false, "file_path": "<專案根>\\examples\\generalization\\A\\gen_a.parts.json", "old_string": "[[600, 520], [615, 460], [705, 450], [725, 600], [740, 750], [685, 755], [655, 650], [600, 650]]", "new_string": "[[615, 460], [705, 450], [725, 600], [740, 750], [685, `
+13. Edit：`{"replace_all": false, "file_path": "<專案根>\\examples\\generalization\\A\\gen_a.parts.json", "old_string": "[604, 538], [600, 620], [580, 705]", "new_string": "[604, 530], [656, 530], [656, 648], [600, 648], [580, 705]"}`
 14. PowerShell：`{"command": ".\\.venv\\Scripts\\c2s.exe run examples/generalization/A/gen_a.png --motion happy | Out-Null; \"exit=$LASTEXITCODE\"", "description": "Rerun pipeline after moving hair strip to body", "timeout": 600000}`
-15. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\validation_report.json"}`
-16. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\missing_parts.json"}`
-17. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\layer_preview.png"}`
+15. Read：`{"file_path": "<專案根>\\output\\gen_a\\validation_report.json"}`
+16. Read：`{"file_path": "<專案根>\\output\\gen_a\\missing_parts.json"}`
+17. Read：`{"file_path": "<專案根>\\output\\gen_a\\layer_preview.png"}`
 18. PowerShell：`{"command": ".\\.venv\\Scripts\\python.exe scripts/visual_report.py output/gen_a | Out-Null; \"exit=$LASTEXITCODE\"", "description": "Generate visual repair priority report", "timeout": 300000}`
-19. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\preview\\happy_python_simulation_preview.gif"}`
-20. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\report\\repair_priority.md"}`
-21. Read：`{"file_path": "D:\\01_Project\\26_char_spine\\output\\gen_a\\report\\visual_check.png"}`
+19. Read：`{"file_path": "<專案根>\\output\\gen_a\\preview\\happy_python_simulation_preview.gif"}`
+20. Read：`{"file_path": "<專案根>\\output\\gen_a\\report\\repair_priority.md"}`
+21. Read：`{"file_path": "<專案根>\\output\\gen_a\\report\\visual_check.png"}`
 
 ## 最後回覆（原文）
 
