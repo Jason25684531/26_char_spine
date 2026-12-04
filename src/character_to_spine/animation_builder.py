@@ -259,7 +259,7 @@ def contact_limits(rig, motion):
         pair = (c["a"], c["b"])
         for bone in [b for b in pair if not any(b in ancestors(o) for o in pair if o != b)]:
             # point 是重疊區的重心：關節在重疊區裡時重心距離近 0，但重疊區的遠端（手）仍會移動，
-            # 所以加上與重疊區同面積的圓半徑（人.png 右手：4px → 52px，否則撥弦照模板甩 135°）
+            # 所以加上與重疊區同面積的圓半徑（實測一個抱琴角色的右手：4px → 52px，否則撥弦照模板甩 135°）
             limit(bone, math.hypot(world[bone][0] - c["point"][0], world[bone][1] - c["point"][1])
                   + math.sqrt(c.get("area", 0) / math.pi))
     for arm, prop in ((b, parent[b]) for b, role in rig["roles"].items() if role == "arm"):
