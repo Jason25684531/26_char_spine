@@ -6,6 +6,9 @@
 import cv2
 import numpy as np
 
+from . import material
+from .analyzer import ALPHA_MIN
+
 # 面積低於這個比例（且不是最大那一塊）才算零碎小島或小破洞：被頭分成兩邊的頭髮、原圖的鏤空都不算
 SMALL_FRAC = 0.005
 SMALL_MIN = 12
@@ -60,6 +63,11 @@ def problems(name, m):
 DUST_PX = 3  # 這麼小、又沒連到主體的像素群是反鋸齒邊緣的碎屑：直接不要
 
 
+def empty(alpha):
+    """看得見的像素（alpha 高於 ALPHA_MIN）不超過 DUST_PX 個：沒有內容可交付的空圖層。"""
+    return int((alpha > ALPHA_MIN).sum()) <= DUST_PX
+
+
 def drop_dust(rgba):
     """圖層裡沒有連到主體、不超過 DUST_PX 個像素的碎屑變透明。沒有碎屑時回傳原陣列。"""
     mask = rgba[..., 3] > 0
@@ -88,11 +96,13 @@ def fill_pinholes(rgba, fillable):
     return out
 
 
-def absorb_islands(masks, names, fg=None):
+def absorb_islands(masks, names, fg=None, rgb=None):
     """每個部件「看得見的範圍」裡的零碎小島，緊貼著別的部件時歸給它（就地修改 masks）。
     names 由後到前；fg：原圖的前景（部件範圍可以畫到背景上，是否相連要看實際的像素）。回傳 {部件: 移出的像素數}。
     用看得見的範圍而不是整個部件範圍：部件範圍互相重疊，整個範圍離小島最近的常是壓在底下的那個部件，
-    歸給它等於在前面的部件上打洞。沒有貼著任何部件的小島（飄在旁邊的亮點）留在原部件。"""
+    歸給它等於在前面的部件上打洞。沒有貼著任何部件的小島（飄在旁邊的亮點）留在原部件。
+    rgb：原圖顏色。有給時，超過小島上限的離體區塊也整塊歸給它貼著的部件，但只在材質像對方、不像自己時
+    （臉外圍的一圈頭髮）；像自己的（被頭隔開的後髮）、不貼任何部件的都留在原部件。"""
     shape = next(iter(masks.values())).shape
     fg = np.ones(shape, bool) if fg is None else fg
     visible, covered = {}, np.zeros(shape, bool)
@@ -101,8 +111,14 @@ def absorb_islands(masks, names, fg=None):
         covered |= masks[n]
     moved = {}
     for n in names:
-        island, count = _small_parts(visible[n], 8)
         others = [o for o in names if o != n and visible[o].any()]
+        for piece, o in _pieces_like_a_neighbour(visible, n, others, rgb) if rgb is not None else []:
+            masks[n] &= ~piece
+            visible[n] &= ~piece
+            masks[o] |= piece
+            visible[o] |= piece
+            moved[n] = moved.get(n, 0) + int(piece.sum())
+        island, count = _small_parts(visible[n], 8)
         if not count or not others:
             continue
         dist = np.stack([cv2.distanceTransform((~visible[o]).astype(np.uint8), cv2.DIST_L2, 3)[island] for o in others])
@@ -126,8 +142,31 @@ def absorb_islands(masks, names, fg=None):
         for i, o in enumerate(others):
             masks[o][ys[nearest == i], xs[nearest == i]] = True
             visible[o][ys[nearest == i], xs[nearest == i]] = True
-        moved[n] = int(island.sum())
+        moved[n] = moved.get(n, 0) + int(island.sum())
     return moved
+
+
+def _pieces_like_a_neighbour(visible, n, others, rgb):
+    """visible[n] 裡不是最大塊、面積不低於小島上限、貼著（8 鄰接）別的部件，而且過半像素不是自己主體的材質、
+    又過半是那個部件的材質（material.foreign）的區塊：[(區塊, 部件)]。貼著好幾個部件時取接觸最多的。"""
+    k, lab, stats, _ = cv2.connectedComponentsWithStats(visible[n].astype(np.uint8), 8)
+    if k <= 2 or not others:
+        return []
+    main = int(stats[1:, 4].argmax()) + 1
+    limit = max(SMALL_MIN, SMALL_FRAC * visible[n].sum())
+    big = [i for i in range(1, k) if i != main and stats[i, 4] >= limit]
+    own = material.palette(rgb, lab == main) if big else None
+    out = []
+    for i in big:
+        piece = lab == i
+        ring = cv2.dilate(piece.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & ~piece
+        contact = {o: int((ring & visible[o]).sum()) for o in others}
+        o = max(contact, key=contact.get)
+        half = piece.sum() / 2
+        if contact[o] and material.foreign(rgb, piece, own).sum() > half \
+                and material.foreign(rgb, piece, material.palette(rgb, visible[o])).sum() < half:
+            out.append((piece, o))
+    return out
 
 
 def close_holes(masks, names, fg=None):

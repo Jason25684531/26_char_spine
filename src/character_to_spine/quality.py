@@ -405,7 +405,7 @@ def seams(workdir, out_dir=None, motions=None, parts=None):
     return {"max_side": SEAM_MAX_SIDE, "threshold": SEAM_MAX, "found": found, "worst": worst}
 
 
-FRAGMENT_FRAC = 0.05  # 沒連到主體、面積低於圖層這個比例的一塊算浮空碎片（DUST_PX 以下的碎屑切圖時已刪掉）
+FRAGMENT_FRAC = 0.05  # art_inventory 用來分小碎片與大離體塊；品質檢查不論大小都報（DUST_PX 以下的碎屑切圖時已刪掉）
 RESIDUE_GAP = 4  # 半透明像素離不透明主體超過這麼多 px 才算殘影：正常的柔邊在 cleanliness 的 fringe_px 門檻 3.5 px 以內
 RESIDUE_ALPHA = 128
 
@@ -418,16 +418,16 @@ def _components(mask, keep):
 
 
 def _layer_defects(wd, entries, names):
-    """圖層本身的缺陷（任何動畫都看得到）：浮空碎片與半透明殘影。座標為原圖像素。"""
+    """圖層本身的缺陷（任何動畫都看得到）：浮空碎片（沒連到最大塊的區塊，不論大小）與半透明殘影。座標為原圖像素。
+    names 不含特效與影子：它們本來就由許多碎塊組成。"""
     out = []
     for n in names:
         e = entries[n]
         alpha = np.array(Image.open(wd / e["file"]).convert("RGBA"))[..., 3]
         opaque = alpha > 0
-        limit = FRAGMENT_FRAC * opaque.sum()
         k = 2 * RESIDUE_GAP + 1
         near = cv2.dilate((alpha >= RESIDUE_ALPHA).astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool)
-        found = [("fragment", c) for c in _components(opaque, lambda a, biggest: not biggest and a < limit)]
+        found = [("fragment", c) for c in _components(opaque, lambda a, biggest: not biggest)]
         found += [("residue", c) for c in _components(opaque & (alpha < RESIDUE_ALPHA) & ~near, lambda a, _: a >= cleanliness.SMALL_MIN)]
         out += [{"kind": kind, "part": n, "animation": None, "t": None, "px": px, "bbox": [e["x"] + x, e["y"] + y, w, h]}
                 for kind, (px, (x, y, w, h)) in found]

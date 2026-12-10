@@ -18,7 +18,8 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 |---|---|
 | `new_project(image, out_root=None)` | `{status, message, workdir, image}`；工作目錄＝`out_root/<圖檔名>`，沒給時用 `out_root()`（不依啟動時的目前資料夾） |
 | `open_project(workdir)` | `{status, message, workdir, image, name, stages, motions, parts, params, viewer, has_parts_json}` |
-| `stages(workdir)` | `{stage: bool}`，由工作目錄內的產物判斷 |
+| `stages(workdir)` | `{stage: bool}`，由工作目錄內的產物判斷（`stage_output`） |
+| `stage_output(workdir, stage)` | 階段的完成標記路徑，沒有時 `None`：`OUTPUTS` 的檔案；expose 另認 `hq/report.json`（High Quality 發佈時會刪掉 `expose/state.json`）。`stages()` 與 UI 一鍵生成時的進度輪詢共用 |
 | `can_run(workdir, stage)` | `(bool, 原因)` |
 | `recent()` | `[{workdir, image, time}]`，新的在前；設定檔中缺 workdir、格式不對（含 `recent` 不是清單）或資料夾已不存在的項目略過 |
 | `out_root(path=None)` | 新專案的輸出位置；給 path 時記進設定檔。回傳目前值；沒選過＝`%USERPROFILE%\Documents\Character-to-Spine` |
@@ -40,7 +41,7 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 | `apply_params(workdir, ..., no_cache=False, changes=None, mesh=None)` | `mesh`＝`{enabled, target, mode, per_part}`（核心 `mesh.configure` 的參數；`mode` 為 `adaptive` 或 `uniform`，`per_part`＝`{部件: 面數}`）。在同一個交易與專案鎖裡，先寫入 `changes` 的動畫參數，再呼叫 `mesh.configure`，之後才 animate → expose → export → viewer sync；失敗或取消時整個工作目錄（含 parts.json 的 mesh 設定）還原到操作前。`target` 不在 `MESH_RANGE`（100～3,000）之間，或核心沒有網格功能時，**不開交易、不動任何檔案**，直接回 `needs_input`（`message` 寫出目前值與範圍）。只要工作目錄存在，回傳多一個 `mesh` 鍵（＝`mesh_status(workdir)`）。`changes`（`{motion: {name: 數值或 None}}`，數值夾在範圍內；不支援的參數直接回 FAIL、不動任何檔案）在交易裡寫入 parts.json → animate → expose → export → viewer sync；`steps` 內有各階段結果。UI 的「套用參數並同步 Viewer」與需求輸入都只呼叫它一次。任何階段失敗或取消：工作目錄（parts.json 的參數、animations.json、expose/、spine/ 等）還原到開始前，回 FAIL／cancelled，`message` 含「已還原到操作前」，`params` 為還原後的參數（UI 據此移回滑桿）。還原時個別檔案寫不回去（例如被其他程式開著）會繼續處理其他檔案，回 FAIL 並在 `message` 列出沒還原成功的檔案。Viewer 同步回 BLOCKED（缺 Java／Viewer）時不算成功：回 `BLOCKED`、`message`「已套用參數，輸出的 Spine 檔已更新；但這台電腦缺少可用的 Java 或 Skeleton Viewer，Viewer 沒有更新」、`next` 指向「環境設定」的「下載並安裝 Viewer／Java」，原因在 `steps.viewer.detail`；spine/ 是這組參數的輸出（export 已寫入；同步沒有發佈，所以沒有新增 history）。不論結果，`params` 都是操作後的參數。export 直接寫 spine/、不先放回舊檔（放回會讓開著的 Viewer 先載入舊版而不重載貼圖）；同步成功後這次的 `spine/history/<版本>/` 有操作前已發佈的檔案（核心 viewer_bridge 取自 `spine/.published/`，CLI 的發佈也一樣）與這次改到的工作目錄檔（`assistant_workdir/`、`assistant_created.json`）（隨 history 的 20 份上限清理） |
 | `replace_part(workdir, part, png, ..., expand=False)` | UI 讀結果的 `affected`（相鄰、可能也要重新補圖的部件；沒有這個鍵當作空清單），非空時詢問「一併更新相鄰部件」，同意就以 `expand=True` 再呼叫一次。替換一個部件（prepare 的 replace）→ expose → export → viewer sync。重算露出範圍時，與它相鄰、被它遮住的部件的補圖圈也可能改變（核心 `prepare --replace` 的行為）。任何階段失敗或取消：layers/、metadata.json、overrides/ 等全部還原到開始前，回 FAIL／cancelled 與「已還原到操作前」。成功與 BLOCKED 的處理同 apply_params（補圖前的 layers/、metadata.json 存進這次的 history） |
 | `resplit_part(workdir, part, ..., expand=False, quality="standard")` | 重新拆圖：核心 prepare 強制重切這個部件，其他部件的圖層與紀錄放回原樣 → expose → export → viewer sync |
-| `repair_part(workdir, part, ..., expand=False, quality="standard")` | 重新補圖（本機來源）：只重算這個部件的露出圈補圖 → expose → export → viewer sync |
+| `repair_part(workdir, part, ..., expand=False, quality="standard")` | 重新補圖（本機來源）：只重算這個部件的露出圈補圖 → expose → export → viewer sync。產出的 `layers/<部件>.png` 與操作前逐位元相同時回 `unchanged`，`message`「重新補圖的結果與目前相同：…沒有變化」；UI 顯示「成功（沒有變更）」，不詢問相鄰部件 |
 | `speed_note(workdir, motion, speed)` | 這個速度會讓動畫短於品質檢查下限（`validator.HAPPY_MIN_SECONDS`）時回提示文字，否則回空字串；UI 顯示在速度滑桿下方 |
 | `check(workdir)` | validate ＋ viewer validate；`checks: [{name, status, detail}]`；不改素材 |
 | `restore(workdir)` | Viewer 回到上一個發佈版本，參數一起回到該版；那一版有工作目錄紀錄時 layers/、metadata.json 等一起放回（之後套用參數不會把補的圖帶回來）。放回後已發佈的 spine/images 與 layers/ 仍有像素不同的部件時回 `warning`，`message`「只還原了 Viewer 顯示，圖層仍是新版：…」；`params` 為還原後的參數 |
@@ -137,5 +138,5 @@ UI（app.py）只呼叫這裡的函式。全部不含 Qt、不丟例外：回傳
 ## 已知限制
 
 - Codex 在 Windows 沙盒內啟動的程式，使用者桌面看不到；Assistant 內的 Skeleton Viewer 一律由 Assistant 自己開（`viewer_open`），不要交給 Agent 開。
-- 驗收參數 `--selftest <工作目錄> --out <資料夾>`（app.py）：以 UI 的同一條路徑跑 開啟→開 Viewer→Happy 幅度 130%→確認尚未開放的控制項都停用且提示正確（不按它們）→匯出，結果寫 `<out>/selftest.json` 後結束（結束碼 0＝全部通過）。
-- 尚未開放（app.py 的 `LOCKED`）：「局部補圖」`btnPart`、「重新補圖」`btnRepair`、「版本還原」`btnRestore`、「還原上一版網格」`btnMeshRestore`、補圖來源下拉 `comboSource`（人工替換）一律停用，滑鼠移上去的提示是「尚未開放。預計功能：…」。依狀態開關按鈕的程式不碰它們；service 的 `replace_part`、`repair_part`、`restore` 仍在，CLI 與測試照常可用。部件區的候選清單只列自動補圖試過的來源。品質檢查的建議（`CHECK_TEXT`）不指向這些按鈕。
+- 驗收參數 `--selftest <工作目錄> --out <資料夾>`（app.py）：以 UI 的同一條路徑跑 開啟→開 Viewer→Happy 幅度 130%→按「版本還原」→匯出，結果寫 `<out>/selftest.json` 後結束（結束碼 0＝全部通過）。
+- 介面上沒有「尚未開放」的控制項（v1.5.2_v2）：「版本還原」`btnRestore` 與「還原上一版網格」`btnMeshRestore` 呼叫 `restore`；「重新補圖」`btnRepair` 依補圖來源 `comboSource` 呼叫 `repair_part`（本機）或選 PNG 經 `check_candidate` 成為候選，「套用這個候選」再呼叫 `replace_part`（人工替換）。原本的「局部補圖」按鈕與人工替換重複，已移除。APP 不接 Codex 產圖，要用時改由 Skill 的 `c2s imagegen`。

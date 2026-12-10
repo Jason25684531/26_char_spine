@@ -1,5 +1,6 @@
 """生成式補圖：對齊、原始可見像素不變、拒絕重繪與只複製遮擋者、許可、來源紀錄、重做上限。"""
 import json
+import time
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +11,21 @@ from character_to_spine import C2SError, NeedsInput, load_json
 from character_to_spine.fusion import fuse, judge
 from character_to_spine.gen_repair import grant_consent
 from character_to_spine.image_processor import overrides_dir, prepare
+
+
+def test_override_backups_keep_only_the_newest_five(tmp_path):
+    """同一部件的人工修補圖連續被取代 7 次：時間戳備份只留最新 5 份；舊名稱的備份與其他部件的備份不動。"""
+    from character_to_spine.gen_repair import backup_override
+    (tmp_path / "head.png.bak").write_bytes(b"legacy")
+    (tmp_path / "head_band.20260101-000000-000000.png.bak").write_bytes(b"other")
+    dest = tmp_path / "head.png"
+    for i in range(7):
+        dest.write_bytes(bytes([i]))
+        backup_override(dest)
+        time.sleep(0.03)  # 檔名是時間戳：Windows 時鐘一格約 16 ms，同一格內的備份會同名
+    assert [p.read_bytes() for p in sorted(tmp_path.glob("head.*.png.bak"))] == [bytes([i]) for i in range(2, 7)]
+    assert (tmp_path / "head.png.bak").read_bytes() == b"legacy"
+    assert (tmp_path / "head_band.20260101-000000-000000.png.bak").read_bytes() == b"other"
 
 
 def textured(h, w, seed=0):
@@ -123,6 +139,51 @@ def test_generated_accepted_only_changes_that_part(workcopy, tmp_path):
     assert (wd / "layers" / "body.png").read_bytes() == layer
     assert meta_parts(wd)["body"]["status"] == "ai_repaired"
     assert "ai_repaired" in (wd / "repair_tasks.md").read_text(encoding="utf-8")
+
+
+def _human(wd, tmp_path, n):
+    """與自動圖層同尺寸的人工修補圖；n 讓每張內容不同。"""
+    img = Image.open(wd / "layers" / "body.png").convert("RGBA")
+    img.putpixel((0, 0), (n, n, n, 255))
+    img.save(tmp_path / f"human{n}.png")
+    return tmp_path / f"human{n}.png"
+
+
+def _backups(wd):
+    return sorted(p.read_bytes() for p in overrides_dir(wd, load_json(wd / "parts.json")).glob("body.*.png.bak"))
+
+
+def test_generated_image_adopted_over_a_human_repair_backs_it_up(workcopy, tmp_path):
+    wd = workcopy("synth_a")
+    prepare(wd)
+    human = _human(wd, tmp_path, 1)
+    prepare(wd, replace={"body": human})
+    grant_consent(wd)
+    prepare(wd, generated=("body", body_truth(tmp_path), "synth body, transparent background"))
+    assert meta_parts(wd)["body"]["status"] == "ai_repaired"
+    assert _backups(wd) == [human.read_bytes()]
+
+
+def test_every_replaced_human_repair_keeps_its_own_backup(workcopy, tmp_path):
+    wd = workcopy("synth_a")
+    prepare(wd)
+    first, second, third = (_human(wd, tmp_path, n) for n in (1, 2, 3))
+    for png in (first, second, third):
+        prepare(wd, replace={"body": png})
+    assert _backups(wd) == sorted([first.read_bytes(), second.read_bytes()])
+
+
+def test_begin_without_an_input_image_does_not_count_an_attempt(workcopy):
+    """沒有被遮住的部件沒有生成輸入圖：登記三次都回報原因，嘗試次數仍是 0，不會被當成用完次數而轉人工。"""
+    from character_to_spine import gen_repair
+    wd = workcopy("synth_a")
+    grant_consent(wd)
+    name = next(p["name"] for p in load_json(wd / "parts.json")["parts"] if not list((wd / "gen_inputs").glob(f"{p['name']}*.png")))
+    for _ in range(3):
+        with pytest.raises(NeedsInput, match="找不到"):
+            gen_repair.begin(wd, name, "p")
+    prov = gen_repair.load_provenance(overrides_dir(wd, load_json(wd / "parts.json")))
+    assert prov["parts"].get(name, {}).get("attempts", []) == []
 
 
 def test_reference_source_needs_no_consent(workcopy, tmp_path):

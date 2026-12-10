@@ -262,6 +262,50 @@ def test_new_project_in_chosen_out_root_and_generate_uses_it(synth, monkeypatch,
     assert seen == {"img": image.resolve(), "wd": Path(r["workdir"])}
 
 
+def test_importing_another_image_with_the_same_name_does_not_touch_the_first_project(synth, monkeypatch, tmp_path):
+    """先匯入並生成 A/hero.png，再匯入內容不同的 B/hero.png：第二個專案在另一個資料夾，第一個專案的檔案不變。"""
+    import shutil
+    _fake_sync(monkeypatch, [])
+    service.out_root(tmp_path / "out")
+    images = []
+    for folder, name in (("A", "synth_a"), ("B", "synth_b")):
+        src = synth(name)[0]
+        shutil.copytree(src.parent, tmp_path / folder)
+        (tmp_path / folder / f"{name}.png").rename(tmp_path / folder / "hero.png")
+        (tmp_path / folder / f"{name}.parts.json").rename(tmp_path / folder / "hero.parts.json")
+        images.append(tmp_path / folder / "hero.png")
+    first = Path(service.new_project(images[0], service.out_root())["workdir"])
+    assert service.generate(first, viewer=False)["status"] not in ("FAIL", "needs_input")
+    before = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in first.rglob("*") if p.is_file()}
+    second = Path(service.new_project(images[1], service.out_root())["workdir"])
+    service.generate(second, viewer=False)
+    after = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in first.rglob("*") if p.is_file()}
+    assert sorted(p.relative_to(first).as_posix() for p in before if after.get(p) != before[p]) == []
+    assert second != first
+
+
+def test_same_name_import_after_the_old_original_moved_does_not_touch_the_old_project(synth, monkeypatch, tmp_path):
+    """舊專案的原圖被搬走後，再匯入另一張同檔名的圖：認不出舊資料夾是哪張圖，就不能沿用它。"""
+    import shutil
+    _fake_sync(monkeypatch, [])
+    service.out_root(tmp_path / "out")
+    images = []
+    for folder, name in (("A", "synth_a"), ("B", "synth_b")):
+        src = synth(name)[0]
+        shutil.copytree(src.parent, tmp_path / folder)
+        (tmp_path / folder / f"{name}.png").rename(tmp_path / folder / "hero.png")
+        (tmp_path / folder / f"{name}.parts.json").rename(tmp_path / folder / "hero.parts.json")
+        images.append(tmp_path / folder / "hero.png")
+    first = Path(service.new_project(images[0], service.out_root())["workdir"])
+    assert service.generate(first, viewer=False)["status"] not in ("FAIL", "needs_input")
+    images[0].rename(tmp_path / "A" / "moved_away.png")
+    before = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in first.rglob("*") if p.is_file()}
+    second = Path(service.new_project(images[1], service.out_root())["workdir"])
+    assert second != first
+    after = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in first.rglob("*") if p.is_file()}
+    assert sorted(p.relative_to(first).as_posix() for p in before if after.get(p) != before[p]) == []
+
+
 def test_environment_fixes_never_ask_for_command_line(monkeypatch, tmp_path):
     rows = [{"name": n, "status": "BLOCKED", "detail": "", "fix": "執行 install.ps1 -Viewer"}
             for n in ("Java", "Skeleton Viewer", "套件", "Codex", "未知項目")]
@@ -646,6 +690,21 @@ def _paint(wd, part, color=(0, 255, 0, 255)):
     im.save(f)
 
 
+def _hq_done(wd):
+    """High Quality 專案做完補圖：前四個階段的產物加 hq/report.json，沒有 expose/state.json（hq 發佈時刪掉）。"""
+    for s in ("analyze", "prepare", "rig", "animate"):
+        (wd / service.OUTPUTS[s]).write_text("{}", encoding="utf-8")
+    (wd / "hq").mkdir()
+    (wd / "hq" / "report.json").write_text("{}", encoding="utf-8")
+
+
+def test_high_quality_report_marks_the_repair_stage_done(tmp_path):
+    _hq_done(tmp_path)
+    st = service.stages(tmp_path)
+    assert st["expose"] and not st["export"], st
+    assert service.can_run(tmp_path, "export") == (True, "")
+
+
 def test_resplit_part_recuts_only_that_part(workcopy, monkeypatch):
     wd = workcopy("synth_a")
     _fake_sync(monkeypatch, [])
@@ -680,9 +739,20 @@ def test_repair_part_touches_only_that_part(workcopy, monkeypatch):
     _paint(wd, "head")
     before = _sha_dir(wd / "layers")
     r = service.repair_part(wd, "arm_l")
-    assert r["status"] in ("ok", "warning"), r
+    assert r["status"] in ("ok", "warning", "unchanged"), r
     after = _sha_dir(wd / "layers")
     assert [n for n in before if before[n] != after[n]] in ([], ["arm_l.png"])
+
+
+def test_repair_part_with_identical_result_says_unchanged_and_publishes_nothing(workcopy, monkeypatch):
+    wd = workcopy("synth_a")
+    _real_sync(monkeypatch)
+    service.repair_part(wd, "arm_l")  # 第一次可能真的改了圖層並發佈
+    hist = lambda: sorted(p.name for p in (wd / "spine" / "history").glob("*"))
+    before, layers = hist(), _sha_dir(wd / "layers")
+    r = service.repair_part(wd, "arm_l")
+    assert r["status"] == "unchanged" and "沒有變化" in r["message"], r
+    assert hist() == before and _sha_dir(wd / "layers") == layers
 
 
 def test_part_repair_cancelled_returns_to_before(workcopy, monkeypatch):

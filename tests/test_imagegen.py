@@ -6,9 +6,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
-from character_to_spine import C2SError, cli, gen_repair, imagegen, load_json
+from character_to_spine import C2SError, cli, gen_repair, image_processor, imagegen, load_json, save_json
 
 
 def _sha(p):
@@ -16,8 +16,11 @@ def _sha(p):
 
 
 def _hidden_part(wd):
-    """有被遮區（repair 且不可見）的第一個部件。"""
+    """允許產圖、有被遮區（repair 且不可見）的第一個部件。"""
+    allowed = imagegen.generative_roles({p["name"]: p for p in load_json(wd / "parts.json")["parts"]})
     for e in load_json(wd / "metadata.json")["parts"]:
+        if not allowed[e["name"]]["allowed"]:
+            continue
         rep, vis = wd / "masks" / f"{e['name']}.repair.png", wd / "masks" / f"{e['name']}.visible.png"
         if rep.exists() and vis.exists() and ((np.array(Image.open(rep)) > 0) & ~(np.array(Image.open(vis)) > 0)).sum() > 50:
             return e["name"]
@@ -27,9 +30,56 @@ def _hidden_part(wd):
 @pytest.fixture
 def proj(workcopy, tmp_path, monkeypatch):
     monkeypatch.setenv("C2S_IMAGEGEN_HOME", str(tmp_path / "iso_root"))
-    wd = workcopy("synth_a")
+    wd = workcopy("synth_b")  # 有後方頭髮與道具：允許產圖的部件
     gen_repair.grant_consent(wd)
     return wd
+
+
+def _tree(wd):
+    return {p.relative_to(wd).as_posix(): (_sha(p), p.stat().st_mtime_ns) for p in sorted(Path(wd).rglob("*")) if p.is_file()}
+
+
+def _mark(wd, needs_manual=(), defects=()):
+    """把部件標成需要人工補畫、在品質報告加上純度缺陷。"""
+    meta = load_json(wd / "metadata.json")
+    for e in meta["parts"]:
+        if e["name"] in needs_manual:
+            e["status"] = "needs_manual"
+    (wd / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+    q = load_json(wd / "quality" / "quality_report.json")
+    q.setdefault("check", {}).setdefault("defects", []).extend({"part": p, "kind": k, "px": 300} for p, k in defects)
+    (wd / "quality" / "quality_report.json").write_text(json.dumps(q), encoding="utf-8")
+
+
+def test_plan_lists_props_and_back_hair_but_not_arms(workcopy, tmp_path, monkeypatch, capsys):
+    wd = workcopy("synth_b")
+    _mark(wd, needs_manual=("hair_back", "arm_l"), defects=[("flag", "foreign"), ("arm_r", "overfill")])
+    monkeypatch.chdir(tmp_path)
+    capsys.readouterr()
+    assert cli.main(["imagegen", "plan", str(wd)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    got = {p["part"]: p for p in out["parts"]}
+    assert set(got) == {"hair_back", "flag"}, out
+    assert got["hair_back"]["reasons"] and got["flag"]["reasons"] and got["flag"]["attempts_used"] == 0
+
+
+def test_plan_without_quality_report_says_not_checked(workcopy, tmp_path, monkeypatch, capsys):
+    wd = workcopy("synth_b")
+    (wd / "quality" / "quality_report.json").unlink()
+    monkeypatch.chdir(tmp_path)
+    capsys.readouterr()
+    assert cli.main(["imagegen", "plan", str(wd)]) == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "NOT_TESTED" and "parts" not in out and "c2s" in out["next"], out
+
+
+def test_plan_writes_nothing(workcopy, tmp_path, monkeypatch, capsys):
+    wd = workcopy("synth_b")
+    _mark(wd, needs_manual=("hair_back",))
+    before = _tree(wd)
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["imagegen", "plan", str(wd)]) == 0
+    assert _tree(wd) == before
 
 
 def test_prepare_marks_only_the_hidden_region_and_folder_has_two_files(proj):
@@ -52,9 +102,77 @@ def test_prepare_marks_only_the_hidden_region_and_folder_has_two_files(proj):
 
 def test_prepare_requires_consent(workcopy, tmp_path, monkeypatch):
     monkeypatch.setenv("C2S_IMAGEGEN_HOME", str(tmp_path / "iso_root"))
-    wd = workcopy("synth_a")
+    wd = workcopy("synth_b")
     with pytest.raises(C2SError, match="許可"):
         imagegen.prepare(wd, _hidden_part(wd))
+
+
+def test_fourth_prepare_is_refused(proj, tmp_path):
+    part = _hidden_part(proj)
+    for _ in range(3):
+        imagegen.prepare(proj, part)
+    folders = sorted((tmp_path / "iso_root").iterdir())
+    with pytest.raises(C2SError, match="3 次"):
+        imagegen.prepare(proj, part)
+    assert sorted((tmp_path / "iso_root").iterdir()) == folders
+    assert imagegen.plan(proj)["status"] == "ok"
+    gen_repair.reopen(proj, part, "使用者要求")  # 附理由重開後可以再準備
+    imagegen.prepare(proj, part)
+
+
+def test_limit_still_holds_after_the_generated_image_replaces_the_part(proj, tmp_path):
+    part = _hidden_part(proj)
+    for _ in range(3):
+        imagegen.prepare(proj, part)
+    Image.fromarray(imagegen._layer_canvas(proj, part)).save(tmp_path / "fixed.png")
+    image_processor.prepare(proj, replace={part: tmp_path / "fixed.png"})  # imagegen apply 成功後走的替換
+    with pytest.raises(C2SError, match="3 次"):
+        imagegen.prepare(proj, part)
+    gen_repair.reopen(proj, part, "使用者要求")  # 只有使用者附理由重開才能再準備
+    imagegen.prepare(proj, part)
+
+
+def test_limit_still_holds_after_a_full_prepare_reopens_local_sources(tmp_path, monkeypatch):
+    from character_to_spine.analyzer import analyze
+    from synthetic import circle, make_custom, rect
+    size, prop = (200, 200), rect(20, 155, 180, 185)  # 道具在身體後面：中間被遮住，兩側看得見
+    img = make_custom(tmp_path, "g", size, [
+        ("guitar", prop, (150, 90, 40), 0, {"role": "prop"}), ("body", rect(60, 60, 140, 190), (90, 120, 200), 1, {}),
+        ("head", circle(100, 35, 28), (250, 215, 180), 2, {}), ("arm_l", rect(30, 70, 62, 150), (240, 200, 170), 3, {}),
+        ("arm_r", rect(138, 70, 170, 150), (235, 195, 160), 4, {})])
+    doc = load_json(img.with_suffix(".parts.json"))
+    doc["preset"] = "humanoid-bust"
+    save_json(img.with_suffix(".parts.json"), doc)
+    layers = tmp_path / "st"
+    layers.mkdir()
+    for name, poly, color in (("objects", prop, (150, 90, 40)), ("topwear", rect(60, 60, 140, 190), (90, 120, 200)),
+                              ("face", circle(100, 35, 28), (250, 215, 180))):
+        mask = Image.new("L", size, 0)
+        ImageDraw.Draw(mask).polygon([tuple(p) for p in poly], fill=255)
+        layer = Image.new("RGBA", size, (0, 0, 0, 0))
+        layer.paste(Image.new("RGBA", size, (*color, 255)), (0, 0), mask)
+        layer.save(layers / f"{name}.png")
+    wd = tmp_path / "w"
+    analyze(img, wd)
+    a = load_json(wd / "analysis.json")
+    a["seethrough"] = {"status": "ok", "dir": str(layers), "config": {"name": "fake", "resolution": 200}}
+    save_json(wd / "analysis.json", a)
+    image_processor.prepare(wd, engine="legacy")
+    monkeypatch.setenv("C2S_IMAGEGEN_HOME", str(tmp_path / "iso_root"))
+    gen_repair.grant_consent(wd)
+    for _ in range(3):
+        imagegen.prepare(wd, "guitar")
+    image_processor.prepare(wd)  # 完整 prepare（c2s run --regenerate、APP 重新拆圖）
+    prov = load_json(img.with_name("g.overrides") / "provenance.json")
+    assert any(r["reason"] == image_processor.SEETHROUGH_REOPEN for r in prov["parts"]["guitar"].get("reopened", []))
+    with pytest.raises(C2SError, match="3 次"):
+        imagegen.prepare(wd, "guitar")
+
+
+def test_prepare_refuses_arms_and_writes_no_input(proj, tmp_path):
+    with pytest.raises(C2SError, match="不產圖"):
+        imagegen.prepare(proj, "arm_r")
+    assert not (tmp_path / "iso_root").exists() and not (proj / "imagegen").exists()
 
 
 def _fake_codex(tmp_path, monkeypatch, sid="0199aaaa-bbbb-cccc-dddd-eeeeeeeeeeee"):

@@ -44,12 +44,18 @@ def wd(workcopy):
 
 def test_no_record_redoes_everything_and_no_change_reuses_everything(workcopy):
     w = workcopy("synth_b")
+    (w / incremental.RECORD).unlink(missing_ok=True)  # 生成時寫的紀錄
     assert all(incremental.plan(w).values())  # 沒有紀錄：全部重做
     assert _reused(w) == set()
     before = _digest(w)
     assert not any(incremental.plan(w).values())
     assert _reused(w) == {"animate", "expose", "export"}
     assert _digest(w) == before
+
+
+def test_run_leaves_a_record_so_nothing_needs_redoing(built):
+    """剛生成的專案第一次調參走增量路徑：生成完就有紀錄，沒有改變時三個階段都沿用。"""
+    assert incremental.plan(built("synth_b")) == {s: [] for s in incremental.STAGES}
 
 
 def test_speed_only_keeps_layers_rings_and_pages_and_scales_time(wd):
@@ -262,6 +268,7 @@ def test_cli_update_never_silently_drops_a_parameter_set_in_the_assistant(workco
     src = tmp_path / "official.parts.json"
     save_json(src, doc)
     save_json(w / "parts.json", {**doc, "source": str(src)})
+    save_json(w / incremental.RECORD, {"stages": incremental._doc(w)["stages"]})  # 分析時還不記同步基準的舊專案
     assert service.set_param(w, "happy", "energy", 1.8)["status"] == "ok"
     save_json(src, {**doc, "motion_overrides": {"walk": {"speed": 0.8}}})
     official, wd_doc, before = src.read_bytes(), (w / "parts.json").read_bytes(), _digest(w)
@@ -508,3 +515,64 @@ def test_corrupt_cache_file_is_a_miss(tmp_path, monkeypatch):
     calls.clear()
     exposure.expose(w)
     assert calls == ["hair_back"] and _digest(w) == expected
+
+
+def test_update_in_a_copied_workdir_leaves_the_original_source_alone(workcopy, tmp_path):
+    """正式專案的來源在工作目錄的 src/ 裡：把專案複製一份、在複本上更新參數，不能改寫原專案的來源，
+    原專案的來源不見了也不能把它的資料夾重新建出來。"""
+    from character_to_spine import cli
+    w = workcopy("synth_b")
+    doc = load_json(w / "parts.json")
+    src = w / "src" / "official.parts.json"
+    save_json(src, doc)
+    save_json(w / "parts.json", {**doc, "source": str(src)})
+    assert cli.main(["update", "-w", str(w)]) == 0  # 建立同步紀錄
+    copy = tmp_path / "copy"
+    shutil.copytree(w, copy)
+    official = src.read_bytes()
+    incremental.write_overrides(copy, {"happy": {"speed": 1.5}})
+    r = incremental.update_from_source(copy, prefer="workdir")
+    assert src.read_bytes() == official
+    assert load_json(copy / "parts.json")["motion_overrides"] == {"happy": {"speed": 1.5}} and r["status"] == "ok"
+
+    shutil.rmtree(w / "src")
+    incremental.update_from_source(copy, reset=("happy.speed",))
+    assert not (w / "src").exists()
+    assert load_json(copy / "parts.json")["motion_overrides"] == {}
+
+
+def test_reanalyze_keeps_a_speed_set_only_in_the_workdir(synth, tmp_path):
+    """Assistant 調的速度只寫工作目錄；之後正式檔改了一個部件並重新分析：速度仍有效，或停下來說明兩邊不同，不能默默回到預設。"""
+    from character_to_spine import NeedsInput
+    from character_to_spine.analyzer import analyze
+    src = synth("synth_b")[0]
+    img = tmp_path / "art" / src.name
+    shutil.copytree(src.parent, img.parent)  # 要改正式檔：不動共用的合成角色
+    w = tmp_path / "w"
+    analyze(img, w)
+    incremental.write_overrides(w, {"happy": {"speed": 1.5}})
+    sidecar = img.with_suffix(".parts.json")
+    doc = load_json(sidecar)
+    doc["parts"][0]["pivot"] = [1, 1]
+    save_json(sidecar, doc)
+    try:
+        analyze(img, w)
+    except NeedsInput as e:
+        assert "c2s update" in str(e)
+    assert load_json(w / "parts.json")["motion_overrides"] == {"happy": {"speed": 1.5}}
+
+
+def test_reanalyze_takes_a_speed_changed_only_in_the_source(synth, tmp_path):
+    """沒跑過 c2s update 的專案：分析後只在正式檔改 happy.speed 再重新分析，採用正式檔的值，不當成兩邊不同而擋下。"""
+    from character_to_spine.analyzer import analyze
+    src = synth("synth_b")[0]
+    img = tmp_path / "art" / src.name
+    shutil.copytree(src.parent, img.parent)  # 要改正式檔：不動共用的合成角色
+    sidecar = img.with_suffix(".parts.json")
+    doc = load_json(sidecar)
+    save_json(sidecar, {**doc, "motion_overrides": {"happy": {"speed": 1.2}}})
+    w = tmp_path / "w"
+    analyze(img, w)
+    save_json(sidecar, {**doc, "motion_overrides": {"happy": {"speed": 1.5}}})
+    analyze(img, w)
+    assert load_json(w / "parts.json")["motion_overrides"] == {"happy": {"speed": 1.5}}

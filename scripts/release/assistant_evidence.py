@@ -6,7 +6,7 @@
   python scripts/release/assistant_evidence.py --mode no-ai    --work <根目錄> --name <已複製的角色>
   python scripts/release/assistant_evidence.py --mode no-tools --work <根目錄> --name <已複製的角色>
   python scripts/release/assistant_evidence.py --summarize
-結果：docs/acceptance/v1.5.1_final/ui/runs/<標籤>.json、screenshots/<標籤>/；--summarize 彙整成 acceptance.json／acceptance.md。
+結果：output/test_runs/assistant_ui/runs/<標籤>.json、screenshots/<標籤>/；--summarize 彙整成 acceptance.json／acceptance.md。
 
 - 只操作 --work 內的私有複本：複製時把檔案內指向來源（與 v1.4.1）的絕對路徑改指複本，補圖紀錄與人工修補圖都落在複本裡。
 - 使用者設定改用 <work>/settings_<標籤>/assistant.json（C2S_ASSISTANT_CONFIG），不動真正的設定檔。
@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts" / "release"), str(ROOT / "tests")]
-OUT = ROOT / "docs" / "acceptance" / "v1.5.1_final" / "ui"
+OUT = ROOT / "output" / "test_runs" / "assistant_ui"  # 截圖與紀錄是執行產物，不放進 docs/
 PROTECTED = ("output\\v1.4.1", "output\\v1.5.0", "output\\v1.5.1\\characters")
 
 import numpy as np  # noqa: E402
@@ -718,9 +718,11 @@ def main(argv=None):
         win.listParts.setCurrentRow(names.index(pick))
         dlg_plan[:] = [("一併更新相鄰部件", "replace_neighbours_prompt.png")]
         d0, n0 = len(dlg_seen), len(jobs)
-        undo = patched_dialog("getOpenFileName", (edited, "PNG (*.png)"))
+        win.comboSource.setCurrentIndex(win.comboSource.findData("manual"))
+        undo = patched_dialog("getOpenFileNames", ([edited], "PNG (*.png)"))
         try:
-            res = run_job(win.btnPart.click, 2400)
+            win.btnRepair.click()  # 人工替換：先成為候選，選取後套用
+            res = run_job(win.btnApplyCandidate.click, 2400)
             check(wait(idle, 2400), "相鄰部件更新逾時")
         finally:
             undo()

@@ -1,7 +1,7 @@
 """面試成果資料夾（不壓縮）：
 
-    python scripts/release/interview_final.py --characters output/v1.5.2/characters --originals "Ref_pic/面試作業" \\
-        --docs docs/v1.5.2 --out output/v1.5.2/Interview-Final [--viewer docs/acceptance/v1.5.2/viewer]
+    python scripts/release/interview_final.py --characters output/<LABEL>/characters --originals "Ref_pic/面試作業" \\
+        --docs docs/<LABEL> --out output/<LABEL>/Interview-Final [--viewer docs/acceptance/<LABEL>/viewer]
 
 面試角色 = <characters>/Interview/ 底下的資料夾（名稱從資料夾讀）。輸出：Presentation、Original、Character-Layers、
 Layer-Reconstruction、Rig-and-Mesh、Animation-Previews（preview/ 與 viewer/）、Spine-Assets、README.md、SHA256SUMS.txt。
@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import assemble_v151 as v151  # noqa: E402
+import assemble as asm  # noqa: E402
 
 PRESENTATION = ("Interview-Presentation.pptx", "Interview-Presentation.pdf")
 IMG = (".png", ".jpg", ".jpeg", ".webp")
@@ -66,32 +66,32 @@ def build(characters, originals, docs, out, viewer=None):
     if not wds:
         raise SystemExit("找不到面試角色：<characters>/Interview/ 底下沒有資料夾")
     report = {}
-    v151.missing.clear()
-    slides_missing = [n for n in PRESENTATION if not v151.put(Path(docs) / n, out / "Presentation" / n)]
+    asm.missing.clear()
+    slides_missing = [n for n in PRESENTATION if not asm.put(Path(docs) / n, out / "Presentation" / n)]
     for wd in wds:
         n = wd.name
         lack, bad = [], []
         orig = next((p for p in _files(originals, IMG) if p.stem == n), None)
         if orig:
-            v151.put(orig, out / "Original" / f"{n}{orig.suffix}")
+            asm.put(orig, out / "Original" / f"{n}{orig.suffix}")
         else:
             lack.append("原圖")
         layers = _files(wd / "layers", (".png",))
         for p in layers:
-            v151.put(p, out / "Character-Layers" / n / p.name)
+            asm.put(p, out / "Character-Layers" / n / p.name)
         rev = wd / "review"
         recon = [p for p in sorted(rev.rglob("*")) if p.is_file() and p.suffix.lower() in IMG and not p.name.startswith(RIG_IMG)] if rev.is_dir() else []
         for p in recon:
-            v151.put(p, out / "Layer-Reconstruction" / n / p.relative_to(rev))
+            asm.put(p, out / "Layer-Reconstruction" / n / p.relative_to(rev))
         rig = [wd / f for f in ("rig.json", "animations.json") if (wd / f).is_file()]
         rig += [p for p in sorted(rev.glob("*")) if p.name.startswith(RIG_IMG)] if rev.is_dir() else []
         for p in rig:
-            v151.put(p, out / "Rig-and-Mesh" / n / p.name)
+            asm.put(p, out / "Rig-and-Mesh" / n / p.name)
         spine = wd / "spine"
         sp = [p for p in sorted(spine.glob("*")) if p.is_file() and p.name != "viewer_state.json" and p.suffix.lower() in (".json", ".atlas", ".png")]
         sp += [p for p in sorted((spine / "images").rglob("*")) if p.is_file()] if (spine / "images").is_dir() else []
         for p in sp:
-            v151.put(p, out / "Spine-Assets" / n / p.relative_to(spine))
+            asm.put(p, out / "Spine-Assets" / n / p.relative_to(spine))
         ok = 0
         for sub, src in (("", wd / "preview"), ("viewer", Path(viewer) / n if viewer else None)):
             anims = _files(src, (".gif", ".mp4")) if src else []
@@ -101,18 +101,18 @@ def build(characters, originals, docs, out, viewer=None):
                     bad.append(f"{sub or 'preview'}/{p.name}：{why}")
                     continue
                 ok += 1
-                v151.put(p, out / "Animation-Previews" / n / sub / (p.relative_to(src) if sub else p.name))
+                asm.put(p, out / "Animation-Previews" / n / sub / (p.relative_to(src) if sub else p.name))
         for label, got in (("分層圖", layers), ("修復前後／爆炸圖等", recon), ("rig／animations", rig), ("Spine 資產", sp), ("合格的動畫預覽", ok)):
             if not got:
                 lack.append(label)
         report[n] = {"缺": lack, "不合格": bad}
-    (out / "README.md").write_text(v151.clean(_readme(report, slides_missing)), encoding="utf-8")
-    v151.write_sums(out)
+    (out / "README.md").write_text(asm.clean(_readme(report, slides_missing)), encoding="utf-8")
+    asm.write_sums(out)
     return report | {"_presentation_missing": slides_missing}
 
 
 def _readme(report, slides_missing):
-    L = ["# Character-to-Spine v1.5.2 面試成果", "",
+    L = [f"# Character-to-Spine {asm.LABEL} 面試成果", "",
          "動畫預覽（`Animation-Previews/<角色>/`）是 Python 模擬預覽，不是 Spine 的算圖；`viewer/` 子資料夾（若有）才是官方 Skeleton Viewer 的擷取。", "",
          "## 簡報", "", "缺少：" + "、".join(slides_missing) if slides_missing else "`Presentation/` 內有簡報 pptx 與 pdf。", "", "## 角色", ""]
     for n, r in report.items():

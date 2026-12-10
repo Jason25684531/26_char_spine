@@ -75,6 +75,21 @@ def test_floating_fragment_is_reported_with_layer_position_and_size(workcopy):
     assert hits and hits[0]["px"] == 36 and hits[0]["bbox"] == [e["x"] + x, e["y"] + y, 6, 6], hits
 
 
+def test_large_detached_piece_is_reported_whatever_its_size(workcopy):
+    """spec（v152v2-art-layer-quality）：佔圖層一成左右的離體區塊也列進品質報告（部件、面積、位置）。"""
+    wd = workcopy("synth_a")
+    cut = {}
+
+    def split(arr):
+        r = int(arr.shape[0] * 0.88)
+        arr[r:r + 2] = 0  # 橫切一刀：下面那一段與主體不相連
+        cut.update(px=int((arr[r + 2:, :, 3] > 0).sum()), total=int((arr[..., 3] > 0).sum()))
+    _edit_layer(wd, "arm_l", split)
+    assert cut["px"] > quality.FRAGMENT_FRAC * cut["total"]  # 舊的碎片量測不報這麼大的
+    hits = [d for d in quality.check(wd, parts=["arm_l"])["defects"] if d["kind"] == "fragment" and d["part"] == "arm_l"]
+    assert [d["px"] for d in hits] == [cut["px"]], hits
+
+
 def test_semi_transparent_residue_is_reported(workcopy):
     wd = workcopy("synth_a")
     name, (y, x) = _find_part_with_room(wd, 8, 6)

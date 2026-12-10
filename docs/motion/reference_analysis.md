@@ -4,7 +4,7 @@
 
 ## 怎麼得到這些數字
 
-- 重跑：`.venv\Scripts\python.exe scripts\dev\video_motion.py`（約 1 分鐘，兩次執行的 PNG 與輸出逐位元相同）。完整輸出存在 `docs/motion/video_motion_output.txt`，圖在 `docs/motion/frames/<影片代號>/`。
+- 圖在 `docs/motion/frames/<影片代號>/`。
 - 分段：自相似矩陣的 checkerboard 新奇度峰值，加上逐格差能量穿越門檻。週期：段內使「相隔 L 格的畫面差」最小的 L，差值低於最大差值一半才算循環（`loopN.png`、`recurrence.png` 可目視驗證）。
 - 振幅與延遲：`docs/motion/track_boxes.json` 裡人工框的部位，逐格做區塊匹配加 ±15° 旋轉搜尋。振幅取 p95−p5，單位是「角色高度 %」。延遲是部位軌跡對 `face` 的互相關峰值（`+` 代表較晚），附相關係數 r。
 - 標記：**實測** = 腳本輸出或追蹤軌跡直接讀出；**估計** = 看取樣圖目測（取樣圖左右的青色刻度是畫面高 10%）。追蹤 `match median` 低於 0.65 或 r 低於 0.5 的數字不採用。

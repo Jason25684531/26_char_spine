@@ -7,7 +7,7 @@ verdict：pending（已登記、還沒匯入）、interrupted（登記後沒有�
 import hashlib
 import os
 import shutil
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import numpy as np
@@ -120,12 +120,12 @@ def begin(workdir, name, prompt, strategy=None):
     strategy = strategy or next_strategy(rec)
     if strategy not in STRATEGIES:
         raise C2SError(f"未知的策略 {strategy}（可用：{', '.join(STRATEGIES)}）")
+    image = wd / "gen_inputs" / (f"{name}_local.png" if strategy != "mask" else f"{name}.png")
+    if not image.exists():  # 在登記之前：沒有輸入圖就沒有產圖，不能扣次數
+        raise NeedsInput(f"找不到 {image}，請先執行 c2s prepare（這個部件沒有被遮住的區域時不需要補圖）")
     rec["attempts"].append({"verdict": "pending", "strategy": strategy, "prompt": prompt, "date": date.today().isoformat(),
                             "c2s_version": __version__})
     _save(odir, prov, rec)
-    image = wd / "gen_inputs" / (f"{name}_local.png" if strategy != "mask" else f"{name}.png")
-    if not image.exists():
-        raise NeedsInput(f"找不到 {image}，請先執行 c2s prepare（這個部件沒有被遮住的區域時不需要補圖）")
     return {"status": "ok", "part": name, "remaining": remaining(rec, cloud=True), "strategy": strategy, "how": STRATEGIES[strategy],
             "input": str(image)}
 
@@ -151,9 +151,9 @@ def reopen(workdir, name, reason):
     _, _, odir, prov = _open(workdir)
     if not (reason or "").strip():
         raise C2SError("重開需要寫明理由（--reason），例如使用者的要求或這次改用的新方法")
-    if name not in prov["parts"]:
+    if name not in prov["parts"] and name not in prov.get("replaced_history", {}):
         raise C2SError(f"{name} 沒有生成式補圖的紀錄，不需要重開")
-    rec = prov["parts"][name]
+    rec = _record(prov, name)  # 換過圖的部件：紀錄在 replaced_history，產圖次數仍算，重開記在新的紀錄
     if rec["attempts"] and rec["attempts"][-1]["verdict"] == "pending":
         rec["attempts"][-1]["verdict"] = "interrupted"
     reopen_record(rec, reason)
@@ -166,9 +166,18 @@ def reopen_record(rec, reason):
                                            "date": date.today().isoformat(), "c2s_version": __version__})
 
 
+def backup_override(dest):
+    """人工修補圖不可回復：覆蓋前備份成 <部件>.<時間>.png.bak，每次各留一份不互相覆蓋；每個部件只留最新 5 份。"""
+    shutil.copyfile(dest, dest.with_name(f"{dest.stem}.{datetime.now():%Y%m%d-%H%M%S-%f}.png.bak"))
+    for old in sorted(dest.parent.glob(f"{dest.stem}.*.png.bak"))[:-5]:  # 備份在快照與續跑指紋的範圍內，每次都整份讀取
+        old.unlink()
+
+
 def _adopt(odir, rec, name, index):
     """把第 index 次的融合結果設為目前採用的圖層；None 表示不採用任何生成結果。"""
     dest = Path(odir) / f"{name}.png"
+    if rec.get("accepted") is None and dest.exists():  # 沒有採用中的生成結果卻有圖：那是人工修補圖
+        backup_override(dest)
     rec["accepted"] = index
     if index is None:
         dest.unlink(missing_ok=True)

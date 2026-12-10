@@ -28,7 +28,7 @@ from character_to_spine import load_json, save_json  # noqa: E402
 WHITE, DARK = 255, 48
 CHECKER = (204, 153, 16)  # 兩種灰與格子邊長（px）
 PAD = 8
-SAME = 0.06 * 255  # 與 seethrough.SAME 相同：平均通道差在這以內算「與原圖幾乎相同」
+SAME = 0.06 * 255  # 與 fusion 判定「和原圖幾乎相同」的門檻相同：平均通道差在這以內算「與原圖幾乎相同」
 KEPT, ALTERED, REPAIRED = (40, 190, 80), (240, 190, 0), (230, 40, 200)
 KIND_COLORS = {"fragment": (255, 0, 0), "residue": (255, 120, 0), "protected": (200, 0, 200), "intrudes": (0, 90, 255),
                "uncovered": (0, 170, 170), "foreign": (255, 0, 120), "overfill": (140, 0, 255)}

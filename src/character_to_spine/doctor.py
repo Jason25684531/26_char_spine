@@ -133,8 +133,4 @@ def doctor(run=_run, which=shutil.which, spine=None, viewer=None):
     checks += seethrough_checks()
     checks += inpaint_checks()
     checks += viewer_checks(viewer)
-
-    shared = shared_runtime() / ".venv"
-    here = Path(sys.prefix)
-    checks.append(_check("執行環境", "PASS", f"{here}" + ("（共用執行環境）" if here == shared else f"（不是共用執行環境 {shared}）")))
     return checks

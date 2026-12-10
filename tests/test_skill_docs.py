@@ -139,11 +139,20 @@ def test_imagegen_is_mandatory_for_safe_parts_and_repo_launch_is_refused():
     """2026-12-03 使用者決定：所有角色一律走 Codex 產圖，但只限道具與後方頭髮；Agent 在本產品原始碼 repo 裡啟動要停止。"""
     text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
     flow = text.split("## 流程（新角色）", 1)[1].split("## 回報格式", 1)[0]
-    assert "c2s consent" in flow and "c2s imagegen prepare" in flow
-    assert "prop" in flow and "needs_manual" in flow
     step4 = flow.split("4. ", 1)[1].split("\n5. ", 1)[0]
-    assert "layer_purity" in step4, "本機補過但混入別的部件的道具／後髮也要產圖（人物 拷贝 的後髮與吉他）"
+    for must in ("c2s consent", "c2s imagegen plan", "c2s imagegen prepare"):
+        assert must in step4, must
     assert "使用者主動要求" not in text and "只有使用者明確同意後" not in text
     assert "src/character_to_spine" in text
     gen = (SKILL / "references" / "generative-repair.md").read_text(encoding="utf-8")
     assert "只有使用者主動要求時" not in gen
+    # v1.5.2_v2：挑部件只靠 c2s imagegen plan，規則不再重複寫在文件裡
+    for doc in ("SKILL.md", "references/generative-repair.md", "references/providers-and-limits.md"):
+        body = (SKILL / doc).read_text(encoding="utf-8")
+        assert "c2s imagegen plan" in body and "比所有 head" not in body, doc
+    # 舊的整張圖流程不在全面授權內：不能同時寫「直接 consent」
+    old = gen.split("## 流程（舊", 1)[1].split("\n## ", 1)[0]
+    assert "全面授權，直接執行" not in old
+    # APP 的還原、重新補圖、人工替換已開放：Skill 不能再說「尚未開放」
+    for doc in ("SKILL.md", "references/providers-and-limits.md"):
+        assert "尚未開放" not in (SKILL / doc).read_text(encoding="utf-8"), doc

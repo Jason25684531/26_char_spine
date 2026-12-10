@@ -10,16 +10,21 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
+from datetime import date
 from pathlib import Path
 
 import cv2
 import numpy as np
 from PIL import Image
 
-from . import C2SError, load_json, save_json
+from . import C2SError, __version__, load_json, save_json
 from .analyzer import ALPHA_MIN
-from .gen_repair import _need_consent, _open, local_box
+from .gen_repair import MAX_ATTEMPTS, _need_consent, _open, _record, _save, local_box, remaining
+from .hq import generative_roles
+from .image_processor import REFERENCE_REOPEN, SEETHROUGH_REOPEN
+from .quality import PURITY_KINDS
 
 FILES = ("input.png", "prompt.txt")
 UNSAFE = set('&|<>^%"' + chr(13) + chr(10))  # npm 安裝的 codex 是 .cmd，argv 會經過 cmd.exe 解析
@@ -48,26 +53,73 @@ def _masks(wd, part):
     return vis, (np.array(Image.open(m / f"{part}.repair.png")) > 0) & ~vis
 
 
-def prepare(workdir, part):
+def used(prov, part):
+    """已用掉的雲端產圖次數：換圖移到 replaced_history 的紀錄、流程自動重開本機來源之前的嘗試都算，只有使用者附理由重開才歸零。"""
+    rec = prov["parts"].get(part, {"attempts": []})
+    n = 0
+    for r in (*prov.get("replaced_history", {}).get(part, []), rec):
+        start = max((o["after_attempt"] for o in r.get("reopened", []) if o["reason"] not in (SEETHROUGH_REOPEN, REFERENCE_REOPEN)),
+                    default=None)
+        n = (0 if start is not None else n) + sum(a.get("strategy") == "imagegen" for a in r["attempts"][start or 0:])
+    return max(n, MAX_ATTEMPTS - remaining(rec, cloud=True))
+
+
+def plan(workdir):
+    """唯讀：允許產圖的部件（hq.generative_roles）中，需要人工補畫或有圖層純度缺陷的，附原因與已用次數。"""
     wd, doc, _, prov = _open(workdir)
+    q = wd / "quality" / "quality_report.json"
+    check = load_json(q).get("check") if q.exists() else None
+    if check is None:
+        return {"status": "NOT_TESTED", "message": "還沒有品質檢查結果（quality/quality_report.json），不能判斷哪些部件要產圖",
+                "next": "先執行 c2s run <圖片> --resume 跑完品質檢查，再執行 c2s imagegen plan"}
+    reasons = {e["name"]: ["needs_manual：本機補不好，列為人工補畫"]
+               for e in load_json(wd / "metadata.json")["parts"] if e.get("status") == "needs_manual"}
+    words = {"foreign": "foreign：混進別的部件", "overfill": "overfill：補過頭、超出部件範圍", "review": "review：疑似混進別的部件"}
+    for d in check.get("defects", []):
+        if d["kind"] in PURITY_KINDS and words[d["kind"]] not in reasons.setdefault(d["part"], []):
+            reasons[d["part"]].append(words[d["kind"]])
+    roles = generative_roles({p["name"]: p for p in doc["parts"]})
+    parts = [{"part": n, "role": roles[n]["role"], "reasons": r,
+              "attempts_used": used(prov, n)}
+             for n, r in reasons.items() if n in roles and roles[n]["allowed"]]
+    return {"status": "ok", "parts": parts,
+            "next": f"逐一 c2s imagegen prepare → 產圖 → c2s imagegen apply；attempts_used 到 {MAX_ATTEMPTS} 的部件不再產圖，列人工補畫"
+            if parts else "沒有要產圖的部件"}
+
+
+def prepare(workdir, part):
+    wd, doc, odir, prov = _open(workdir)
     entry = next((p for p in doc["parts"] if p["name"] == part), None)
     if entry is None:
         raise C2SError(f"沒有名為 {part} 的部件")
+    kind = generative_roles({p["name"]: p for p in doc["parts"]})[part]
+    if not kind["allowed"]:
+        raise C2SError(f"{part}（{kind['role']}）不產圖：只有剛體道具與後方背層可以產圖，其他部件實測產圖會變差。"
+                       "請列人工補畫，修好的圖用 c2s prepare --replace 換上")
     _need_consent(prov)
     vis, fill = _masks(wd, part)
     if not fill.any():
         raise C2SError(f"{part} 沒有被遮住、要補的地方，不需要產圖")
+    rec = _record(prov, part)
+    if used(prov, part) >= MAX_ATTEMPTS:
+        raise C2SError(f"{part} 的雲端產圖已用完 {MAX_ATTEMPTS} 次：列人工補畫。使用者明確要求時，"
+                       f"以 c2s prepare --reopen {part} --reason \"<理由>\" 附理由重開")
     src = np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))
     x0, y0, x1, y1 = local_box(vis | fill)
     img = np.full(src.shape[:2] + (3,), 255, np.uint8)
     a = src[..., 3:4].astype(np.float32) / 255
     img[vis] = (src[..., :3] * a + 255 * (1 - a)).astype(np.uint8)[vis]  # 只有這個部件看得見的像素，疊在白底上
     img[fill] = (255, 0, 255)
-    code = f"{re.sub(r'[^A-Za-z0-9_-]', '_', part)}-{time.strftime('%Y%m%d-%H%M%S')}"
-    folder = home() / code
-    folder.mkdir(parents=True)
+    home().mkdir(parents=True, exist_ok=True)
+    # mkdtemp：同一秒內準備兩次也不撞名
+    folder = Path(tempfile.mkdtemp(prefix=f"{re.sub(r'[^A-Za-z0-9_-]', '_', part)}-{time.strftime('%Y%m%d-%H%M%S')}-", dir=home()))
+    code = folder.name
     Image.fromarray(img[y0:y1, x0:x1]).save(folder / "input.png")
     (folder / "prompt.txt").write_text(PROMPT.format(part=part, role=entry.get("role") or "部件"), encoding="utf-8")
+    # 有輸入圖才計次；imagegen apply 不回寫結果，記為 interrupted（登記後沒有結果）
+    rec["attempts"].append({"verdict": "interrupted", "strategy": "imagegen", "date": date.today().isoformat(),
+                            "c2s_version": __version__})
+    _save(odir, prov, rec)
     side = wd / "imagegen"
     side.mkdir(exist_ok=True)
     save_json(side / f"{part}.json", {"box": [x0, y0, x1, y1], "code": code, "folder": str(folder)})

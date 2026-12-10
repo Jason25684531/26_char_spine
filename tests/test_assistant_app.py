@@ -806,15 +806,25 @@ def test_reanalyze_bypasses_cache(win, calls, monkeypatch):
 
 # ---------- 局部補圖的影響範圍、匯出、沒有 Agent ----------
 
+def _manual_candidate(win, monkeypatch):
+    """補圖來源選人工替換、按重新補圖選 C:/fix/head.png：成為可以套用的候選並選取。"""
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileNames", staticmethod(lambda *a, **k: (["C:/fix/head.png"], "")))
+    monkeypatch.setattr(service, "check_candidate", lambda wd, part, png: (True, ""))
+    monkeypatch.setattr(service, "part_image", lambda wd, part: (None, (0, 0)))
+    win.listParts.setCurrentRow(1)
+    win.comboSource.setCurrentIndex(win.comboSource.findData("manual"))
+    win.btnRepair.click()
+    assert win.btnApplyCandidate.isEnabled()
+
+
 def test_replace_part_offers_to_update_neighbours(win, calls, monkeypatch):
     seen = []
     monkeypatch.setattr(service, "replace_part", lambda wd, part, png, progress=None, cancelled=None, expand=False, **k:
                         seen.append((part, png, expand)) or {"status": "ok", "message": "已替換", "affected": [] if expand else ["hair"]})
-    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("C:/fix/head.png", "")))
     asked = []
     monkeypatch.setattr(win, "_ask", lambda title, text, yes, no: asked.append((text, yes)) or True)
-    win.listParts.setCurrentRow(1)
-    win.replace_part()  # 按鈕尚未開放：流程本身仍保留測試
+    _manual_candidate(win, monkeypatch)
+    win.btnApplyCandidate.click()
     assert wait(lambda: win.job is None and len(seen) == 2)
     assert "頭髮" in asked[0][0] and asked[0][1] == "一併更新相鄰部件"
     assert seen == [("head", "C:/fix/head.png", False), ("head", "C:/fix/head.png", True)]
@@ -822,10 +832,9 @@ def test_replace_part_offers_to_update_neighbours(win, calls, monkeypatch):
 
 def test_replace_part_without_affected_key_does_not_ask(win, monkeypatch):
     monkeypatch.setattr(service, "replace_part", lambda wd, part, png, **k: {"status": "ok", "message": "已替換"})
-    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("C:/fix/head.png", "")))
     monkeypatch.setattr(win, "_ask", lambda *a: pytest.fail("沒有受影響的部件不需要詢問"))
-    win.listParts.setCurrentRow(1)
-    win.replace_part()
+    _manual_candidate(win, monkeypatch)
+    win.btnApplyCandidate.click()
     assert wait(lambda: win.job is None)
 
 
@@ -1023,7 +1032,7 @@ def test_resplit_and_repair_only_the_selected_part(win, monkeypatch):
     win.btnResplit.click()
     assert wait(lambda: win.job is None and seen)
     win.comboSource.setCurrentIndex(win.comboSource.findData("local"))
-    win.repair_part()
+    win.btnRepair.click()
     assert wait(lambda: win.job is None and len(seen) == 2)
     assert [(n, p) for n, p, *_ in seen] == [("resplit_part", "head"), ("repair_part", "head")]
 
@@ -1036,7 +1045,7 @@ def test_quality_mode_reaches_the_core_and_is_independent_of_source(win, monkeyp
     win.comboSource.setCurrentIndex(win.comboSource.findData("manual"))
     win.comboSource.setCurrentIndex(win.comboSource.findData("local"))
     assert win.comboQuality.currentData() == "high"  # 換來源不影響品質模式
-    win.repair_part()
+    win.btnRepair.click()
     assert wait(lambda: win.job is None and seen)
     win.comboQuality.setCurrentIndex(win.comboQuality.findData("standard"))
     assert win.comboSource.currentData() == "local"  # 換品質模式不影響來源
@@ -1052,7 +1061,7 @@ def test_repair_sources_are_local_and_manual_only_with_no_cloud_option_or_note(w
     win.listParts.setCurrentRow(1)
     win.comboSource.setCurrentIndex(win.comboSource.findData("manual"))
     win.comboSource.setCurrentIndex(win.comboSource.findData("local"))
-    win.repair_part()
+    win.btnRepair.click()
     assert wait(lambda: win.job is None and seen)
     texts = _screen_texts(win) + [w.toolTip() for w in win.findChildren(QtWidgets.QWidget)]
     assert not [t for t in texts if "進階 AI" in t or "雲端影像" in t]
@@ -1086,7 +1095,7 @@ def test_candidates_side_by_side_blocked_shows_reason_and_cannot_apply(win, monk
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileNames", staticmethod(lambda *a, **k: ([str(good), str(bad)], "")))
     win.listParts.setCurrentRow(1)
     win.comboSource.setCurrentIndex(win.comboSource.findData("manual"))
-    win.repair_part()
+    win.btnRepair.click()
     assert not seen  # 人工替換先成為候選，不直接改寫
     assert win.listCandidates.count() == 3
     for row, reason in ((1, "尺寸無法定位"), (2, "輪廓露出太多")):
@@ -1318,8 +1327,7 @@ def test_every_main_window_control_reaches_the_backend_or_changes_the_view(backe
     assert set(MESH_CONTROLS) <= set(names)
     assert idle == []
     assert all(disabled.values()), disabled  # 停用的控制項都說明原因
-    assert set(disabled) <= {"btnAnim_idle", "btnStage_animate", "btnStage_validate", *app.LOCKED}, disabled  # 停用原因都在提示裡
-    assert all(disabled[n].startswith("尚未開放") for n in app.LOCKED if n in disabled), disabled
+    assert set(disabled) <= {"btnAnim_idle", "btnStage_animate", "btnStage_validate"}, disabled  # 停用原因都在提示裡
 
 
 def test_every_dialog_control_reaches_the_backend_or_changes_the_view(backend, monkeypatch):
@@ -1353,7 +1361,7 @@ def test_blocked_repair_result_becomes_a_candidate_that_cannot_be_applied(win, m
         "defects": [{"kind": "overfill", "part": "head", "from": None, "basis": ["outside_target:standard"], "px": 30,
                      "bbox": [5, 6, 3, 3]}]})
     win.listParts.setCurrentRow(1)
-    win.repair_part()
+    win.btnRepair.click()
     assert wait(lambda: win.job is None and seen)
     assert win.listCandidates.count() == 1
     win.listCandidates.setCurrentRow(0)
@@ -1372,7 +1380,7 @@ def test_manual_candidate_blocked_on_apply_is_marked_with_reason(win, monkeypatc
         "defects": [{"kind": "foreign", "part": "head", "from": "weapon", "basis": ["ownership"], "px": 9, "bbox": [5, 6, 2, 2]}]})
     win.listParts.setCurrentRow(1)
     win.comboSource.setCurrentIndex(win.comboSource.findData("manual"))
-    win.repair_part()
+    win.btnRepair.click()
     win.listCandidates.setCurrentRow(0)
     win.btnApplyCandidate.click()
     assert wait(lambda: win.job is None)
@@ -1499,46 +1507,20 @@ def test_regenerate_applies_current_settings(win, calls):
     assert calls["mesh"] == [{"enabled": False, "target": 2000, "mode": "adaptive", "per_part": {}}]
 
 
-# ---------- 尚未開放的功能（面試前收斂：灰色、不能按、滑鼠移上去說明） ----------
+# ---------- 還原（v1.5.2_v2 開放） ----------
 
-def _hover_tip(win, w):
-    """真的把滑鼠移到停用的控制項上，等 Qt 跳出提示：回傳提示文字（沒出現回傳 None）。"""
-    from PySide6.QtTest import QTest
-    QtWidgets.QToolTip.hideText()
-    assert wait(lambda: not QtWidgets.QToolTip.isVisible(), 3)  # 上一個提示收掉後才量這一個
-    for t in QtWidgets.QApplication.topLevelWidgets():  # 前面的測試可能留下開著的對話框，會擋住主視窗的滑鼠事件
-        if isinstance(t, QtWidgets.QDialog) and t.isVisible():
-            t.close()
-    w.window().show()
-    w.window().activateWindow()  # Qt 只在使用中的視窗跳提示
-    assert wait(w.window().isActiveWindow, 3)
-    for area in win.findChildren(QtWidgets.QScrollArea):
-        if area.isAncestorOf(w):
-            area.ensureWidgetVisible(w)
-    QTest.mouseMove(w.window(), QtCore.QPoint(1, 1))
-    QTest.mouseMove(w, w.rect().center())
-    return QtWidgets.QToolTip.text() if wait(QtWidgets.QToolTip.isVisible, 3) else None
-
-
-def test_unfinished_features_are_locked_with_a_hover_hint(win, calls, monkeypatch):
-    assert set(app.LOCKED) == {"btnPart", "btnRepair", "btnRestore", "btnMeshRestore", "comboSource"}
+def test_version_restore_and_mesh_restore_reach_the_backend(win, monkeypatch):
+    restored = []
+    monkeypatch.setattr(service, "restore", lambda wd: restored.append(wd) or {"status": "ok", "message": "已還原"})
     win.btnMeshToggle.setChecked(True)
-    win.listParts.setCurrentRow(1)  # 有專案、選了部件、沒有工作：原本會全部打開的狀態
-    win.open_project(WD)  # 重新載入專案也不會打開
-    win.listParts.setCurrentRow(1)
-    win._update_enabled()
-    for name, tip in app.LOCKED.items():
-        w = win.findChild(QtWidgets.QWidget, name)
-        assert not w.isEnabled(), name
-        assert tip.startswith("尚未開放。預計功能：") and w.toolTip() == tip, name
-        shown = _hover_tip(win, w)
-        assert shown == tip, (name, shown)
-    assert win.comboSource.currentData() == "local"
-    for b in (win.btnResplit, win.btnMeshRegen, win.btnCheck, win.btnExport, win.btnViewer, win.btnGenerate):
-        assert b.isEnabled(), b.objectName()  # 其他功能照常可用
+    for n, b in enumerate((win.btnRestore, win.btnMeshRestore), 1):
+        assert b.isEnabled() and b.toolTip(), b.objectName()
+        b.click()
+        assert wait(lambda: win.job is None and len(restored) == n), b.objectName()
+    assert restored == [WD, WD]
 
 
-def test_selftest_checks_restore_is_locked_instead_of_clicking_it(win, monkeypatch, tmp_path):
+def test_selftest_clicks_version_restore(win, monkeypatch, tmp_path):
     clicked = []
     monkeypatch.setattr(service, "restore", lambda wd: clicked.append(wd) or {"status": "ok", "message": "已還原"})
     monkeypatch.setattr(service, "viewer_open", lambda wd, desktop=None: {"status": "ok", "message": "ok"})
@@ -1547,21 +1529,37 @@ def test_selftest_checks_restore_is_locked_instead_of_clicking_it(win, monkeypat
     monkeypatch.setattr(app.subprocess, "run", lambda *a, **k: pytest.fail("自我檢查不該結束不是自己開的 Viewer"))
     app.selftest(win, WD, tmp_path)
     steps = {s["step"]: s for s in json.loads((tmp_path / "selftest.json").read_text(encoding="utf-8"))["steps"]}
-    assert "版本還原" not in steps and not clicked
-    assert steps["版本還原尚未開放"]["result"] == "PASS", steps["版本還原尚未開放"]
+    assert len(clicked) == 1 and steps["版本還原"]["label"] == "成功", steps
     assert list(steps)[-1] == "匯出"
 
 
-def test_no_text_tells_the_user_to_press_a_locked_control(win, monkeypatch):
-    locked = [win.findChild(QtWidgets.QWidget, n) for n in app.LOCKED]
-    names = [w.text() for w in locked if isinstance(w, QtWidgets.QAbstractButton)] + ["人工替換"]
-    monkeypatch.setattr(win, "_part_defects", lambda part: [{"kind": "overfill", "part": part, "px": 3, "bbox": [0, 0, 1, 1]}])
+def test_repair_and_manual_source_are_usable_and_same_result_says_unchanged(win, monkeypatch):
+    seen = []
+    monkeypatch.setattr(service, "repair_part", lambda wd, part, **k: seen.append(part) or {
+        "status": "unchanged", "message": "重新補圖的結果與目前相同：頭 沒有變化", "affected": ["hair"]})
     win.listParts.setCurrentRow(1)
-    win._show_part_info()
-    texts = _screen_texts(win) + [w.toolTip() for w in win.findChildren(QtWidgets.QWidget) if w not in locked]
-    texts += [hint for _, _, hint in service.CHECK_TEXT.values()]
-    bad = [t for t in texts for n in names if f"「{n}」" in t]
-    assert not bad, bad
+    assert win.comboSource.isEnabled() and win.btnRepair.isEnabled() and win.btnRepair.toolTip()
+    win.btnRepair.click()  # 沒有變化時不問相鄰部件（win._ask 會讓測試失敗），也不說已更新
+    assert wait(lambda: win.job is None and seen == ["head"])
+    assert win.labelResult.text() == "成功（沒有變更）" and "沒有變化" in win.statusBar().currentMessage()
+
+
+def test_no_control_is_disabled_as_not_yet_available(win):
+    """v1.5.2_v2：介面上沒有「尚未開放」的灰色控制項；局部補圖按鈕（與人工替換重複）已移除。"""
+    win.listParts.setCurrentRow(1)
+    win.btnMeshToggle.setChecked(True)
+    controls = win.findChildren(QtWidgets.QWidget)
+    assert win.findChild(QtWidgets.QWidget, "btnPart") is None and not hasattr(app, "LOCKED")
+    assert not [w.objectName() for w in controls if "尚未開放" in w.toolTip()]
+    assert not [t for t in _screen_texts(win) if "尚未開放" in t]
+
+
+def test_high_quality_progress_moves_past_repair_details(win, tmp_path):
+    from test_assistant_service import _hq_done
+    _hq_done(tmp_path)
+    win.workdir, win._t0 = str(tmp_path), time.time() - 5
+    win._poll_stages()
+    assert win.labelStatus.text().startswith(app.STAGE_PLAIN["export"]), win.labelStatus.text()
 
 
 def test_mesh_lines_drawn_on_preview(win, views):
@@ -1593,7 +1591,7 @@ def test_blocked_part_repair_never_says_updated_when_asking_about_neighbours(win
     asked = []
     monkeypatch.setattr(win, "_ask", lambda title, text, yes, no: asked.append(text) or False)
     win.listParts.setCurrentRow(1)
-    win.repair_part()
+    win.btnRepair.click()
     assert wait(lambda: win.job is None and asked)
     assert "已更新" not in asked[0] and "沒有套用" in asked[0], asked[0]
 

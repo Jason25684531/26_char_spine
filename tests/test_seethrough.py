@@ -197,124 +197,6 @@ def _scene():
     return src, layers
 
 
-def test_layers_are_picked_by_content_not_name():
-    src, layers = _scene()
-    part = np.zeros(src.shape[:2], bool)
-    part[20:80, 20:80] = True
-    arm = np.zeros_like(part)
-    arm[10:90, 40:60] = True
-    got = seethrough.picks(src, layers, part & ~arm)
-    assert [t for t, _, _ in got] == ["topwear"]  # 手臂與無關的圖層都沒有畫出身體看得見的像素
-
-
-def test_candidate_composites_far_to_near():
-    _, layers = _scene()
-    cand = seethrough.candidate(layers, ["handwear", "topwear"])
-    assert tuple(cand[50, 50, :3]) == (218, 32, 30)  # 近的手臂畫在上面
-    assert tuple(cand[50, 25, :3]) == (42, 62, 198)
-    assert cand[0, 0, 3] == 0
-
-
-def test_extension_reconstructs_hidden_contour_but_never_takes_visible_pixels():
-    src, layers = _scene()
-    poly = np.zeros(src.shape[:2], bool)
-    poly[20:80, 20:44] = True  # 多邊形在手臂後方畫太小：只到第 44 欄
-    above = np.zeros_like(poly)
-    above[10:90, 40:60] = True  # 手臂在上層
-    ext = seethrough.extend(src, poly, above, seethrough.candidate(layers, ["topwear"]))
-    assert ext[20:80, 40:60].all()  # 手臂後方的身體輪廓補完整
-    assert not ext[20:80, 60:80].any()  # 手臂另一側看得見的身體不在被遮區，不會被併進來
-    assert not ext[10:20, 40:60].any()  # 候選圖在那裡沒有身體
-
-
-def test_extension_skips_pixels_that_are_the_occluder_itself():
-    src, layers = _scene()
-    poly = np.zeros(src.shape[:2], bool)
-    poly[20:80, 20:44] = True
-    above = np.zeros_like(poly)
-    above[10:90, 40:60] = True
-    ext = seethrough.extend(src, poly, above, seethrough.candidate(layers, ["handwear"]))  # 候選圖在被遮區畫的是手臂本身
-    assert (ext == poly).all()
-
-
-def test_pixels_of_an_upper_part_left_outside_its_polygon_move_to_it():
-    """蕾絲（上層的裙子）垂到裙子多邊形外、落進腿的多邊形：圖層說那是裙子，就歸裙子，腿的圖層不再帶著蕾絲。"""
-    h, w = 100, 100
-    src = np.zeros((h, w, 4), np.uint8)
-    src[60:95, 30:50] = (120, 60, 30, 255)   # 腿
-    src[20:62, 20:80] = (200, 30, 40, 255)   # 裙子
-    src[62:66, 30:50] = (250, 250, 250, 255)  # 裙襬蕾絲垂在腿上
-    leg_l = np.zeros((h, w, 4), np.uint8); leg_l[60:95, 30:50] = (121, 61, 31, 255)
-    skirt_l = np.zeros((h, w, 4), np.uint8); skirt_l[20:62, 20:80] = (199, 31, 40, 255); skirt_l[62:66, 30:50] = (248, 248, 248, 255)
-    layers = {"footwear": (leg_l, np.full((h, w), 0.8, np.float32)), "bottomwear": (skirt_l, np.full((h, w), 0.5, np.float32))}
-    leg = np.zeros((h, w), bool); leg[60:95, 30:50] = True
-    skirt = np.zeros((h, w), bool); skirt[20:62, 20:80] = True  # 多邊形沒畫到蕾絲
-    parts = [{"name": "leg", "z": 1}, {"name": "skirt", "z": 2}]
-    masks = {"leg": leg.copy(), "skirt": skirt.copy()}
-    moved = seethrough.reassign(src, parts, masks, layers)
-    assert moved == {"skirt": 80}
-    assert masks["skirt"][62:66, 30:50].all() and masks["leg"].sum() == leg.sum()  # 腿的範圍不變：那裡變成被裙子遮住
-    assert not (masks["skirt"] & ~skirt & ~(src[..., 3] > 0)).any()
-
-
-def test_occluder_rim_outside_its_mask_moves_to_it_but_only_near_the_edge():
-    """吉他外緣的反鋸齒與滾邊（顏色混合，吉他圖層也不完全相符）落在吉他遮罩外：裙子的圖層不認得它、吉他的圖層蓋著它，
-    就歸吉他。離吉他遠的像素即使吉他圖層蓋著也不動（模型的 alpha 有時畫得太胖）。"""
-    h, w = 120, 120
-    src = np.zeros((h, w, 4), np.uint8)
-    src[10:110, 10:110] = (200, 30, 40, 255)  # 裙子
-    src[40:80, 40:80] = (150, 90, 40, 255)    # 吉他
-    src[38:40, 40:80] = (90, 70, 20, 255)     # 吉他上緣 2px 的深色滾邊（吉他遮罩沒畫到）
-    src[20:22, 40:80] = (60, 60, 60, 255)     # 離吉他很遠的一條暗紋：裙子自己的花紋
-    skirt_l = np.zeros_like(src); skirt_l[10:110, 10:110] = (201, 31, 40, 255)
-    guitar_l = np.zeros_like(src); guitar_l[15:80, 40:80] = (152, 88, 40, 255)  # alpha 畫太胖，一路延伸到暗紋
-    layers = {"bottomwear": (skirt_l, np.full((h, w), 0.6, np.float32)), "objects": (guitar_l, np.full((h, w), 0.3, np.float32))}
-    skirt = np.zeros((h, w), bool); skirt[10:110, 10:110] = True
-    guitar = np.zeros((h, w), bool); guitar[40:80, 40:80] = True
-    masks = {"skirt": skirt.copy(), "guitar": guitar.copy()}
-    seethrough.reassign(src, [{"name": "skirt", "z": 1}, {"name": "guitar", "z": 2}], masks, layers)
-    assert masks["guitar"][38:40, 40:80].all()      # 滾邊歸吉他
-    assert not masks["guitar"][20:22, 40:80].any()  # 遠處的暗紋仍是裙子
-
-
-def test_pixels_of_a_part_behind_drawn_inside_an_upper_polygon_go_back_to_it():
-    """頭的多邊形畫太大，包進了臉旁看得見的後髮：頭的圖層沒蓋到那裡、後髮的圖層相符，就還給後髮。"""
-    h, w = 100, 100
-    src = np.zeros((h, w, 4), np.uint8)
-    src[10:90, 10:90] = (30, 120, 60, 255)  # 後髮
-    src[30:70, 30:70] = (240, 200, 180, 255)  # 臉
-    hair_l = np.zeros_like(src); hair_l[10:90, 10:90] = (31, 121, 60, 255)
-    face_l = np.zeros_like(src); face_l[30:70, 30:70] = (241, 199, 180, 255)
-    layers = {"back hair": (hair_l, np.full((h, w), 0.8, np.float32)), "face": (face_l, np.full((h, w), 0.3, np.float32))}
-    hair = np.zeros((h, w), bool); hair[10:90, 10:90] = True
-    head = np.zeros((h, w), bool); head[24:76, 24:76] = True  # 多邊形外擴 6px，包進後髮
-    masks = {"hair_back": hair.copy(), "head": head.copy()}
-    moved = seethrough.reassign(src, [{"name": "hair_back", "z": 0}, {"name": "head", "z": 1}], masks, layers)
-    assert not masks["head"][24:30, 24:76].any() and masks["head"][30:70, 30:70].all()
-    assert moved.get("hair_back", 0) > 0
-
-
-def test_a_part_no_layer_represents_keeps_its_polygon():
-    _, layers = _scene()
-    src, _ = _scene()
-    body = np.zeros(src.shape[:2], bool); body[20:80, 20:80] = True
-    fan = np.zeros_like(body); fan[30:50, 25:45] = True  # 沒有任何圖層畫出扇子
-    layers = {"topwear": layers["topwear"]}
-    masks = {"body": body.copy(), "fan": fan.copy()}
-    seethrough.reassign(src, [{"name": "body", "z": 1}, {"name": "fan", "z": 2}], masks, layers)
-    assert (masks["fan"] == fan).all()
-
-
-def test_reassign_never_moves_pixels_both_parts_claim():
-    _, layers = _scene()
-    src, _ = _scene()
-    body = np.zeros(src.shape[:2], bool); body[20:80, 20:80] = True
-    arm = np.zeros_like(body); arm[10:90, 40:60] = True
-    layers = {"topwear": layers["topwear"], "handwear": (layers["topwear"][0], layers["handwear"][1])}  # 兩個部件都認得同一個圖層
-    masks = {"body": body.copy(), "arm": arm.copy()}
-    assert seethrough.reassign(src, [{"name": "body", "z": 1}, {"name": "arm", "z": 2}], masks, layers) == {}
-
-
 @pytest.mark.parametrize("areas, kind", [({"footwear": 0.02, "legwear": 0.05}, "full"),
                                          ({"legwear": 0.05}, "cropped"), ({}, "bust")])
 def test_composition_from_layer_content(areas, kind):
@@ -410,42 +292,6 @@ def test_second_process_cannot_decompose_the_same_image_at_the_same_time(fake_re
         pass
 
 
-def test_owners_needs_both_directions():
-    """鞋子圖層一半的相符像素落在包住鞋的裙子多邊形裡：只看多數決會判給裙子。雙向門檻下鞋子屬於兩隻腳，不屬於裙子；
-    只沾到部件一點邊的圖層（吉他上的一角上衣）也不屬於它。"""
-    h, w = 100, 100
-    src = np.zeros((h, w, 4), np.uint8)
-    src[10:60, 10:90] = (200, 30, 40, 255)  # 裙子
-    src[60:90, 20:40] = (90, 40, 20, 255)    # 左鞋
-    src[60:90, 60:80] = (90, 40, 20, 255)    # 右鞋
-    shoe = np.zeros_like(src); shoe[60:90, 20:40] = shoe[60:90, 60:80] = (91, 41, 20, 255)
-    skirt_l = np.zeros_like(src); skirt_l[10:60, 10:90] = (201, 31, 40, 255)
-    d = np.zeros((h, w), np.float32)
-    layers = {"footwear": (shoe, d), "bottomwear": (skirt_l, d)}
-    skirt = np.zeros((h, w), bool); skirt[10:90, 10:90] = True  # 多邊形包住兩隻鞋的上半
-    leg_l = np.zeros((h, w), bool); leg_l[75:90, 20:40] = True
-    leg_r = np.zeros((h, w), bool); leg_r[75:90, 60:80] = True
-    got = seethrough.owners(src, layers, {"skirt": skirt & ~leg_l & ~leg_r, "leg_l": leg_l, "leg_r": leg_r})
-    assert got == {"skirt": ["bottomwear"], "leg_l": ["footwear"], "leg_r": ["footwear"]}
-
-
-def test_extension_closes_thin_gaps_but_not_large_lookalike_areas():
-    """上層多邊形包住一條下層的暗部（候選圖與原圖幾乎一樣）：細縫要收進部件，否則上層一動就露出縫；
-    大片「和原圖一樣」的區域仍不收（那多半是遮擋物本身）。"""
-    h, w = 100, 100
-    src = np.zeros((h, w, 4), np.uint8)
-    src[20:80, 20:80] = (120, 20, 30, 255)
-    cand = src.copy()
-    cand[20:80, 48:53] = (122, 22, 31, 255)   # 細縫：候選圖≈原圖
-    poly = np.zeros((h, w), bool); poly[20:80, 20:48] = True; poly[20:80, 53:80] = True
-    above = np.zeros((h, w), bool); above[20:80, 48:53] = True
-    ext = seethrough.extend(src, poly, above, cand)
-    assert ext[20:80, 48:53].all()
-    poly2 = np.zeros((h, w), bool); poly2[20:80, 20:30] = True
-    above2 = np.zeros((h, w), bool); above2[20:80, 30:80] = True  # 50 px 寬的一大片
-    assert (seethrough.extend(src, poly2, above2, cand) == poly2).all()
-
-
 def test_cached_decomposition_does_not_query_the_gpu(fake_repo, tmp_path, monkeypatch):
     """spec cache-reuse：命中快取的解析不重新推論；GPU 查詢（nvidia-smi 子程序，實測約 4 秒）只在要推論時做。"""
     img = src_png(tmp_path / "a.png")
@@ -457,6 +303,41 @@ def test_cached_decomposition_does_not_query_the_gpu(fake_repo, tmp_path, monkey
     monkeypatch.setattr(seethrough, "hardware", no_gpu_query)
     again = seethrough.decompose(img, tmp_path / "cache")
     assert again["cached"] and again["dir"] == first["dir"] and len(calls(fake_repo)) == 1
+
+
+def test_decomposition_cache_keys_are_unchanged(fake_repo, tmp_path):
+    """分解快取的鍵一改，每張圖每個 seed 都要重跑約十分鐘：鎖住既有的鍵（含清掉背景的 PNG 編碼）。"""
+    r = seethrough.decompose(src_png(tmp_path / "a.png"), tmp_path / "cache", hw=GPU8)
+    assert r["dir"].parent.name == "2311cc14343b26b6411e"
+    assert (tmp_path / "cache" / "5f9e3084712ead751d27.last.json").is_file()
+
+
+def test_cached_analysis_does_not_redo_derived_checks(fake_repo, tmp_path, monkeypatch):
+    """spec analysis-cache：同一張圖再分析一次不重算重組誤差與部件涵蓋，原圖只編碼一次、See-through 的 commit 只查一次；
+    部件清單改了要重算涵蓋。"""
+    from character_to_spine import analyzer
+    monkeypatch.setattr(seethrough, "hardware", lambda: GPU8)
+    monkeypatch.setenv("FAKE_BLANK_SEED", str(seethrough.SEEDS[0]))  # 第一個 seed 誰都不認得：兩個 seed 都跑
+    img = _with_parts(src_png(tmp_path / "a.png"))
+    runs = lambda: [{k: v for k, v in r.items() if k != "cached"}
+                    for r in json.loads((tmp_path / "w" / "analysis.json").read_text(encoding="utf-8"))["seethrough"]["runs"]]
+    analyzer.analyze(img, tmp_path / "w", engine="auto")
+    first = runs()
+    n = dict.fromkeys(("mae", "cover", "png", "git"), 0)
+
+    def count(key, f):
+        return lambda *a, **k: n.__setitem__(key, n[key] + 1) or f(*a, **k)
+    monkeypatch.setattr(seethrough, "recompose_mae", count("mae", seethrough.recompose_mae))
+    monkeypatch.setattr(analyzer, "_parts_without_layers", count("cover", analyzer._parts_without_layers))
+    monkeypatch.setattr(seethrough, "_cleared_png", count("png", seethrough._cleared_png))
+    monkeypatch.setattr(seethrough, "repo_commit", count("git", seethrough.repo_commit))
+    analyzer.analyze(img, tmp_path / "w", engine="auto")
+    assert n == {"mae": 0, "cover": 0, "png": 1, "git": 1} and runs() == first and len(calls(fake_repo)) == 2
+    doc = json.loads(img.with_suffix(".parts.json").read_text(encoding="utf-8"))
+    doc["parts"][1]["polygon"][2] = [30, 48]
+    img.with_suffix(".parts.json").write_text(json.dumps(doc), encoding="utf-8")
+    analyzer.analyze(img, tmp_path / "w", engine="auto")
+    assert n["cover"] == 2 and len(calls(fake_repo)) == 2  # 兩個 seed 的涵蓋都重算，分解仍走快取
 
 
 def _padded_layers(d):

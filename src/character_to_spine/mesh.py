@@ -593,9 +593,17 @@ def _summary(wd, rig, settings):
 def rebuild(workdir, settings):
     """圖層定案之後（expose 之後、輸出之前）依設定重建 rig.json 的網格：建在最後的圖層上，再處理動畫中會翻面的三角形。
     spine_exporter.export 每次輸出前呼叫，所以完整重跑、增量更新、換圖層與 configure 用的是同一段。回傳 rig。"""
+    from . import incremental
+    from .exposure import CODE_ID
     wd = Path(workdir)
     old = load_json(wd / "rig.json")
+    # 網格的全部輸入（寧可多放：漏一項就會沿用舊網格）。鍵存在 rig.json，跟著交易還原，build_rig 重寫時自然失效
+    key = incremental._json([settings, incremental._rigid(wd), CODE_ID, incremental._files(wd, (
+        "layers", "masks", "animations.json", "tuning.json", "metadata.json", "parts.json", "source_rgba.png", "seethrough_candidates"))])
+    if old.get("mesh_key") == key:
+        return old
     rig = json.loads(json.dumps(old))
+    rig["mesh_key"] = key
     attach(wd, rig, settings)
     _unflip(wd, rig)
     if rig != old:

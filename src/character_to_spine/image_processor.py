@@ -1,6 +1,5 @@
 """依 parts.json 把角色切成透明分層 PNG，並誠實回報被遮擋／需要人工修補的部分。"""
 import hashlib
-import os
 import shutil
 from pathlib import Path
 
@@ -314,23 +313,15 @@ def _seethrough_layers(wd, rgba, engine):
     return sets, {"status": "ok", "config": st.get("config"), "seeds": [s for s, _ in sets]}
 
 
-def _seethrough_repairs(wd, rgba, parts, masks, odir, prov, engine, only, sets, out, own=None):
+def _seethrough_repairs(wd, rgba, parts, masks, odir, prov, engine, only, sets, out, own):
     """用 See-through 圖層補被遮住的區域，走與生成圖相同的融合、數值判定、來源紀錄與目視關卡。
-    auto：只補原有引擎列為人工或補圖不可靠的部件；seethrough：所有被遮住的部件（A/B 用）。人工修補圖一律不動。
+    每個被遮住的部件都試；auto 不動已採用的雲端生成成果，人工修補圖一律不動。
     每個部件的紀錄寫進 out["parts"]（metadata）。"""
-    from . import seethrough
     fg = rgba[..., 3] > ALPHA_MIN
     z = {p["name"]: p["z"] for p in parts}
     out["parts"] = {}
-    above_of = {}
-    for p in parts:
-        above_of[p["name"]] = np.zeros(fg.shape, bool)
-        for o in parts:
-            if o["z"] > z[p["name"]]:
-                above_of[p["name"]] |= masks[o["name"]]
-    # 每組圖層各自判定「哪些圖層屬於哪個部件」（與分界校正同一個規則），補圖候選只從屬於這個部件的圖層挑
-    allowed = {seed: own["seeds"][seed]["tags"] if own else
-               seethrough.owners(rgba, layers, {n: masks[n] & fg & ~above_of[n] for n in above_of}) for seed, layers in sets}
+    # 每組圖層「哪些圖層屬於哪個部件」由 ownership.build 判定，補圖候選只從屬於這個部件的圖層挑
+    allowed = {seed: own["seeds"][seed]["tags"] for seed, _ in sets}
     cand_dir = wd / "seethrough_candidates"
     for p in parts:
         name = p["name"]
@@ -350,51 +341,34 @@ def _seethrough_repairs(wd, rgba, parts, masks, odir, prov, engine, only, sets, 
             continue  # 人工修補圖、已採用的雲端生成成果不動
         if local:  # See-through 的成果可重現：以目前的部件範圍重新融合，不沿用以舊範圍算出的圖
             gen_repair._adopt(odir, rec, name, None)
-        # v1.3.0（舊路徑）只替原有引擎列為人工或不可靠的部件補。新路徑每個被遮住的部件都試：數值判定「可靠」的 OpenCV 修補
-        # 實測仍會把遮擋物的顏色抹進去（被裙襬蕾絲擋住的靴子上緣）。每個候選都要目視判定，不通過就退回原有引擎，不會比 v1.2.1 差
-        if engine == "auto" and not own:
-            _, legacy, _ = _cut(p, rgba, masks, parts, REPAIR_PROVIDERS["opencv"])
-            if legacy["status"] != "needs_manual" and legacy.get("repair_reliable", True):
-                continue
-        found = {seed: (layers, [(t, None, None) for t in allowed[seed].get(name, ())] if own else
-                        [x for x in seethrough.picks(rgba, layers, visible) if x[0] in allowed[seed].get(name, ())])
-                 for seed, layers in sets}
-        log = out["parts"][name] = {"picks": {str(s): f for s, (_, f) in found.items()}, "attempts": []}
-        if not any(f for _, f in found.values()):
+        # 每個被遮住的部件都試：數值判定「可靠」的 OpenCV 修補實測仍會把遮擋物的顏色抹進去（被裙襬蕾絲擋住的靴子上緣）。
+        # 每個候選都要目視判定，不通過就退回原有引擎，不會比 v1.2.1 差
+        found = {seed: [(t, None, None) for t in allowed[seed].get(name, ())] for seed, _ in sets}
+        log = out["parts"][name] = {"picks": {str(s): f for s, f in found.items()}, "attempts": []}
+        if not any(found.values()):
             log["result"] = "沒有任何圖層畫出這個部件看得見的像素"
             continue
-        # 候選順序：每組圖層的「全部相符圖層」，再來是主圖層「最相符的一個圖層」。次數上限照舊（三次）
-        plan = [("seethrough", seed, [t for t, _, _ in f]) for seed, (_, f) in found.items() if f]
+        # 候選順序：每組圖層的原始候選，再來是換過材質的版本。次數上限照舊（三次）
+        plan = [("seethrough", seed, [t for t, _, _ in f]) for seed, f in found.items() if f]
         cands = {}
-        if own:  # 換過材質的版本排在原始候選後面：顏色分不出「抄了遮擋物」和「被遮住的另一種材質」，由目視判定原始候選後才輪到它
-            for _, seed, tags in list(plan):
-                cands[("seethrough", seed)] = raw = own["seeds"][seed]["candidate"](name)
-                if raw is None:  # 這組圖層裡這個部件沒有和看得見的部分相連的主體
-                    plan.remove(("seethrough", seed, tags))
-                    continue
-                fixed, frac = own["seeds"][seed]["cleaned"](raw, name)
-                log.setdefault("foreign_material", {})[str(seed)] = frac
-                if fixed is not None:
-                    cands[("seethrough-material", seed)] = fixed
-                    plan.append(("seethrough-material", seed, tags))
-        primary = next(iter(found))
-        if found[primary][1] and not own:
-            plan.append(("seethrough-best", primary, [found[primary][1][0][0]]))
+        # 換過材質的版本排在原始候選後面：顏色分不出「抄了遮擋物」和「被遮住的另一種材質」，由目視判定原始候選後才輪到它
+        for _, seed, tags in list(plan):
+            cands[("seethrough", seed)] = raw = own["seeds"][seed]["candidate"](name)
+            if raw is None:  # 這組圖層裡這個部件沒有和看得見的部分相連的主體
+                plan.remove(("seethrough", seed, tags))
+                continue
+            fixed, frac = own["seeds"][seed]["cleaned"](raw, name)
+            log.setdefault("foreign_material", {})[str(seed)] = frac
+            if fixed is not None:
+                cands[("seethrough-material", seed)] = fixed
+                plan.append(("seethrough-material", seed, tags))
         rec = gen_repair._record(prov, name)
         if gen_repair.remaining(rec) <= 0 and not any(x.get("strategy") in gen_repair.LOCAL for x in rec["attempts"]):
             gen_repair.reopen_record(rec, SEETHROUGH_REOPEN)
-        tried = set()
         for strategy, seed, tags in plan:
-            key = (strategy == "seethrough-material", seed, tuple(tags))  # 舊路徑同一張圖的 seethrough／-best 只試一次
-            if key in tried:
-                continue
-            tried.add(key)
-            if own:  # 候選只含這個部件在圖層裡的份；補圖範圍是這組圖層的完整輪廓中被擋住的部分
-                cand = cands[(strategy, seed)]
-                ext = masks[name] | (own["seeds"][seed]["masks"][name] & above)
-            else:
-                cand = seethrough.candidate(found[seed][0], tags)
-                ext = seethrough.extend(rgba, masks[name], above, cand)
+            # 候選只含這個部件在圖層裡的份；補圖範圍是這組圖層的完整輪廓中被擋住的部分
+            cand = cands[(strategy, seed)]
+            ext = masks[name] | (own["seeds"][seed]["masks"][name] & above)
             cand_dir.mkdir(exist_ok=True)
             path = cand_dir / f"{name}_{strategy}_seed{seed}.png"
             Image.fromarray(cand).save(path)
@@ -535,6 +509,10 @@ def _only_these(wd, names):
     for k in ("exposure_scope", "quality"):
         if k in meta:
             new[k] = meta[k]
+    old_st = (meta.get("seethrough") or {}).get("parts")
+    if old_st is not None and "seethrough" in new:  # 沒重做融合的部件沿用舊的候選紀錄：露出圈補圖與純度檢查靠它找候選
+        redone = new["seethrough"].get("parts")  # None：這次整個沒跑融合（已完成專案的局部替換）
+        new["seethrough"]["parts"] = old_st if redone is None else {**{n: r for n, r in old_st.items() if n in others}, **redone}
     save_json(wd / "metadata.json", new)
     if state is not None:
         save_json(state_path, {k: v for k, v in state.items() if k.rsplit(".", 1)[0] not in names})
@@ -575,13 +553,10 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
         raise C2SError(f"未知的引擎：{engine}（可用：{', '.join(ENGINES)}）")
     layers, st_log = (None, None) if engine == "legacy" else _seethrough_layers(wd, rgba, engine)
     own = None
-    if layers and os.environ.get("C2S_OWNERSHIP", "1") != "0":  # 0＝v1.3.0 的分界校正（取代證明用，見 replacement_proof.md）
+    if layers:
         own = ownership.build(rgba, parts, masks, layers)
         masks = {n: m.copy() for n, m in own["masks"].items()}
         st_log["reassigned_px"] = own["moved"]
-    elif layers:  # 圖層說「這個像素是上層部件的」：修正多邊形分界，遮擋物的邊緣不再被當成下層部件看得見的像素
-        from .seethrough import reassign
-        st_log["reassigned_px"] = reassign(rgba, parts, masks, layers[0][1])
     _ground_keeps_shadow(parts, masks, rgba)
     fx = _settle_unassigned(parts, masks, rgba)
     underlay = find_underlay_gaps(parts, masks, rgba[..., 3] > ALPHA_MIN)  # 要在零碎邊緣歸屬之後：那些像素也算下層
@@ -594,6 +569,7 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
             base = own["masks"][n]
             # 採用補圖前後用同一個待補範圍，保留後續調整的影子和零碎邊緣。
             generation_masks[n] = (fallback | (masks[n] & ~base)) & ~(base & ~masks[n])
+    partial = bool(replace) and finished(wd)  # 要在刪掉露出圈狀態之前判斷
     (wd / "quality" / "quality_report.json").unlink(missing_ok=True)  # 圖層變了，舊的品質報告不再有效
     (wd / "validation_report.json").unlink(missing_ok=True)  # 驗證報告也一樣；之後要重新 c2s run --resume
     # 圖層會重寫成整個被遮區都補上的草稿：露出圈要重算（c2s run --resume 會從 expose 接著做）
@@ -603,17 +579,18 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
         gen_repair.import_generated(generated, reference, strategy, rgba, parts, masks, odir, prov,
                                     generation_masks=generation_masks,
                                     only=np.array(Image.open(ring_path)) > 0 if ring_path.exists() else None)
-    if layers:
+    # 已完成專案的局部替換：其他部件的圖層由 _only_these 放回，重做它們的融合只是白花時間
+    if layers and not partial:
         _seethrough_repairs(wd, rgba, parts, masks, odir, prov, engine, only, layers, st_log, own)
     ref_log = _reference_repairs(wd, rgba, parts, masks, odir, prov, list(references), only, {}) \
-        if references and engine != "legacy" else None
+        if references and engine != "legacy" and not partial else None
     if own:  # 沒有採用任何補圖的部件，由原有引擎在 v1.2.1 的範圍內補（不比 v1.2.1 差）
         for n in own["fallback"]:
             if not (odir / f"{n}.png").exists() and n not in replace:
                 masks[n] = generation_masks[n]
     # 零碎小島歸給最近的其他部件（特效與影子本來就是散的，不處理）
     solid_parts = [p["name"] for p in parts if (p.get("role") or default_role(p["name"])) not in ("ground", "effect") and p["name"] != FX]
-    cleanup = {"islands_moved_px": cleanliness.absorb_islands(masks, solid_parts, rgba[..., 3] > ALPHA_MIN),
+    cleanup = {"islands_moved_px": cleanliness.absorb_islands(masks, solid_parts, rgba[..., 3] > ALPHA_MIN, rgba[..., :3]),
                "holes_closed_px": cleanliness.close_holes(masks, solid_parts, rgba[..., 3] > ALPHA_MIN)}
     repair = REPAIR_PROVIDERS["opencv"]
     results = []  # (entry, layer 或 None, 補圖遮罩或 None)
@@ -644,6 +621,13 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
             entry["file"] = f"layers/{name}.png"
             entry["pivot"] = p.get("pivot") or _default_pivot(p, entry, masks, preset["anchors"])
         results.append((entry, layer, filled))
+    # 特效的像素可能已被併進別的部件，或去掉碎屑後只剩幾個幾乎透明的點：沒有看得見的內容就不產生空圖層與插槽
+    # 局部操作（替換、只重拆某些部件）不重建骨架插槽，既有的 fx 留著，等完整拆圖再移除，否則圖層、metadata、插槽會對不上
+    kept = bool(replace or only) and (wd / "layers" / f"{FX}.png").exists()
+    if not kept and any(e["name"] == FX and (layer is None or cleanliness.empty(layer[..., 3])) for e, layer, _ in results):
+        results = [r for r in results if r[0]["name"] != FX]
+        parts = [p for p in parts if p["name"] != FX]
+        del masks[FX]
 
     (wd / "layers").mkdir(exist_ok=True)
     shutil.rmtree(wd / "repair_masks", ignore_errors=True)
@@ -667,7 +651,7 @@ def _prepare(workdir, only=None, replace=None, generated=None, reference=None, s
         odir.mkdir(parents=True, exist_ok=True)
         dest = odir / f"{name}.png"
         if dest.exists() and dest.resolve() != new.resolve():
-            shutil.copyfile(dest, dest.with_suffix(".png.bak"))  # 人工修補圖不可回復，覆蓋前先備份
+            gen_repair.backup_override(dest)
         if not dest.exists() or dest.resolve() != new.resolve():
             shutil.copyfile(new, dest)
         if (gone := prov["parts"].pop(name, None)) is not None:  # 人工修補圖取代了生成圖，之後以人工為準

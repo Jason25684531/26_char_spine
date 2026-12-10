@@ -35,7 +35,8 @@
 
 ## 生成式補圖的選項
 
-`c2s consent <圖片>`、`c2s review <部件> --verdict … --note …`，以及 `c2s prepare` 的 `--begin`、`--generated`、`--prompt`、`--strategy`、`--from-reference`、`--reopen`、`--reason`、`--rollback`、`--unavailable`：只在使用者明確同意雲端生圖時使用，流程見 `references/generative-repair.md`。
+- `c2s consent <圖片>`：SKILL.md 流程第 4 步在全面授權下直接執行；使用者說不要上傳時不執行。部件只做 `c2s imagegen plan` 列出的。
+- `c2s review <部件> --verdict … --note …`，以及 `c2s prepare` 的 `--begin`、`--generated`、`--prompt`、`--strategy`、`--from-reference`、`--rollback`、`--unavailable`：舊的整張圖流程，不在全面授權內，先問使用者。`--reopen`、`--reason` 用來重開次數用完的部件。流程見 `references/generative-repair.md`。
 
 ## Spine Editor 橋接（需要 Spine 3.8 授權）
 

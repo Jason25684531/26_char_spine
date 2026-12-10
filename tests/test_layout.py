@@ -80,6 +80,8 @@ def test_output_outside_the_convention_is_reported(tmp_path):
     (root / "output/v1.4.0/tmp_stuff").mkdir()
     (root / "output/_archive/anything").mkdir(parents=True)
     (root / "output/test_runs").mkdir()
+    for d in ("v1.5.2_v2/characters", "v1.5.2_v2/Character-to-Spine-v1.5.2_v2-PoC", "work/anything"):  # 交付標籤與交付項目
+        (root / "output" / d).mkdir(parents=True)
     assert check_layout.check(root) == {"output/ 裡不符合命名規範的資料夾": ["output/v1.4.0/tmp_stuff", "output/v131"]}
 
 

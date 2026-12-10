@@ -608,3 +608,19 @@ def test_back_layer_does_not_take_pixels_enclosed_by_the_part_in_front(tmp_path,
     got = np.array(Image.open(wd / "masks" / "back.visible.png")) > 0
     assert got[patch].all() == taken and got[patch].any() == taken
     assert (r["reverted_moves"].get("back", 0) == 100) != taken
+
+
+def test_noise_is_measured_again_on_the_rebuilt_layer(tmp_path, no_migan):
+    """spec（v152v2-art-layer-quality）：重建後的圖層多了一塊與主體分離的碎片（back 看得見的 3×3 小點，重建前的圖層沒有）：
+    品質紀錄的雜訊量測以重建後的圖層為準，不是重建前（expose 量的）的值。"""
+    wd, rgba, _, _ = make_wd(tmp_path, [("seethrough_seed1", _clean_back())])
+    speck = np.zeros((96, 96), bool)
+    speck[89:92, 20:23] = True
+    rgba[speck, :3], rgba[speck, 3] = RED, 255
+    _png(wd / "source_rgba.png", rgba)
+    vis = np.array(Image.open(wd / "masks" / "back.visible.png")) > 0
+    _png(wd / "masks" / "back.visible.png", ((vis | speck) * 255).astype(np.uint8))
+    _set(wd, "back", noise={"islands": 0, "pinholes": 0, "fringe_px": 0.0, "bleed": 0.0})
+    hq.reconstruct(wd)
+    assert _canvas(wd, "back")[speck, 3].all()
+    assert _entry(wd, "back")["noise"]["islands"] == 1

@@ -47,3 +47,14 @@ def test_kit_is_removed_when_the_part_no_longer_needs_manual_work(tmp_path):
     manual_kit.write(wd, [{"name": "body", "status": "needs_manual"}], [60, 80], tmp_path / "o", {"parts": {}})
     manual_kit.write(wd, [{"name": "body", "status": "st_repaired"}], [60, 80], tmp_path / "o", {"parts": {}})
     assert not (wd / "manual" / "body").exists()
+
+
+def test_cleanup_keeps_files_the_artist_saved_in_the_kit(tmp_path):
+    """素材包 README 叫美術在資料夾裡工作：不再需要人工時只刪素材包自己的檔，美術的工作檔與資料夾留著。"""
+    wd, _ = setup(tmp_path)
+    manual_kit.write(wd, [{"name": "body", "status": "needs_manual"}], [60, 80], tmp_path / "o", {"parts": {}})
+    psd = wd / "manual" / "body" / "body.psd"
+    psd.write_bytes(b"artist work")
+    manual_kit.write(wd, [{"name": "body", "status": "replaced"}], [60, 80], tmp_path / "o", {"parts": {}})
+    assert psd.read_bytes() == b"artist work"
+    assert [p.name for p in psd.parent.iterdir()] == ["body.psd"]

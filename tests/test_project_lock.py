@@ -92,6 +92,19 @@ def test_cli_holds_assistant_is_blocked_then_killed_holder_frees_the_lock(workco
     assert service.set_param(wd, "happy", "energy", 1.5)["status"] == "ok"
 
 
+def test_export_while_another_process_writes_is_blocked_and_writes_nothing(workcopy, tmp_path, monkeypatch):
+    """c2s 正在改寫 spine/ 時按匯出：交付可能拿到新 JSON 配舊 Atlas。匯出要取專案鎖，被擋下時不產生交付資料夾。"""
+    monkeypatch.chdir(tmp_path)
+    wd = workcopy("synth_a")
+    p = _holder(CORE, wd)
+    try:
+        r = service.export_assets(wd, tmp_path / "out")
+        assert r["status"] == "BLOCKED", r
+        assert not (tmp_path / "out").exists()
+    finally:
+        _stop(p)
+
+
 def test_different_projects_do_not_block_each_other(workcopy, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     a, b = workcopy("synth_a"), tmp_path / "other"
@@ -165,6 +178,24 @@ def test_exclusive_held_by_another_process_with_empty_lock_file_still_blocks(tmp
         _stop(p)
     with exclusive(lock, "Viewer 同步"):
         pass
+
+
+def test_imagegen_prepare_and_apply_are_blocked(workcopy, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("C2S_IMAGEGEN_HOME", str(tmp_path / "iso_root"))
+    wd = workcopy("synth_b")
+    from character_to_spine import gen_repair
+    gen_repair.grant_consent(wd)
+    p = _holder(ASSISTANT, wd)
+    try:
+        before = _tree(wd)
+        capsys.readouterr()
+        assert cli.main(["imagegen", "prepare", str(wd), "--part", "hair_back"]) == 4
+        assert json.loads(capsys.readouterr().out)["status"] == "BLOCKED"
+        assert cli.main(["imagegen", "apply", str(wd), "--part", "hair_back", "--image", str(wd / "source_rgba.png")]) == 4
+        assert _tree(wd) == before and not (tmp_path / "iso_root").exists()
+    finally:
+        _stop(p)
 
 
 def test_agent_provenance_commands_are_blocked_too(workcopy, tmp_path, monkeypatch, capsys):

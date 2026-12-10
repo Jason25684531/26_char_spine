@@ -71,7 +71,7 @@ def _rigid(wd):
     if not p.exists():
         return None
     rig = load_json(p)
-    return _json({**{k: v for k, v in rig.items() if k not in ("mesh_warnings", "mesh_repair")},
+    return _json({**{k: v for k, v in rig.items() if k not in ("mesh_warnings", "mesh_repair", "mesh_key")},
                   "attachments": {n: {k: v for k, v in a.items() if k != "mesh"} for n, a in rig["attachments"].items()}})
 
 
@@ -234,10 +234,13 @@ def update_from_source(workdir, no_cache=False, prefer=None, reset=(), reset_all
     errors = check_motion_overrides(merged)
     if errors:
         raise C2SError("；".join(errors))
-    if merged != ov:
+    # 複製出來的工作目錄指向原專案 src/ 裡的來源（或來源已不存在）：寫回會改到別的專案、重建舊資料夾
+    own = src.exists() and not any((p / "parts.json").is_file() for p in src.resolve().parents if p != wd.resolve())
+    if merged != ov and own:
         save_json(src, {**src_doc, "motion_overrides": merged})
     if merged != ov or merged != mine:
         write_overrides(wd, merged)  # 正式檔剛寫過時也要寫：工作目錄的 parts.json 要比它新
-    save_json(wd / RECORD, {**_doc(wd), "source_overrides": merged})  # 下次比較的基準
+    save_json(wd / RECORD, {**_doc(wd), "source_overrides": merged if own else ov})  # 下次比較的基準＝正式檔目前的值
     return {**update(wd, no_cache=no_cache), "motion_overrides": merged,
-            "note": "只套用了 motion_overrides，沒有重做品質修正與驗收報告；交付前執行 c2s validate 更新驗收報告"}
+            "note": "只套用了 motion_overrides，沒有重做品質修正與驗收報告；交付前執行 c2s validate 更新驗收報告"
+                    + ("" if own or merged == ov else f"；{src} 不存在或屬於另一個工作目錄，沒有寫回，只更新了這個工作目錄")}

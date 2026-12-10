@@ -1,4 +1,4 @@
-# Character-to-Spine v1.5.2 第三方元件聲明
+# Character-to-Spine 第三方元件聲明（v1.5.2_v2）
 
 這份文件列出隨 Assistant 安裝包與可攜版散布的第三方元件。授權全文在安裝資料夾的 `licenses\`，逐項說明見同一份交付中的 `LICENSES.md`；每次建置實際打包的版本清單由 `scripts/release/build_assistant.py` 寫在建置輸出的 `third_party_components.md`。
 

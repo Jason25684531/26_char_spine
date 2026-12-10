@@ -222,166 +222,6 @@ def load_layers(d, size):
     return out
 
 
-MATCH = 0.10     # 單一像素與原圖的平均誤差（0~1）在這以內算「畫的是同一個東西」（與融合的可見區門檻 VISIBLE_MAE_MAX 相同）
-PICK_MIN = 0.05  # 圖層至少畫出部件看得見像素的這個比例，才算這個部件的來源
-RIM_FRAC = 0.006  # 遮擋物外緣窄帶寬（畫面長邊的比例；887px 高約 5px）
-GAP = 9          # 延伸時一併收進的細縫寬度上限（閉運算核寬，px）
-SAME = 0.06      # 與 fusion 判定「和原圖幾乎相同」的標準相同：被遮區裡這樣的像素是遮擋物本身
-
-
-def picks(rgba, layers, visible):
-    """哪些圖層畫的是這個部件：在部件看得見的實心像素上與原圖相符的比例。回傳 [(標籤, 比例, 深度中位數)]，由相符多到少。
-    以內容比對而不是以名稱對照：不同畫風、不同 parts.json 的命名都適用。"""
-    solid = visible & (rgba[..., 3] > 200)
-    n = int(solid.sum())
-    out = []
-    if n == 0:
-        return out
-    for tag, (lay, depth) in layers.items():
-        on = solid & (lay[..., 3] > 128)
-        if not on.any():
-            continue
-        err = np.abs(lay[..., :3].astype(np.int16) - rgba[..., :3]).mean(-1) / 255
-        share = float((err[on] < MATCH).sum()) / n
-        if share >= PICK_MIN:
-            out.append((tag, round(share, 4), float(np.median(depth[lay[..., 3] > 128]))))
-    return sorted(out, key=lambda x: -x[1])
-
-
-OWN_MIN = 0.15  # 圖層屬於部件的雙向門檻：圖層相符像素落在部件的比例、部件可見像素被圖層解釋的比例，兩者都要達到
-
-
-def owners(rgba, layers, visible):
-    """{部件: [圖層]}：圖層 t 屬於部件 P，要 t 的相符像素有 OWN_MIN 以上落在 P 看得見的範圍，而且 P 看得見的實心像素
-    有 OWN_MIN 以上被 t 解釋。只看單一方向會出錯：多邊形包住了別的部件時（裙子包住鞋），多數決把鞋子圖層判給裙子；
-    只看「解釋了部件幾成」則會讓吉他挑到只沾一點邊的上衣圖層。一個圖層可以屬於多個部件（兩隻腳共用鞋子圖層）。"""
-    solid = rgba[..., 3] > 200
-    vis = {n: v & solid for n, v in visible.items()}
-    out = {n: [] for n in visible}
-    for t in layers:
-        m = _matches(rgba, layers, [t]) & solid
-        counts = {n: int((m & v).sum()) for n, v in vis.items()}
-        total = sum(counts.values())
-        ok = {n: c / total for n, c in counts.items() if total and c / total >= OWN_MIN and c / max(1, int(vis[n].sum())) >= OWN_MIN}
-        for n, frac in ok.items():
-            if frac >= 0.5 * max(ok.values()):  # 共享時只留份量相近的部件：兩隻腳共用鞋子；後髮不因頭的多邊形包到一圈而歸頭
-                out[n].append(t)
-    return out
-
-
-def candidate(layers, tags):
-    """把選定的圖層由遠到近（深度大的先畫）疊成一張 RGBA 候選圖。"""
-    order = sorted(tags, key=lambda t: -float(np.median(layers[t][1][layers[t][0][..., 3] > 128])))
-    h, w = layers[order[0]][0].shape[:2]
-    rgb, alpha = np.zeros((h, w, 3), np.float32), np.zeros((h, w, 1), np.float32)
-    for t in order:
-        lay = layers[t][0]
-        a = lay[..., 3:4].astype(np.float32) / 255
-        rgb = lay[..., :3] * a + rgb * (1 - a)
-        alpha = a + alpha * (1 - a)
-    out = np.zeros((h, w, 4), np.uint8)
-    out[..., :3] = np.clip(np.where(alpha > 0, rgb / np.maximum(alpha, 1e-6), 0), 0, 255).round()  # rgb 是預乘後累加的
-    out[..., 3] = (alpha[..., 0] * 255).round()
-    out[out[..., 3] < ALPHA_MIN] = 0
-    return out
-
-
-def extend(rgba, part, above, cand):
-    """補圖範圍超出原多邊形：候選圖在「被上層部件遮住」而且「不是遮擋物本身」（顏色與原圖不同）的地方，
-    只取與部件相連的區塊。原圖看得見的區域都不在 above 裡，所以任何部件的可見像素都不會改變。"""
-    fg = rgba[..., 3] > ALPHA_MIN
-    differ = np.abs(cand[..., :3].astype(np.int16) - rgba[..., :3]).mean(-1) / 255 >= SAME
-    opaque = (cand[..., 3] > 128) & above & fg & ~part
-    grow = (opaque & differ).astype(np.uint8)
-    out = part
-    if grow.any():
-        n, lab = cv2.connectedComponents(grow)
-        touch = cv2.dilate(part.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
-        keep = np.unique(lab[touch & (lab > 0)])
-        out = part | np.isin(lab, keep[keep > 0])
-    # 和原圖幾乎一樣的地方大多是遮擋物本身，不併入；但夾在部件內容之間的細縫（上層多邊形包到一條下層的暗部）
-    # 要併入，否則上層一動就露出一道縫。只收閉運算補得起來的寬度
-    k = np.ones((GAP, GAP), np.uint8)
-    return out | (opaque & ~differ & cv2.morphologyEx(out.astype(np.uint8), cv2.MORPH_CLOSE, k).astype(bool))
-
-
-def _matches(rgba, layers, tags):
-    """這些圖層在每個像素是否「畫的是原圖這個像素」。"""
-    out = np.zeros(rgba.shape[:2], bool)
-    for t in tags:
-        lay = layers[t][0]
-        err = np.abs(lay[..., :3].astype(np.int16) - rgba[..., :3]).mean(-1) / 255
-        out |= (lay[..., 3] > 128) & (err < MATCH)
-    return out
-
-
-def reassign(rgba, parts, masks, layers):
-    """用圖層校正多邊形分界：原本歸下層部件的可見像素，若只和某個上層部件的圖層相符（下層部件自己的圖層不認得它），
-    就併入那個上層部件。遮擋物畫在多邊形外的邊緣（垂下的蕾絲、吉他木邊）不再被當成下層部件看得見的像素原樣保留。
-    只往 z 較高的部件併、只併與該部件相連的區塊；直接修改 masks，回傳 {部件: 併入的像素數}。"""
-    fg = rgba[..., 3] > ALPHA_MIN
-    order = sorted(parts, key=lambda p: p["z"])
-    names = [p["name"] for p in order if p["name"] in masks]
-    owner = np.full(fg.shape, -1, np.int32)
-    for i, n in enumerate(names):
-        owner[masks[n]] = i
-    tags_of = owners(rgba, layers, {n: (owner == i) & fg for i, n in enumerate(names)})
-    own_match = {n: _matches(rgba, layers, tags_of[n]) for n in names}
-    cover = {n: np.any([layers[t][0][..., 3] > 128 for t in tags_of[n]], axis=0) if tags_of[n] else np.zeros(fg.shape, bool)
-             for n in names}
-    # 遮擋物外緣（反鋸齒、滾邊）顏色是混合的，連遮擋物自己的圖層也不完全相符：在它遮罩外這條窄帶內，
-    # 只要它的圖層蓋著、下層部件的圖層不認得，就歸它。窄帶限制住模型 alpha 畫太胖時的誤抓
-    band = max(3, round(RIM_FRAC * max(fg.shape)))
-    kb = np.ones((2 * band + 1, 2 * band + 1), np.uint8)
-    moved = {}
-    k = np.ones((3, 3), np.uint8)
-    for qi in range(len(names) - 1, -1, -1):
-        q = names[qi]
-        below = (owner >= 0) & (owner < qi) & fg
-        if not below.any():
-            continue
-        lower_claims = np.zeros(fg.shape, bool)
-        for li in range(qi):
-            lower_claims |= (owner == li) & own_match[names[li]]
-        rim = cover[q] & cv2.dilate(masks[q].astype(np.uint8), kb).astype(bool)
-        grab = (below & (own_match[q] | rim) & ~lower_claims).astype(np.uint8)
-        if not grab.any():
-            continue
-        n, lab = cv2.connectedComponents(grab)
-        touch = cv2.dilate(masks[q].astype(np.uint8), k).astype(bool)
-        keep = np.unique(lab[touch & (lab > 0)])
-        add = np.isin(lab, keep[keep > 0])
-        if add.any():
-            masks[q] |= add
-            owner[add] = qi
-            moved[q] = int(add.sum())
-    # 反方向：上層部件的多邊形畫太大，包進了後面部件看得見的像素（頭的多邊形包住臉旁的後髮）。上層部件的圖層連蓋都沒蓋到、
-    # 後面某個部件的圖層與原圖相符：還給那個部件，並從它上面所有部件的範圍移除。沒有任何圖層代表的部件沒有依據，不動
-    for qi in range(len(names) - 1, 0, -1):
-        q = names[qi]
-        if not tags_of[q]:
-            continue
-        stray = (owner == qi) & fg & ~own_match[q] & ~cover[q]
-        for li in range(qi - 1, -1, -1):
-            p = names[li]
-            give = (stray & own_match[p]).astype(np.uint8)
-            if not tags_of[p] or not give.any():
-                continue
-            n, lab = cv2.connectedComponents(give)
-            touch = cv2.dilate(masks[p].astype(np.uint8), k).astype(bool)
-            keep = np.unique(lab[touch & (lab > 0)])
-            add = np.isin(lab, keep[keep > 0])
-            if not add.any():
-                continue
-            masks[p] |= add
-            for r in names[li + 1:]:
-                masks[r] &= ~add
-            owner[add] = li
-            stray &= ~add
-            moved[p] = moved.get(p, 0) + int(add.sum())
-    return moved
-
-
 def recompose_mae(rgba, layers):
     """圖層依深度由遠到近疊回去，與原圖在前景範圍的平均差（0~1，顏色與 alpha 取大者）。只用來比較同一張圖的兩次分解。"""
     a = rgba[..., 3:4].astype(np.float32) / 255
@@ -402,22 +242,23 @@ def composition(layers, fg):
     return kind, {t: round(v, 4) for t, v in area.items()}
 
 
-def decompose(src, cache_root, hw=None, seed=SEED, resolution=None):
-    """同一張圖、同一組參數同時只允許一個程序分解（共用同一個快取資料夾，也會搶同一張 GPU）。"""
-    data = _cleared_png(src)[1]
-    key = hashlib.sha256(data + f"|{seed}|{resolution}".encode()).hexdigest()[:16]
+def decompose(src, cache_root, hw=None, seed=SEED, resolution=None, cleared=None, commit=None):
+    """同一張圖、同一組參數同時只允許一個程序分解（共用同一個快取資料夾，也會搶同一張 GPU）。
+    cleared（_cleared_png 的結果）、commit（repo_commit）：analyze 每次只算一次、各個 seed 共用；沒給就自己算。"""
+    cleared = cleared or _cleared_png(src)
+    key = hashlib.sha256(cleared[1] + f"|{seed}|{resolution}".encode()).hexdigest()[:16]
     with exclusive(Path(cache_root) / f"{key}.lock", "See-through 分解"):
-        return _decompose(src, cache_root, hw, seed, resolution)
+        return _decompose(cleared, cache_root, hw, seed, resolution, commit)
 
 
-def _decompose(src, cache_root, hw, seed, resolution):
+def _decompose(cleared, cache_root, hw, seed, resolution, commit=None):
     """分解一張圖。回傳 {dir: 圖層資料夾, cached, config, run}。同一內容、同一程式版本與配置直接用快取。
     seed、resolution：重試時換策略用（resolution 只換第一個配置的解析度，記憶體不足仍照階梯往下）。"""
     h = home()
     if not (h / "repo" / "inference" / "scripts").is_dir():
         raise C2SError(f"See-through 未安裝（找不到 {h / 'repo'}）。請執行 Skill 資料夾內的 install.ps1 -SeeThrough")
-    arr, data = _cleared_png(src)
-    commit = repo_commit(h)
+    arr, data = cleared
+    commit = commit or repo_commit(h)
     # 上一次成功的分解：查 GPU（nvidia-smi 子程序，實測約 4 秒）之前先找它，命中快取就不查。
     # shortcut: 換了 GPU 仍沿用舊配置的結果；要依新硬體重跑時刪掉 <快取>/*.last.json
     last = Path(cache_root) / f"{hashlib.sha256(data + f'|{commit}|{seed}|{resolution}'.encode()).hexdigest()[:20]}.last.json"

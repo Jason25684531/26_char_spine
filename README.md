@@ -2,16 +2,20 @@
 
 把一張 2D 角色圖變成可以在 Spine 播放的骨架動畫。Windows 桌面工具。
 輸入一張 PNG 或 JPG。輸出透明分層 PNG、Spine 3.8.99 JSON、Atlas、貼圖、動畫預覽 GIF 與驗收報告。
-目前是 v1.5.2 概念驗證（PoC）。拆圖、骨架、動畫、匯出可以自動跑完。被遮住的複雜區域補得不夠好時，要人工修整，工具會標出要補的範圍。
+目前是 v1.5.2_v2 概念驗證（PoC）。拆圖、骨架、動畫、匯出可以自動跑完。被遮住的複雜區域補得不夠好時，要人工修整，工具會標出要補的範圍。「通過發布關卡」不等於「美術合格」，前者是程式量得到的檢查，後者要人看。
+
+- 架構說明：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（公開版）、[docs/ARCHITECTURE_INTERNAL.md](docs/ARCHITECTURE_INTERNAL.md)（開發者版）
+- 使用手冊：[docs/USER_GUIDE.md](docs/USER_GUIDE.md)
+- 已知問題：[docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)
 
 | 項目 | 內容 |
 |---|---|
-| 版本 | 1.5.2，PoC RC（發布候選） |
+| 版本 | 交付標籤 `v1.5.2_v2`，程式版本 `1.5.2.post2`（同一版；套件版本不接受底線）。PoC |
 | 平台 | Windows |
 | 入口 | 桌面 APP、Claude Code 與 Codex 的 Skill、`c2s` 指令列 |
 | 動畫 | Idle 一律包含，可加 Happy、Walk、Shake |
 | 輸出格式 | Spine 3.8.99 JSON 與 Atlas。不產生原生 `.spine` 專案 |
-| 雲端 | 預設在本機處理。分析新圖要你同意才送 AI 服務；用 Skill 時，道具與後方頭髮補不好會上傳單一部件標記圖給 Codex 產圖，上傳前會告知，說不要就不送 |
+| 雲端 | 預設在本機處理。分析新圖要你同意才送 AI 服務；用 Skill 時，`c2s imagegen plan` 列出的道具與後方頭髮會上傳單一部件標記圖給 Codex 產圖，上傳前會告知，說不要就不送。APP 不產圖 |
 
 ## 目錄
 
@@ -33,7 +37,7 @@
 
 ![桌面 APP 主視窗：左側角色預覽與部件清單，右側自動化步驟、動畫類型、部件檢查，下方狀態列列出待優化項目與建議](docs/assets/readme/app_main.png)
 
-截圖是離屏拍攝的合成測試角色，跑完品質檢查之後的畫面。狀態列寫出「待優化 N 項」，每一項附建議做法。這張截圖拍在按鈕鎖住之前，所以 **局部補圖** 與 **版本還原** 看起來還能按，見下一段。
+截圖是 v1.5.2_v2 的 APP 離屏拍攝的畫面，示範角色是驗收角色「人」，跑完品質檢查之後。狀態列寫出「待優化 N 項」，每一項附建議做法。
 
 ### 補圖的修復前後
 
@@ -43,7 +47,7 @@
 
 兩位獨立審查者都判這一版的後髮比上一版好，但單獨看仍待優化。這張圖說明工具能補到哪裡，不代表美術可以直接使用。
 
-這張後髮是 2026-12-02 驗證輪產生的，當時還沒有 `c2s imagegen`。它有 50 個像素被純度檢查標記，所以是逐像素補丁放進正式版，沒有經過發布關卡。用新的 `c2s imagegen` 重做同一個部件時，發布關卡因為臉上 694 個像素疑似混入而擋下，正式版不變。這兩件事記在 `docs/acceptance/v1.5.2/closure/CLOSURE.md` 與 `docs/acceptance/v1.5.2/imagegen_flow/`。
+這張後髮是 2026-12-02 驗證輪產生的，當時還沒有 `c2s imagegen`。它有 50 個像素被純度檢查標記，所以是逐像素補丁放進交付版，沒有經過發布關卡。之後用 `c2s imagegen` 在測試複本重做同一個部件，通過了發布關卡，但沒有換進交付版。v1.5.2_v2 的角色重跑會重新評估這個候選。
 
 ### 動畫預覽
 
@@ -114,20 +118,22 @@ flowchart TB
 
 ### 方式一：桌面 APP
 
-1. 執行交付資料夾的 `APP\Character-to-Spine-Assistant-v1.5.2-Setup.exe`，或直接執行 `APP\Portable\` 裡的可攜版。不需要系統管理員權限，也不需要 Python。
+1. 執行交付資料夾 `APP\` 裡的 `Character-to-Spine-Assistant-v1.5.2.post2-Setup.exe`，或直接執行 `APP\Portable\` 裡的可攜版。不需要系統管理員權限，也不需要 Python。
 2. 按 **環境設定**，下載官方 Skeleton Viewer 與 Java。
 3. 按 **AI 設定**，選 Claude Code、Codex 或自動。APP 借用本機已登入的命令列工具看圖寫部件清單。
 4. 按 **匯入角色圖片**，再按 **一鍵生成角色**。第一次分析新圖時，APP 會先問你是否同意把圖片交給 AI。
 5. 生成後可以拖滑桿調動畫參數、按 **品質檢查**、按 **匯出角色資產**。
 
-下列功能在 APP 裡是灰色、不能按。滑鼠移上去會顯示「尚未開放」與預計功能：
+只修一個部件與回到上一版，在 APP 裡這樣做（步驟見[使用手冊](docs/USER_GUIDE.md)第 7 節與第 10 節）：
 
-| 按鈕 | 預計功能 | 現在的替代做法 |
+| 要做的事 | 在 APP 裡 | 結果 |
 |---|---|---|
-| **局部補圖** | 選一個部件，交給 Codex 產圖補上被遮住的地方，本機對位後換上 | `c2s imagegen prepare`、`run`、`apply` |
-| **重新補圖** | 只重新補這個部件被遮住的地方，其他部件不變 | `c2s imagegen` 或 `c2s prepare --replace` |
-| **版本還原** | Viewer、動畫參數與網格回到上一個發佈版本 | `c2s viewer sync --restore` |
-| 補圖來源 **人工替換** | 用自己修好的 PNG 取代部件，看過前後比較再套用 | `c2s prepare --replace <部件>=<修好的.png>` |
+| 部件切錯了 | 選部件，按 **重新拆圖** | 通過品質檢查就換上，其他部件不變 |
+| 被擋住的地方再補一次 | **補圖來源** 選「本機」，按 **重新補圖** | 結果和目前相同時顯示「成功（沒有變更）」，不多出版本 |
+| 換上自己修好的 PNG | **補圖來源** 選「人工替換」，按 **重新補圖** 選 PNG，看「之前」「之後」比較，再按 **套用這個候選** | PNG 先成為候選，通過品質檢查才換上 |
+| 回到上一版 | 按 **版本還原**，或網格設定裡的 **還原上一版網格** | 動畫參數、網格與圖層一起回到上一版 |
+
+APP 沒有接 Codex 產圖。要產圖用 Skill，或指令列的 `c2s imagegen`（見下方「Codex 產圖補一個部件」）。
 
 從原始碼啟動：
 
@@ -152,7 +158,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Skills\character-to-spine\in
 Agent 會看圖寫部件清單、執行 `c2s`、檢查輸出，最後回報結論、待優化項目與檔案位置。
 
 - 請從 repo 外的資料夾啟動 Agent。Skill 發現自己在這個原始碼 repo 裡就會停止，因為 Agent 讀到的程式碼會上傳到它的雲端。
-- 道具與後方頭髮本機補不好時，Skill 一律用 Codex 產圖補（見下方「Codex 產圖補一個部件」），不再逐次詢問。上傳前 Agent 會先說明是哪幾個部件；你說不要上傳，它就跳過這一步。其他部件不產圖。
+- 道具與後方頭髮本機補不好時，Skill 執行 `c2s imagegen plan` 取得清單，一律用 Codex 產圖補（見下方「Codex 產圖補一個部件」），不再逐次詢問。上傳前 Agent 會先說明是哪幾個部件；你說不要上傳，它就跳過這一步。其他部件不產圖。
 
 | `install.ps1` 選項 | 作用 |
 |---|---|
@@ -193,6 +199,7 @@ c2s run hero.png --resume --viewer              # 新角色：Idle 與 Happy，�
 | 品質檢查，唯讀 | `c2s check` |
 | 更新驗收報告 | `c2s validate` |
 | 還原上一版 | `c2s viewer sync --restore` |
+| 列出該交給 Codex 產圖的部件，唯讀 | `c2s imagegen plan <工作目錄>` |
 | 交出成果 | `c2s export --to <資料夾>` |
 
 `c2s mesh --target` 的範圍是 100 到 3000 個三角面，以整個角色計算。舊專案存了更大的值時，照 3000 處理並寫一則提醒。
@@ -205,15 +212,16 @@ c2s run hero.png --resume --viewer              # 新角色：Idle 與 Happy，�
 
 ### Codex 產圖補一個部件
 
-要先用 `c2s consent <圖片>` 記錄你同意。這條指令要等第一次 `c2s run` 建好工作目錄之後才能執行。三步都只處理一個部件：
+要先用 `c2s consent <圖片>` 記錄你同意。這條指令要等第一次 `c2s run` 建好工作目錄之後才能執行。先列出部件，再對每個部件做三步：
 
 | 步驟 | 指令 | 做什麼 |
 |---|---|---|
-| 1 | `c2s imagegen prepare <工作目錄> --part hair_back` | 在使用者資料目錄建一個隔離資料夾，只放 `input.png` 與 `prompt.txt` |
+| 0 | `c2s imagegen plan <工作目錄>` | 列出該產圖的部件、原因（本機補不好、混進別的部件、補超出範圍、待複核）與已用次數。唯讀。還沒有 `quality/quality_report.json` 時回報尚未檢查，結束碼 2 |
+| 1 | `c2s imagegen prepare <工作目錄> --part hair_back` | 在使用者資料目錄建一個隔離資料夾，只放 `input.png` 與 `prompt.txt`。只接受剛體道具與後方頭髮，其他部件拒絕並說明 |
 | 2 | 在 Codex 裡用內建 `image_gen` 照 `prompt.txt` 產圖，或執行 `c2s imagegen run <代號>` | 產生補好的圖。`run` 給沒有內建產圖的 Agent 用，它在隔離資料夾以唯讀沙箱呼叫 `codex exec`，需要已安裝並登入的 Codex CLI |
 | 3 | `c2s imagegen apply <工作目錄> --part hair_back --image <產出的圖>` | 本機對位、配色，只把產圖放進要補的地方。接著走 `c2s prepare --replace` 的發布關卡 |
 
-用 Skill 時一律產圖：所有角色的道具與後方頭髮，本機補不好、或純度檢查找到混進別的部件（`foreign`）或補超出範圍（`overfill`）時，Agent 照上面三步做，每個部件最多 3 次。手臂、身體、頭、腿、裙子不產圖，照常列人工補畫。
+用 Skill 時一律產圖：Agent 對 `plan` 列出的每個部件照上面三步做。每個部件最多 3 次，由程式計數，用完後 `prepare` 會拒絕。`prepare` 與 `apply` 取專案鎖，角色正被別的程式寫入時結束碼 4。手臂、身體、頭、腿、裙子不產圖，照常列人工補畫。
 
 ### 全部子指令
 
@@ -238,9 +246,9 @@ c2s run hero.png --resume --viewer              # 新角色：Idle 與 Happy，�
 | `review` | 記錄生成補圖的目視判定 |
 | `repair-log` | 自行修正的嘗試紀錄 |
 | `doctor` | 檢查 Python、套件、Codex、Spine 與 Skill 的安裝位置 |
-| `imagegen` | Codex 產圖補單一部件：`prepare`、`run`、`apply` |
+| `imagegen` | Codex 產圖補單一部件：`plan`、`prepare`、`run`、`apply` |
 
-結束碼：0 完成、1 失敗、2 還缺資料或要你決定、3 超出支援範圍、4 這個角色正被另一個程式寫入。結束碼 0 不等於品質合格，要看 `validation_report.json` 的每一項。
+結束碼：0 完成、1 失敗、2 還缺資料、要你決定或還沒有檢查結果、3 超出支援範圍、4 這個角色正被另一個程式寫入。結束碼 0 不等於品質合格，要看 `validation_report.json` 的每一項。
 
 ## 品質模式
 

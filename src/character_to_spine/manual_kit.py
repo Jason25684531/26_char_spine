@@ -8,7 +8,6 @@ manual/<部件>/（所有圖與原圖同座標，裁切框寫在 README.md）：
   best_candidate.png  量測最好的自動結果（可當底稿；沒有時不輸出）
   README.md           原因、試過的方法、放回指令
 """
-import shutil
 from pathlib import Path
 
 import cv2
@@ -18,6 +17,7 @@ from PIL import Image
 from . import save_image, write_if_changed
 
 PAD = 24
+KIT = ("source_crop.png", "visible.png", "repair_mask.png", "amodal_outline.png", "best_candidate.png", "README.md")
 
 
 def _best(odir, rec):
@@ -36,8 +36,11 @@ def write(wd, entries, canvas, odir, prov):
     keep = {e["name"] for e in entries if e["status"] == "needs_manual"}
     if root.is_dir():
         for d in root.iterdir():
-            if d.is_dir() and d.name not in keep:
-                shutil.rmtree(d)
+            if d.is_dir() and d.name not in keep:  # 美術可能把工作檔（PSD）存在這裡：只刪素材包自己的檔
+                for f in KIT:
+                    (d / f).unlink(missing_ok=True)
+                if not any(d.iterdir()):
+                    d.rmdir()
     if not keep:
         return {}
     src = np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))

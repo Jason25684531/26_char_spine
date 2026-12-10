@@ -1,16 +1,17 @@
-"""一次更新並核對三份 v1.5.2 交付物（PoC、Developer-Master、Interview-Final），讓它們全部來自同一個 commit 與同一次建置。
+"""一次更新並核對三份交付物（PoC、Developer-Master、Interview-Final），讓它們全部來自同一個 commit 與同一次建置。
+交付標籤與資料夾名稱取自 assemble.LABEL。
 
 在專案根目錄執行：
     .venv\\Scripts\\python.exe scripts\\release\\deliver.py --build <build_assistant.py 的輸出資料夾> --commit <commit> [--check]
 
-做法：先在 output/work/ 的暫存資料夾用既有的組裝函式重新組出三份交付物（assemble_v152.assemble 組 PoC 與
-Developer-Master，interview_final.build 組 Interview-Final），再和 output/v1.5.2/ 的現有交付物比對。
+做法：先在 output/work/ 的暫存資料夾用既有的組裝函式重新組出三份交付物（assemble.assemble 組 PoC 與
+Developer-Master，interview_final.build 組 Interview-Final），再和 output/<LABEL>/ 的現有交付物比對。
 - 建置輸出資料夾要有 Build-Manifest.json、Setup.exe、Portable.zip（build_assistant.py 的輸出）；Skill 取 commit 裡的
   skills/character-to-spine（與 build_skill.py 同一份）；Source 由 git archive 取得；角色、驗收證據、文件取專案現行檔案。
 - --check：只核對、不寫入交付物。列出版本標記（各處的 commit 與 Skill 版本）、SHA256SUMS.txt、三份交付物之間
   同一來源的檔案、與這次該交付內容的差異；有不一致就以 1 結束。
 - 不加 --check：組裝的前置檢查（建置 commit、回歸結果、gates.json、安全報告、發布包稽核）沒過就不寫入。
-  有程式正從交付資料夾執行時停下，不刪任何檔。被換掉的舊 APP 存到 output/work/delivery_prev_<舊 commit>/APP，
+  有程式正從交付資料夾執行、或現有交付資料夾裡有不在它 SHA256SUMS.txt 的檔案時停下並列出，不刪任何檔。被換掉的舊 APP 存到 output/work/delivery_prev_<舊 commit>/APP，
   已存在就不覆蓋。
 輸出一律 UTF-8，不依賴主控台編碼。
 """
@@ -28,18 +29,17 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import assemble_v151 as v151  # noqa: E402
-import assemble_v152 as v152  # noqa: E402
+import assemble as asm  # noqa: E402
 import interview_final  # noqa: E402
 
-ROOT = v151.ROOT
-OUT = v152.OUT
+ROOT = asm.ROOT
+OUT = asm.OUT
 WORK = ROOT / "output" / "work"
 CHARS = OUT / "characters"
-NAMES = (v152.POC_NAME, v152.DM_NAME, "Interview-Final")
+NAMES = (asm.POC_NAME, asm.DM_NAME, "Interview-Final")
 SUMS = "SHA256SUMS.txt"
 SKILL = "Skills/character-to-spine"
-# 兩份交付物裡來自同一來源、內容必須相同的位置（相對 output/v1.5.2）
+# 兩份交付物裡來自同一來源、內容必須相同的位置（相對 output/<LABEL>）
 PAIRS = ((f"{NAMES[0]}/{SKILL}", f"{NAMES[1]}/Build/skill/character-to-spine"),
          (f"{NAMES[0]}/CHANGELOG.md", f"{NAMES[1]}/Source/CHANGELOG.md"),
          (f"{NAMES[1]}/Interview-Presentation", f"{NAMES[2]}/Presentation"))
@@ -47,31 +47,45 @@ PAIRS = ((f"{NAMES[0]}/{SKILL}", f"{NAMES[1]}/Build/skill/character-to-spine"),
 
 def tree(d):
     d = Path(d)
-    return {p.relative_to(d).as_posix(): v151.sha256(p) for p in sorted(d.rglob("*")) if p.is_file()}
-
-
-def write_sums(d):
-    """SHA256SUMS.txt 涵蓋資料夾內所有檔案，不含它自己。"""
-    (Path(d) / SUMS).unlink(missing_ok=True)
-    v151.write_sums(Path(d))
+    return {p.relative_to(d).as_posix(): asm.sha256(p) for p in sorted(d.rglob("*")) if p.is_file()}
 
 
 def _cap(lines, n=8):
     return lines[:n] + ([f"……另 {len(lines) - n} 項"] if len(lines) > n else [])
 
 
-def sums_problems(d):
+def listed_sums(d):
+    """{相對路徑: 雜湊}：資料夾的 SHA256SUMS.txt 與使用者附加的 SHA256SUMS-extras.txt 列的檔案。"""
     listed = {}
-    for line in (Path(d) / SUMS).read_text(encoding="utf-8").splitlines() if (Path(d) / SUMS).is_file() else []:
-        h, rel = line.split(None, 1)
-        listed[rel.lstrip("*")] = h.lower()
+    for name in (SUMS, asm.EXTRAS_SUMS):
+        for line in (Path(d) / name).read_text(encoding="utf-8").splitlines() if (Path(d) / name).is_file() else []:
+            h, rel = line.split(None, 1)
+            listed[rel.lstrip("*")] = h.lower()
+    return listed
+
+
+def unknown_files(out):
+    """現有交付資料夾裡不在雜湊清單、也不在附加資料夾（out/PoC-extras）的檔案：組裝不會產生，是有人自己放的。"""
+    found = []
+    for n in NAMES:
+        d, extras = Path(out) / n, Path(out) / asm.EXTRAS.name
+        known = listed_sums(d)
+        for p in sorted(d.rglob("*")):
+            rel = p.relative_to(d).as_posix()
+            if p.is_file() and rel not in (SUMS, asm.EXTRAS_SUMS) and rel not in known and not (n == NAMES[0] and (extras / rel).is_file()):
+                found.append(f"{n}/{rel}")
+    return found
+
+
+def sums_problems(d):
+    listed = listed_sums(d)
     if not listed:
         return ["沒有 SHA256SUMS.txt"]
     actual = tree(d)
-    actual.pop(SUMS, None)
-    return ((["SHA256SUMS.txt 把自己列進清單"] if SUMS in listed else [])
+    actual.pop(SUMS, None), actual.pop(asm.EXTRAS_SUMS, None)
+    return ((["SHA256SUMS.txt 把自己列進清單"] if listed.keys() & {SUMS, asm.EXTRAS_SUMS} else [])
             + _cap([f"雜湊不符：{k}" for k in sorted(listed.keys() & actual.keys()) if listed[k] != actual[k]])
-            + _cap([f"清單有但檔案不存在：{k}" for k in sorted(listed.keys() - actual.keys() - {SUMS})])
+            + _cap([f"清單有但檔案不存在：{k}" for k in sorted(listed.keys() - actual.keys() - {SUMS, asm.EXTRAS_SUMS})])
             + _cap([f"沒列進清單：{k}" for k in sorted(actual.keys() - listed.keys())]))
 
 
@@ -112,8 +126,8 @@ def markers(out):
         "Developer-Master Build/Build-Manifest.json 的 commit": _json(dm / "Build" / "Build-Manifest.json", "commit"),
         "Developer-Master Source/COMMIT.txt 的 commit": _grep(dm / "Source" / "COMMIT.txt", r"(\w+)"),
         "Developer-Master Acceptance/gates.json 的 release_commit": _json(dm / "Acceptance" / "gates.json", "release_commit"),
-        "PoC APP 安裝檔 SHA-256": next((v151.sha256(p)[:16] for p in sorted((poc / "APP").glob("*Setup.exe"))), ""),
-        "Developer-Master Build 安裝檔 SHA-256": next((v151.sha256(p)[:16] for p in sorted((dm / "Build").glob("*Setup.exe"))), ""),
+        "PoC APP 安裝檔 SHA-256": next((asm.sha256(p)[:16] for p in sorted((poc / "APP").glob("*Setup.exe"))), ""),
+        "Developer-Master Build 安裝檔 SHA-256": next((asm.sha256(p)[:16] for p in sorted((dm / "Build").glob("*Setup.exe"))), ""),
         "PoC Skill 版本": _grep(poc / SKILL / "SKILL.md", version),
         "Developer-Master Build Skill 版本": _grep(dm / "Build" / "skill" / "character-to-spine" / "SKILL.md", version),
         "PoC CHANGELOG.md 最新一節": _grep(poc / "CHANGELOG.md", r"^## (.+)$"),
@@ -132,7 +146,7 @@ def check(out, commit, expected=None):
     if m["PoC APP 安裝檔 SHA-256"] != m["Developer-Master Build 安裝檔 SHA-256"]:
         problems.append("PoC 的 APP 安裝檔和 Developer-Master Build 的安裝檔不是同一個")
     for a, b in PAIRS:
-        digest = [tree(p) if p.is_dir() else v151.sha256(p) if p.is_file() else None for p in (out / a, out / b)]
+        digest = [tree(p) if p.is_dir() else asm.sha256(p) if p.is_file() else None for p in (out / a, out / b)]
         if None not in digest and digest[0] != digest[1]:
             problems.append(f"同一來源的檔案在兩份交付物裡不同：{a} ≠ {b}")
     for n in NAMES:
@@ -154,7 +168,7 @@ def running_from(folder):
 
 
 def _setup_sha(folder):
-    return next((v151.sha256(p) for p in sorted(Path(folder).glob("*Setup.exe"))), None)
+    return next((asm.sha256(p) for p in sorted(Path(folder).glob("*Setup.exe"))), None)
 
 
 def old_app_commit(out, staged, commit):
@@ -169,28 +183,31 @@ def old_app_commit(out, staged, commit):
 
 
 def install(staged, out, work, commit):
-    """把暫存的三份交付物換上；舊 APP 另存一次。有程式正從交付資料夾執行就停下，什麼都不動。"""
+    """把暫存的三份交付物換上；舊 APP 另存一次。有程式正從交付資料夾執行、或裡面有不在雜湊清單的檔案就停下，什麼都不動。"""
     staged, out, work = Path(staged), Path(out), Path(work)
     busy = [f"  pid {pid}：{exe}" for n in NAMES for pid, exe in running_from(out / n)]
     if busy:
         raise SystemExit("以下程式正從交付資料夾執行；沒有覆蓋或刪除任何檔案。請關閉後重跑：\n" + "\n".join(busy))
+    if unknown := unknown_files(out):
+        raise SystemExit("現有交付資料夾裡有不在 SHA256SUMS.txt 的檔案（組裝不會產生，可能是你自己放的）；沒有覆蓋或刪除任何檔案。"
+                         f"要附在 PoC 的請移到 output/{asm.LABEL}/{asm.EXTRAS.name}/，其他的移到別處後重跑：\n" + "\n".join(f"  {p}" for p in _cap(unknown, 30)))
     old = old_app_commit(out, staged, commit)
     work.mkdir(parents=True, exist_ok=True)
     aside = Path(tempfile.mkdtemp(dir=work, prefix="deliver_old_"))
     done = []  # 已完成的改名，出錯時倒著還原
     try:
         for src, dst in [(out / n, aside / n) for n in NAMES if (out / n).exists()] + [(staged / n, out / n) for n in NAMES]:
-            v152.rename(src, dst)
+            asm.rename(src, dst)
             done.append((src, dst))
     except OSError as e:
         for src, dst in reversed(done):
-            v152.rename(dst, src)
+            asm.rename(dst, src)
         aside.rmdir()
         raise SystemExit(f"換上新交付物時出錯，已全部還原：{e}") from e
     app, prev = aside / NAMES[0] / "APP", work / f"delivery_prev_{old}" / "APP"
     if app.is_dir() and old != commit[:7] and not prev.exists():
         prev.parent.mkdir(parents=True, exist_ok=True)
-        v152.rename(app, prev)
+        asm.rename(app, prev)
     shutil.rmtree(aside)
     return {"old_app": old, "old_app_saved_to": prev.relative_to(work).as_posix() if prev.is_dir() else None}
 
@@ -200,21 +217,21 @@ def _skill(commit, dst):
     tar = subprocess.run(["git", "-C", str(ROOT), "archive", commit, "skills/character-to-spine"], capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
         t.extractall(dst / "_archive", filter="data")
-    v152.rename(dst / "_archive" / "skills" / "character-to-spine", dst / "character-to-spine")
+    asm.rename(dst / "_archive" / "skills" / "character-to-spine", dst / "character-to-spine")
     shutil.rmtree(dst / "_archive")
 
 
 def stage(commit, build, dst):
-    """用既有組裝函式把三份交付物組到 dst；回傳 assemble_v152 的摘要（含前置檢查問題）。"""
+    """用既有組裝函式把三份交付物組到 dst；回傳 assemble 的摘要（含前置檢查問題）。"""
     b = Path(dst) / "build"
     shutil.copytree(build, b)
     _skill(commit, b / "skill")
-    v152.OUT = Path(dst)  # assemble 從 OUT/build 讀建置、寫到 OUT/<交付>；角色、驗收、文件仍取專案現行檔案
+    asm.OUT = Path(dst)  # assemble 從 OUT/build 讀建置、寫到 OUT/<交付>；角色、驗收、文件仍取專案現行檔案
     try:
-        summary = v152.assemble(commit, CHARS)
-        interview_final.build(CHARS, ROOT / "Ref_pic" / "面試作業", v152.DOCS, Path(dst) / NAMES[2], v152.ACC / "viewer")
+        summary = asm.assemble(commit, CHARS)
+        interview_final.build(CHARS, ROOT / "Ref_pic" / "面試作業", asm.DOCS, Path(dst) / NAMES[2], asm.ACC / "viewer")
     finally:
-        v152.OUT = OUT
+        asm.OUT = OUT
     shutil.rmtree(b)
     return summary
 

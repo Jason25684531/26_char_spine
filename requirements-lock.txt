@@ -1,7 +1,6 @@
 # 2026-11-23 開發與驗證所用的版本（Windows 11、Python 3.11.9）。重建結果逐位元組相同的前提是相同版本、同一路徑。
 # 安裝：.venv\Scripts\python.exe -m pip install -r requirements-lock.txt ; .venv\Scripts\python.exe -m pip install -e . --no-deps
 colorama==0.4.6
-defusedxml==0.7.1
 iniconfig==2.3.1
 numpy==2.4.6
 opencv-python==5.1.0.95

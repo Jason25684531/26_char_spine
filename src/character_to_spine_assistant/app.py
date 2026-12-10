@@ -28,7 +28,7 @@ IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
 CANCELLABLE = {"animate", "part", "prompt", "agent-generate", "generate", "reanalyze"}
 CANCEL_TIP = "目前的步驟做完就停下，專案回到操作前，Viewer 保留上一版。"
 KIND_TEXT = {"viewer": "開啟 Skeleton Viewer", "check": "品質檢查", "restore": "版本還原", "export": "匯出角色資產",
-             "part": "局部補圖", "animate": "套用參數並同步", "generate": "一鍵生成", "agent-generate": "AI 分析並生成",
+             "part": "重新補圖", "animate": "套用參數並同步", "generate": "一鍵生成", "agent-generate": "AI 分析並生成",
              "reanalyze": "重新解析", "prompt": "需求轉參數", "install": "下載並安裝"}
 # 進度區給美術看的階段名稱（service 的 progress stage → 白話）；工作種類的名稱用於還沒有階段回報時
 STAGE_PLAIN = {"analyze": "正在分析角色", "agent": "正在分析角色", "prepare": "正在處理部件", "rig": "正在更新動畫",
@@ -41,15 +41,6 @@ PARAM_STATE = {"pending": ("尚未套用", "#ffb74d"), "processing": ("處理中
                "failed": ("失敗", "#ff8a80"), "cancelled": ("已取消", "#9a9a9a")}
 MESH_DEFAULTS = {"enabled": False, "target": 2000, "mode": "adaptive", "per_part": {}}  # mesh.configure 的參數與預設
 REPAIR_SOURCES = {"local": "本機", "manual": "人工替換"}
-# 還沒做好的功能：一律停用（灰色），滑鼠移上去說明預計做什麼。Qt 停用的控制項仍會顯示提示；
-# 依狀態開關按鈕的程式不碰這些控制項，只在建好畫面時鎖一次。
-LOCKED = {
-    "btnPart": "尚未開放。預計功能：選一個部件，交給 Codex 產圖補上被遮住的地方，本機對位後換上。",
-    "btnRepair": "尚未開放。預計功能：只重新補這個部件被遮住的地方，其他部件不變。",
-    "btnRestore": "尚未開放。預計功能：Viewer、動畫參數與網格回到上一個發佈版本。",
-    "btnMeshRestore": "尚未開放。預計功能：網格設定回到上一個發佈版本。",
-    "comboSource": "尚未開放。預計功能：選「人工替換」，用自己修好的 PNG 取代部件，看過前後比較再套用。",
-}
 MODEL_DEFAULT = "預設（由該 AI 決定）"  # AI 設定的模型清單第一項：不指定模型（空字串）
 LAYOUT_VERSION = 1  # 分隔條的組成改變時遞增：舊的位置不再套用，改用預設版面
 STATUS_TEXT = {"ok": "成功", "PASS": "成功", "unchanged": "成功（沒有變更）", "FAIL": "失敗", "BLOCKED": "無法執行",
@@ -559,10 +550,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.splitRoot.setStretchFactor(0, 1)  # 視窗變大時多的高度給上方工作區
         root.addWidget(self.splitRoot, 1)
         self.splits = (self.splitRoot, split, self.splitLeft)
-        for name, tip in LOCKED.items():
-            w = self.findChild(QtWidgets.QWidget, name)
-            w.setEnabled(False)
-            w.setToolTip(tip)
         self.statusBar().showMessage("拖入 PNG／JPG 角色圖片或專案資料夾即可開始")
 
     def _build_top(self):
@@ -753,6 +740,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnResplit = QtWidgets.QPushButton("重新拆圖", objectName="btnResplit")
         self.btnResplit.setToolTip("從原圖重新切出這個部件；其他部件不變")
         self.btnRepair = QtWidgets.QPushButton("重新補圖", objectName="btnRepair")
+        self.btnRepair.setToolTip("依「補圖來源」重新補這個部件被遮住的地方；其他部件不變")
         self.btnResplit.clicked.connect(self.resplit_part)
         self.btnRepair.clicked.connect(self.repair_part)
         row.addWidget(self.btnResplit)
@@ -787,7 +775,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnApplyCandidate.setToolTip("用選取的候選取代這個部件並同步 Viewer；待優化的候選不能套用")
         self.btnApplyCandidate.clicked.connect(self.apply_candidate)
         lay.addWidget(self.btnApplyCandidate)
-        lay.addWidget(_label("目前只列出自動補圖試過的來源；補圖與替換功能尚未開放。", "hint", wrap=True))
+        lay.addWidget(_label("套用後要回到前一版，按下方「版本還原」。", "hint", wrap=True))
         return panel
 
     def _build_params(self):
@@ -952,6 +940,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnMeshRegen.setToolTip("用目前的設定重新產生網格並同步 Viewer（尚未套用的動畫參數一起套用）")
         self.btnMeshRegen.clicked.connect(self.regen_mesh)
         self.btnMeshRestore = QtWidgets.QPushButton("還原上一版網格", objectName="btnMeshRestore")
+        self.btnMeshRestore.setToolTip("網格與參數回到上一個發佈版本（同下方「版本還原」）")
+        self.btnMeshRestore.clicked.connect(lambda: self.btnRestore.click())  # 版本還原按鈕在後面才建立
         row.addWidget(self.btnMeshRegen)
         row.addWidget(self.btnMeshRestore)
         row.addStretch(1)
@@ -966,13 +956,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnViewer = QtWidgets.QPushButton("開啟 Viewer", objectName="btnViewer")
         self.btnReanalyze = QtWidgets.QPushButton("重新解析", objectName="btnReanalyze")
         self.btnReanalyze.setToolTip("重新請 AI 分析這張圖的部件並重新生成（不使用上次的分析結果）")
-        self.btnPart = QtWidgets.QPushButton("局部補圖", objectName="btnPart")
         self.btnCheck = QtWidgets.QPushButton("品質檢查", objectName="btnCheck")
         self.btnRestore = QtWidgets.QPushButton("版本還原", objectName="btnRestore")
+        self.btnRestore.setToolTip("Viewer、動畫參數與網格回到上一個發佈版本")
         self.btnExport = QtWidgets.QPushButton("匯出角色資產", objectName="btnExport")
         self.btnExport.setToolTip("Spine 3.8.99 JSON、Atlas、貼圖頁、分層 PNG 與驗證報告")
-        self.action_buttons = (self.btnViewer, self.btnCheck, self.btnExport)  # 局部補圖、版本還原見 LOCKED
-        for i, b in enumerate((self.btnViewer, self.btnPart, self.btnCheck, self.btnRestore, self.btnExport, self.btnReanalyze)):
+        self.action_buttons = (self.btnViewer, self.btnCheck, self.btnRestore, self.btnExport)
+        for i, b in enumerate((*self.action_buttons, self.btnReanalyze)):
             grid.addWidget(b, i // 3, i % 3)
         lay.addLayout(grid)
         self.btnGenerate = QtWidgets.QPushButton("一鍵生成角色", objectName="btnGenerate")
@@ -985,7 +975,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnRestore.clicked.connect(lambda: self._start("restore", lambda p, c: service.restore(self.workdir),
                                                             after=lambda r: self._reload()))
         self.btnExport.clicked.connect(self.export)
-        self.btnPart.clicked.connect(self.replace_part)
         return panel
 
     def _build_status(self):
@@ -1431,7 +1420,7 @@ class MainWindow(QtWidgets.QMainWindow):
                            (self.spinMeshTarget, usable, why), (self.comboMeshMode, usable, why),
                            (self.checkMeshLines, usable, why), (self.checkMeshPart, not part_why, part_why),
                            (self.spinMeshDensity, not part_why, part_why), (self.btnMeshRegen, usable and idle, why),
-                           *((b, usable, why) for b in presets)):
+                           (self.btnMeshRestore, usable and idle, why), *((b, usable, why) for b in presets)):
             w.setEnabled(ok)
             base = w.property("baseTip")  # 停用原因蓋掉提示；重新可用時要放回原本的說明
             if base is None:
@@ -1499,7 +1488,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btnReanalyze.setToolTip("重新請 AI 分析這張圖的部件並重新生成（不使用上次的分析結果）" if available else
                                      "目前沒有可用的 AI：到「AI 設定」檢查")
         part = has and self._selected_part() is not None
-        self.btnResplit.setEnabled(part and not busy)
+        for b in (self.btnResplit, self.btnRepair):
+            b.setEnabled(part and not busy)
         c = self._candidate()
         self.btnApplyCandidate.setEnabled(bool(part and not busy and c and c["ok"] and c.get("png")))
         self._update_param_buttons()
@@ -1549,8 +1539,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self.workdir:
             return
         wd = Path(self.workdir)
-        done = [s for s in service.STAGES
-                if (wd / service.OUTPUTS[s]).exists() and (wd / service.OUTPUTS[s]).stat().st_mtime >= self._t0 - 1]
+        done = [s for s in service.STAGES if (p := service.stage_output(wd, s)) and p.stat().st_mtime >= self._t0 - 1]
         current = next((s for s in service.STAGES if s not in done), None)
         for key in self.stage_marks.keys() & set(done):
             self._mark_stage(key, True)
@@ -1744,16 +1733,6 @@ class MainWindow(QtWidgets.QMainWindow):
         if _ok(result) and path and self._ask("匯出完成", f"角色資產已匯出到：\n{path}{note}", "開啟資料夾", "關閉"):
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
 
-    def replace_part(self):
-        item = self.listParts.currentItem()
-        if item is None:
-            self.statusBar().showMessage("請先在左側部件清單選一個部件", 10000)
-            return
-        part = item.text()
-        png, _ = QtWidgets.QFileDialog.getOpenFileName(self, f"選擇取代「{service.part_label(part)}」的 PNG", "", "PNG (*.png)")
-        if png:
-            self._part_work(service.replace_part, part, png=png)
-
     def _part_changed(self):
         """部件改過：預覽、問題標記（核心改圖層時會清掉舊的品質報告）與前後比較跟著更新。"""
         if self.workdir:
@@ -1779,7 +1758,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._part_changed()
         affected = [a.get("name", "") if isinstance(a, dict) else str(a) for a in result.get("affected") or []]
         bare = status == "BLOCKED" and found and all(d.get("kind") == "uncovered" for d in found)
-        if (status not in OK | {"warning"} and not bare) or not affected:  # 不擴大會露出空白，正是要問的時候
+        if (status not in OK | {"warning"} and not bare) or not affected or status == "unchanged":  # 不擴大會露出空白，正是要問的時候
             return
         names, label = "、".join(service.part_label(a) for a in affected), service.part_label(part)
         text = (f"「{label}」沒有套用，Viewer 與部件維持上一版：只更新它會讓旁邊的 {names} 露出空白。\n\n要連同相鄰部件一起再做一次嗎？"
@@ -1841,7 +1820,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _update_repair_note(self):
         """品質模式與補圖來源各自獨立。"""
         manual = self.comboSource.currentData() == "manual"
-        self.labelRepairNote.setText("人工替換：修好的 PNG 會先成為候選，確認後再套用。" if manual else "")
+        self.labelRepairNote.setText("人工替換：按「重新補圖」選修好的 PNG，它會先成為候選，確認後再套用。" if manual else "")
         self.labelRepairNote.setVisible(manual)  # 沒有說明時不佔一行空白
 
     def _show_part_info(self):
@@ -1853,7 +1832,7 @@ class MainWindow(QtWidgets.QMainWindow):
             issue = "先在左側部件清單選一個部件"
         elif found:
             issue = ("\n".join(f"・{service.explain_defect(d)}" for d in found) + "\n預覽中的紅框是待優化的位置。"
-                     "\n建議：按「重新拆圖」再做一次；仍不理想時，記下這個部件交給美術補畫。")
+                     "\n建議：按「重新補圖」或「重新拆圖」再做一次；仍不理想時，補圖來源選「人工替換」換上修好的 PNG。")
         else:
             issue = "上次品質檢查沒有發現這個部件的問題。" if self.defects or self._checked else "還沒有這個部件的品質檢查結果，按「品質檢查」。"
         self.labelPartIssue.setText(issue)
@@ -1885,9 +1864,9 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.previewBefore.set_image(_qimage(img), "沒有圖層")
             self.previewAfter.set_image(c.get("png") if c else None, "這個候選沒有圖檔" if c else "選一個候選")
-            empty = "這個部件沒有自動補圖的紀錄。" if part and not self.listCandidates.count() else ""
+            empty = "這個部件還沒有候選：補圖來源選「人工替換」後按「重新補圖」加入。" if part and not self.listCandidates.count() else ""
             self.labelCandidate.setText(empty if c is None else
-                                        f"待優化：{c['reason']}（不能套用）" if not c["ok"] else
+                                        f"待優化：{c['reason']}（不能套用；換一張或重新補圖）" if not c["ok"] else
                                         "可以套用" if c.get("png") else "自動補圖的紀錄，沒有可以套用的圖檔")
         self._update_enabled()
 
@@ -2069,7 +2048,7 @@ SELFTEST_DESKTOP = "c2s_selftest"  # 自動化（win.automated）開的 Viewer �
 
 
 def selftest(win, workdir, out):
-    """驗收用：走 UI 的同一條路徑（按鈕、滑桿、工作佇列）開啟專案→開 Viewer→Happy 幅度 130%→確認尚未開放的按鈕已鎖住→匯出，逐步寫 JSON。"""
+    """驗收用：走 UI 的同一條路徑（按鈕、滑桿、工作佇列）開啟專案→開 Viewer→Happy 幅度 130%→還原→匯出，逐步寫 JSON。"""
     app = QtWidgets.QApplication.instance()
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -2139,11 +2118,13 @@ def selftest(win, workdir, out):
         return {"result": "PASS" if ok else "FAIL", "label": label, "energy": params["energy"], "viewer_pid": st["pid"],
                 "error": None if ok else win.labelError.text()}
 
-    def s_locked():
-        """版本還原等尚未開放：確認按鈕停用且有說明，不去按它。"""
-        bad = [n for n, tip in LOCKED.items() if win.findChild(QtWidgets.QWidget, n).isEnabled()
-               or win.findChild(QtWidgets.QWidget, n).toolTip() != tip]
-        return {"result": "FAIL" if bad else "PASS", "still_enabled_or_no_hint": bad}
+    def s_restore():
+        label = run(win.btnRestore.click)
+        st = service.viewer_status(workdir)
+        params = service.get_params(workdir)["happy"]
+        ok = label == "成功" and params["energy"] != 1.3 and st["pid"] == rec.get("viewer_pid")
+        return {"result": "PASS" if ok else "FAIL", "label": label, "energy_after": params["energy"],
+                "slider": win.sliders["energy"].value(), "viewer_pid": st["pid"]}
 
     def s_export():
         dest = out / "exported"
@@ -2162,7 +2143,7 @@ def selftest(win, workdir, out):
                 "files": len(files), "path": str(root)}
 
     for name, fn in (("開啟專案", s_open), ("開啟 Viewer", s_viewer), ("Happy 幅度 130%", s_energy),
-                     ("版本還原尚未開放", s_locked), ("匯出", s_export)):
+                     ("版本還原", s_restore), ("匯出", s_export)):
         step(name, fn)
     win.grab().save(str(out / "selftest.png"))
     st = service.viewer_status(workdir)
@@ -2184,7 +2165,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="character_to_spine_assistant")
     parser.add_argument("--open", dest="open_dir", help="啟動後開啟這個角色工作目錄")
     parser.add_argument("--screenshot", help="開啟後把整個視窗存成這張 PNG 並結束（驗收用）")
-    parser.add_argument("--selftest", help="驗收用：對這個工作目錄跑 開啟→Viewer→調幅度→確認鎖住的按鈕→匯出，結果寫到 --out 後結束")
+    parser.add_argument("--selftest", help="驗收用：對這個工作目錄跑 開啟→Viewer→調幅度→還原→匯出，結果寫到 --out 後結束")
     parser.add_argument("--out", help="--selftest 的結果資料夾")
     args = parser.parse_args(argv)
     QtGui.QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)

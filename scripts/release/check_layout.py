@@ -8,10 +8,12 @@ import sys
 from pathlib import Path
 
 PURPOSES = {"acceptance", "experiment", "review", "deliverable", "src"}
-OUTPUT_TOP = {"_archive", "test_runs"}
-VERSION = re.compile(r"^v\d+\.\d+\.\d+$")
+DELIVERY = {"build", "characters", "PoC-extras", "Interview-Final"}  # 交付組裝（assemble.py）放在 output/<交付標籤>/ 的項目
+OUTPUT_TOP = {"_archive", "test_runs", "work"}
+VERSION = re.compile(r"^v\d+\.\d+\.\d+(_v\d+)?$")
 # 現行文件：裡面寫到的專案內路徑必須存在。歷史驗收報告與交接文件描述的是當時的狀態，不檢查
-CURRENT_DOCS = ("README.md", "docs/USAGE.md", "docs/ARCHITECTURE.md", "docs/CONVENTIONS.md")
+CURRENT_DOCS = ("README.md", "docs/ARCHITECTURE.md", "docs/ARCHITECTURE_INTERNAL.md", "docs/USER_GUIDE.md", "docs/USAGE.md",
+                "docs/CONVENTIONS.md", "docs/ROADMAP.md")
 PATH = re.compile(r"(?<![\w/\.-])((?:scripts|src|skills|tests)/[\w./-]*\w)")
 
 
@@ -57,7 +59,7 @@ def stray_output(root):
             out.append(f"output/{top.name}")
             continue
         out += [f"output/{top.name}/{sub.name}" for sub in sorted(p for p in top.iterdir() if p.is_dir())
-                if sub.name not in PURPOSES]
+                if sub.name not in PURPOSES | DELIVERY and not sub.name.startswith("Character-to-Spine-")]
     return out
 
 

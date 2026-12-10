@@ -1,7 +1,10 @@
 """c2s run --resume：中斷後只做還沒完成或輸入變了的階段，結果與一次跑完相同。"""
 import json
+import shutil
 
+import numpy as np
 import pytest
+from PIL import Image
 
 from character_to_spine import load_json, pipeline
 
@@ -101,6 +104,46 @@ def test_resume_reruns_everything_when_the_code_changed(synth, tmp_path, monkeyp
     calls = count_calls(monkeypatch, ["analyze", "prepare"])
     pipeline.run(img, "happy", workdir=wd, resume=True)
     assert calls == {"analyze": 1, "prepare": 1}
+
+
+def _layer_hashes(wd):
+    return {f.name: f.read_bytes() for f in sorted((wd / "layers").rglob("*.png"))}
+
+
+@pytest.mark.parametrize("again", ["high", "standard"])
+def test_finished_high_project_resumes_without_rewriting(synth, tmp_path, monkeypatch, again):
+    """做完的 High 專案再 --resume（帶或不帶 --quality high）：全部跳過，圖層不變，也不被降成 Standard。"""
+    img = synth("synth_a")[0]
+    wd = tmp_path / "w"
+    pipeline.run(img, "happy", workdir=wd, resume=True, quality="high")
+    before = _layer_hashes(wd)
+    calls = count_calls(monkeypatch, ["prepare", "expose"])
+    result = pipeline.run(img, "happy", workdir=wd, resume=True, quality=again, guard=True)
+    assert calls == {"prepare": 0, "expose": 0}
+    assert sorted(result["skipped"]) == sorted(n for n, _ in pipeline.STAGES)
+    assert _layer_hashes(wd) == before
+    assert load_json(wd / "metadata.json")["quality"] == "high"
+
+
+def test_resume_sees_repairs_in_the_overrides_next_to_parts_elsewhere(synth, tmp_path, monkeypatch):
+    """--parts 在別的資料夾：人工修補圖放在那裡的 <圖名>.overrides/（流程實際讀的位置），--resume 要重做拆圖並用上它。"""
+    img = synth("synth_a")[0]
+    parts = tmp_path / "p" / f"{img.stem}.parts.json"
+    parts.parent.mkdir()
+    parts.write_bytes(img.with_suffix(".parts.json").read_bytes())
+    shutil.copytree(img.with_name(f"{img.stem}_masks"), parts.with_name(f"{img.stem}_masks"))  # 部件遮罩以 parts.json 所在處為準
+    wd = tmp_path / "w"
+    pipeline.run(img, "happy", workdir=wd, parts=parts, resume=True)
+    e = next(e for e in load_json(wd / "metadata.json")["parts"] if "file" in e and e.get("role") not in ("ground", "effect"))
+    layer = np.array(Image.open(wd / e["file"]).convert("RGBA"))
+    layer[layer[..., 3] > 0, :3] = (255, 0, 255)
+    (tmp_path / "p" / f"{img.stem}.overrides").mkdir()
+    Image.fromarray(layer).save(tmp_path / "p" / f"{img.stem}.overrides" / f"{e['name']}.png")
+    calls = count_calls(monkeypatch, ["prepare"])
+    pipeline.run(img, "happy", workdir=wd, parts=parts, resume=True)
+    assert calls == {"prepare": 1}
+    after = np.array(Image.open(wd / e["file"]).convert("RGBA"))
+    assert (after[after[..., 3] > 0, :3] == (255, 0, 255)).all(-1).any()
 
 
 def test_code_fingerprint_covers_compiled_modules(tmp_path):

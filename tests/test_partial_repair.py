@@ -310,7 +310,7 @@ def test_successful_replace_updates_the_overrides_beside_the_source(workcopy, mo
     im.save(tmp_path / "second.png")
     assert cli.main(["prepare", "-w", str(wd), "--replace", f"arm_l={tmp_path / 'second.png'}"]) == 0
     assert _sha(odir / "arm_l.png") == _sha(tmp_path / "second.png")
-    assert _sha(odir / "arm_l.png.bak") == _sha(tmp_path / "first.png")  # 上一張人工修補圖留作備份
+    assert [_sha(p) for p in odir.glob("arm_l.*.png.bak")] == [_sha(tmp_path / "first.png")]  # 上一張人工修補圖留作備份
 
 
 def test_replace_that_fails_midway_before_any_exposure_leaves_the_overrides_untouched(workcopy, monkeypatch, tmp_path, capsys):

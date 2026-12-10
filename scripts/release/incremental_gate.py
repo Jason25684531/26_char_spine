@@ -2,15 +2,18 @@
 
     python scripts/release/incremental_gate.py --chars "01_magician,人物 拷贝" [--work <資料夾>] [--out <json>]
 
-每個角色做兩份副本（perf.make_copy：output/v1.5.0/acceptance 不會被寫到），對兩份做同樣的修改：
+每個角色先在一份副本（perf.make_copy：output/v1.5.2/characters 不會被寫到）上完整生成一次（pipeline.run 會寫增量紀錄），
+再把生成完的工作目錄複製成第二份，對兩份做同樣的修改：
 inc 走 service.apply_params（增量），full 走 service.apply_params(no_cache=True)（每個階段都重做、露出範圍不讀快取）。
-每一步之後比對 spine/（JSON、Atlas、貼圖頁、images/）、layers/、masks/、repair_masks/ 與 metadata.json 的位元組。
+第一步不做修改：驗證生成時寫的紀錄所代表的狀態等於完整重做的結果。
+每一步之後比對 spine/（JSON、Atlas、貼圖頁、images/）、layers/、masks/、repair_masks/ 的位元組，以及 metadata.json 的內容（鍵的順序不計）。
 不開 Skeleton Viewer：同步走「發佈到資料夾、沒有開著的 Viewer」路徑。需要 C2S_PERF_ROOT 指向有 output/ 的主檢出。
 """
 import argparse
 import hashlib
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -27,7 +30,10 @@ def digest(wd):
         p = wd / rel
         for f in sorted(p.rglob("*")) if p.is_dir() else [p]:
             if f.is_file():
-                out[f.relative_to(wd).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
+                raw = f.read_bytes()
+                if rel == "metadata.json":  # 狀態檔比內容：沿用與重做寫入部件欄位的順序不同，值相同
+                    raw = json.dumps(json.loads(raw), sort_keys=True, ensure_ascii=False).encode("utf-8")
+                out[f.relative_to(wd).as_posix()] = hashlib.sha256(raw).hexdigest()
     return out
 
 
@@ -51,15 +57,23 @@ def main():
     ap.add_argument("--out", type=Path, default=None)
     a = ap.parse_args()
     os.environ.setdefault("C2S_ASSISTANT_CONFIG", str(a.work / "assistant.json"))
+    from character_to_spine import load_json, pipeline, save_json
     from character_to_spine_assistant import service as svc
     doc = {"src": str(Path(svc.__file__).resolve().parents[1]), "characters": {}}
     out = a.out or a.work / "incremental_gate.json"
     for name in [c for c in a.chars.split(",") if c]:
         wds = {}
-        for side in ("inc", "full"):
-            _, wds[side] = perf.make_copy(name, a.work / side / name, a.work / side / "_src" / name)
+        image, wds["inc"] = perf.make_copy(name, a.work / "inc" / name, a.work / "inc" / "_src" / name, sidecar_from_workdir=True)
+        wds["full"] = a.work / "full" / name
+        r = pipeline.run(image, ",".join(load_json(wds["inc"] / "animations.json")), workdir=wds["inc"], viewer=False,
+                         engine=load_json(wds["inc"] / "metadata.json").get("engine", "auto"))
+        print(f"[{name}] 生成：{r['status']}", flush=True)
+        shutil.rmtree(wds["full"], ignore_errors=True)
+        shutil.copytree(wds["inc"], wds["full"])
+        for f in wds["full"].glob("*.json"):  # 工作目錄路徑改指向複本自己
+            save_json(f, perf._rewrite(load_json(f), [(str(wds["inc"]), str(wds["full"]))]))
         cur = svc.get_params(wds["inc"])["happy"]
-        steps = [("首次套用（沒有紀錄）", {}), ("沒有改變", {}), ("只改速度", {"speed": cur["speed"] + 0.3}),
+        steps = [("生成後首次套用（沿用生成時的紀錄）", {}), ("沒有改變", {}), ("只改速度", {"speed": cur["speed"] + 0.3}),
                  ("一段動畫幅度加大", {"energy": cur["energy"] + 0.4}), ("幅度調回", {"energy": cur["energy"]}),
                  ("四個參數一起", {"energy": cur["energy"] + 0.2, "hair": cur["hair"] + 0.3, "body": cur["body"] - 0.2,
                                   "speed": cur["speed"] - 0.2}),

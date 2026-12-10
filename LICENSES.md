@@ -1,4 +1,4 @@
-# Character-to-Spine v1.5.1 第三方元件授權
+# Character-to-Spine 第三方元件授權（v1.5.2_v2）
 
 本文件隨 Assistant 安裝在 `<安裝資料夾>\licenses\LICENSES.md`，也放在發佈資料夾的根目錄。
 

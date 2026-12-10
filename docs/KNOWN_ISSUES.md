@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | K-01 | 只有 Spine 試用版，CLI 沒有匯入參數也不能存檔 | BLOCKED | 無法產生 `.spine`、無法往返驗證與 Editor 可編輯性驗證 | 使用者取得完整版授權後，設定 `SPINE_EXE` 指向 `Spine.com` 並重跑 `c2s export` |
 | K-90 | Spine Editor 的 `.spine` 匯入、儲存、編輯驗收（v1.5.0） | BLOCKED | 只有試用版；官方播放改由 Skeleton Viewer 3.8.99 驗收，不列為正式版必要門檻 | 取得完整版授權後重跑 `c2s spine import` |
-| K-91 | Spine 4.3 JSON 輸出不再維護（v1.5.0） | 設計決定 | `--spine-version` 只接受 3.8.x，傳入 4.x 會被拒絕 | 需要 4.3 時使用 v1.4.1 |
+| K-91 | Spine 4.3 JSON 輸出不再維護（v1.5.0） | 設計決定 | 輸出固定是 3.8.99；`--spine-version` 選項已移除 | 需要 4.3 時使用 v1.4.1 |
 | K-92 | Skeleton Viewer 與 Java 不隨發佈包散布 | 授權限制 | 需要網路由 `install.ps1 -Viewer` 從官方下載；沒裝時 Viewer 步驟 BLOCKED，其餘輸出照常 | 執行 `install.ps1 -Viewer`，或 `-ViewerJar <路徑>` |
 | K-02 | 使用者把 `.claude/*`、`.codex/*` 加入 `.gitignore`（同時移除了先前加入的 `openspec`） | 已接受 | Skill 只有 `skills/character-to-spine/` 這份正本進版控；clone 後需要自行複製到 `.claude/skills/`、`.codex/skills/` | 見 README「安裝 Skill」 |
 | K-03 | Python Simulation Preview 只支援本專案輸出的功能（rotate／translate／scale、bezier） | 設計限制；**v1.2：改解真正的三次 bezier，任意 bezier 都正確** | 在 Spine 裡手動改成其他曲線後，預覽會不準 | 預覽只用於自我檢查，正式預覽以 Spine 為準 |
@@ -26,7 +26,7 @@
 | K-18 | 撥弦手的最大位移（5.1px）仍未達 13px 的目標 | NOT MET | 限制來源依序是：吉他後方的草稿（反事實實測：補好吉他後 9.5px、每秒 74px），其次是 9px 的接觸容許值（全部補好後 10.2px） | 依修補優先順序補畫吉他；全部補好後再試「容許位移改看道具內部空間」（H1，現在套用會先被草稿露出卡住） |
 | K-20 | 露出量以面積比例計算，沿邊緣的細縫與整塊露出算法相同 | 量測限制（子代理觀察） | 細縫為主的部件可能排得比看起來高 | 看三格對照圖的第三格判斷 |
 | K-08 | 部件邊界由 Agent 目測多邊形，交界處（頭髮捲曲邊緣、蕾絲）不是像素級精準 | 設計限制；**v1.1：多邊形外側貼著部件的細邊自動併入最近部件（D-51）；v1.2.1：看得見的邊界以 GrabCut 貼齊影像邊緣，逐部件驗證、沒改善就還原（D-65）。被遮住的邊界仍是目測** | 動畫時交界可能出現細縫或多帶一點相鄰部件 | 需要精準時改用遮罩（`mask`），或人工修圖後 `--replace` |
-| K-21 | Skill session 不確定格式時，會主動在專案裡找別的角色的 `parts.json` 當範例（四次實測都發生，含讀到舊角色 `转场2.parts.json`） | 已在 SKILL.md 禁止；保留集實測驗證是否遵守 | 參考別的角色的拆法、座標與 pivot | 見 `docs/GENERALIZATION_TEST_REPORT.md` 的 Skill 實測一節 |
+| K-21 | Skill session 不確定格式時，會主動在專案裡找別的角色的 `parts.json` 當範例（四次實測都發生，含讀到舊角色 `转场2.parts.json`） | 已在 SKILL.md 禁止；保留集實測驗證是否遵守 | 參考別的角色的拆法、座標與 pivot | 見 v1.0 泛化測試報告的 Skill 實測一節（留在分支 `v1.5.2`） |
 | K-22 | 刪掉圖片旁的 `parts.json` 後重跑 `c2s analyze`，會默默沿用工作目錄裡上一次的正規化複本 | 未修正（設計上用來支援「只在工作目錄改」） | 以為重新分析，實際用的是舊答案 | 刪除 `output/<圖名>/` 後再分析 |
 | K-23 | `attach` 與 `absent` 由分析的 Agent 自己宣告；宣告 attach 的手臂不受 2% 動作量下限檢查，宣告 absent 的部件不建骨頭也就量不到 | 評估限制（獨立審查 S2） | 開發集 D 第二次分析把兩手都 attach 到相機，動作只剩 0.7% 而不被自動量測判失敗 | 保留集預登記 expected_absent／attached_arms；持物手臂的下限留給下一階段 |
 | K-29 | 自動檢查抓不到「坐姿角色只剩整體跳動」（手腳仍有 2%～5% 的小動作，不觸發 bounce_only）與「骨架父子顛倒」 | 未解決 | 保留集 H4、H2 的這兩個 BAD 只靠目視發現。H4 的 session 只提醒「跳起來對坐姿可能不自然」，沒有當成失敗；H2 的 session 完全沒提到 | 加入姿勢與階層的自動檢查，或讓 Skill 在回報前看驗收圖 |
@@ -91,7 +91,7 @@
 | **v1.0**：K-28 單手拿的道具讓手臂掛在道具下、骨架上下顛倒；持物的手被多餘的接觸約束縮小（K-19）。D-44 | `test_single_hand_holds_prop_as_child`、`test_prop_carries_hugging_arms`、`test_carried_arm_strums` |
 | **v1.0**：自我修正只會減半，三輪就縮到 ×0.125（過度縮小動作）。D-45 | `test_refine_does_not_over_reduce` |
 | **v1.0**：K-30 Skill 引用專案內的 `scripts/visual_report.py`。D-47 | `tests/test_visual_report.py`（報告由 `c2s run` 產生） |
-| **v1.0**：K-26 Skill 實測依賴本專案 `.venv`。改為打包安裝，c2s 由 Skill 自己的 `.venv` 提供。D-48 | 乾淨沙盒實測，見 `docs/SKILL_V1_REPORT.md` |
+| **v1.0**：K-26 Skill 實測依賴本專案 `.venv`。改為打包安裝，c2s 由 Skill 自己的 `.venv` 提供。D-48 | 乾淨沙盒實測，見 v1.0 Skill 報告（留在分支 `v1.5.2`） |
 | **v1.0**：影子圖層混入腳尖、靴子、裙襬，角色跳起時留在地上（E、C、N2）。三輪修正：RGB 中位數 → 連通區塊 → 納入透明度並把被腳擋住的影子平塗。D-49 | `test_ground_shadow_keeps_only_shadow_pixels`、`test_ground_shadow_behind_feet_stays_shadow` |
 
 ## v1.3.0 新增
@@ -109,7 +109,7 @@
 | K-61 | 目視判定 fail 後退回「較早一個數值通過」的補圖，那一個可能沒人看過（舊規則產生的候選） | 設計行為（驗證把未判定的補圖標 NOT_TESTED，不會當成通過） | 需要再看一輪 | — |
 | K-62 | 背景批次在 16 GB RAM 筆電上兩次被 Claude Code 因系統記憶體不足而終止（都在 See-through 載入模型時） | 環境限制 | 预中奖、02、03、04、06 未完成 v1.3.0 處理 | 關閉其他程式後重跑 `scripts/v130_batch.py`（可續跑），或以 `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1` 啟動 |
 | K-63 | 鏤空蕾絲的孔裡看得到後面的鞋子：那些是原圖可見像素，歸裙子圖層；裙子單獨移動時鞋子的碎片跟著裙子動 | 設計限制（不改原圖可見像素） | 人.png skirt 下擺 | 人工修圖 |
-| K-64 | 人物 拷贝 的 skirt 在 v1.3.1 新路徑下擺掛著一小塊腿（三個候選都一樣），v1.3.0 舊路徑同一部件目視通過 | 未解決（原因未查清） | 人物 拷贝 人工部件 v1.3.0 5 → v1.3.1 6 | 查該區塊的歸屬來源；必要時這張圖用 `C2S_OWNERSHIP=0` |
+| K-64 | 人物 拷贝 的 skirt 在 v1.3.1 新路徑下擺掛著一小塊腿（三個候選都一樣），v1.3.0 舊路徑同一部件目視通過 | 未解決（原因未查清）；v1.5.2_v2 已移除舊路徑，`C2S_OWNERSHIP=0` 不再有作用 | 人物 拷贝 人工部件 v1.3.0 5 → v1.3.1 6 | 查該區塊的歸屬來源；要對照舊路徑請用分支 `v1.5.2` |
 | K-65 | See-through 在 3D 角色的身體（上衣＋花朵）與被手遮住的吉他畫出原圖沒有的花紋或抹痕；換材質合成只能得到馬賽克 | 模型限制 | 人、人物 拷贝 的 body、guitar 需人工 | 人工補畫（`manual/<部件>/` 素材包） |
 | K-66 | 同角色參考圖對位在面試四張上全部對不上（姿勢差太大，對應點 0～10） | 素材限制 | 參考圖備援對這組圖沒有貢獻 | 提供同姿勢、不同遮擋的參考圖 |
 | K-68 | v1.3.1 對 K-53／K-59／K-60 的處理：K-53 分界改由像素歸屬決定（D-83），整合類殘留減少，但模型類（圖層畫了遮擋物）仍是主要瓶頸；K-59 左右改為成對部件共用圖層、依位置分（D-86），转场2 的腿仍不乾淨；K-60 確認為量測修正（`compare_notes.md`） | 部分解決 | 見 `docs/acceptance/v1.3.1/diagnosis.md` | — |

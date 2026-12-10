@@ -11,7 +11,9 @@ from .analyzer import analyze
 from .deliver import deliver
 from .animation_builder import build_animations
 from . import hq
+from . import incremental
 from .exposure import expose
+from .gen_repair import overrides_dir
 from .image_processor import finished, prepare
 from .preview import write_previews
 from .quality import BLOCKING, PURITY_KINDS, check, refine
@@ -99,9 +101,14 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
     state_path = wd / "run_state.json"
     saved = load_json(state_path) if state_path.exists() else {}
     state = saved if resume else {}
+    meta_path = wd / "metadata.json"
+    if resume and quality == "standard" and meta_path.is_file() and load_json(meta_path).get("quality") == "high":
+        quality = "high"  # CLI 的預設是 standard：續跑沒帶 --quality 的 High 專案沿用 High，不重畫成草稿
+    # High 的 expose 不留 expose/state.json（hq._publish 會刪），完成標記是 hq/report.json
+    outputs = {n: "hq/report.json" if n == "expose" and quality == "high" else out for n, out in STAGES}
     # 沒做完：run_state 只記到一半（中斷），或某個階段的輸出被刪了（c2s prepare 換圖或 High Quality 會清掉驗收報告與品質報告，
     # 等 --resume 接續）。沒有 run_state 但有成果（逐步指令做的專案）視為已完整
-    interrupted = bool(saved) and not all(n in saved and (wd / out).exists() for n, out in STAGES)
+    interrupted = bool(saved) and not all(n in saved and (wd / out).exists() for n, out in outputs.items())
     guarded = guard and has_results(wd)
     if guarded and not resume:
         why = ("；它上一次中斷了，要接續請加 --resume" if any(n not in saved for n, _ in STAGES) else
@@ -114,7 +121,7 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
         "analyze": lambda: [__version__, CODE_ID, preset, engine, *_files(image, parts or (sidecar if sidecar.exists() else wd / "parts.json"))],
         # 品質模式只有非 Standard 才進指紋：既有 Standard 專案續跑時不會重做
         "prepare": lambda: [*([quality] if quality != "standard" else []),
-                            *_files(wd / "parts.json", sidecar.with_name(image.stem + ".overrides"), wd / "overrides",
+                            *_files(wd / "parts.json", overrides_dir(wd, load_json(wd / "parts.json")), wd / "overrides",
                                     *[Path(r) / "masks" for r in references])],
         # refine 的指紋保留輸出版本（已固定 3.8.99）：既有專案續跑時不會因為拿掉 --spine-version 而重做
         "rig": lambda: [preset], "animate": lambda: [motion], "refine": lambda: [motion, DEFAULT_SPINE_VERSION, spine_exe or ""],
@@ -152,13 +159,17 @@ def run(image, motion="happy", workdir=None, parts=None, preset=None,
         stage("prepare", "metadata.json", lambda: prepare(wd, engine=engine, references=references))
         stage("rig", "rig.json", lambda: build_rig(wd, preset))
         stage("animate", "animations.json", lambda: build_animations(wd, motion))
-        stage("expose", "expose/state.json", lambda: _exposed(wd, quality, cache=not no_cache))  # Standard 只留露出圈；High 另重建完整部件
+        stage("expose", outputs["expose"], lambda: _exposed(wd, quality, cache=not no_cache))  # Standard 只留露出圈；High 另重建完整部件
         stage("refine", "quality/quality_report.json", lambda: refine(wd, motion, spine_exe, cache=not no_cache, quality=quality))  # 品質檢查與自我修正，結束時 export
         stage("validate", "validation_report.json", lambda: validate(wd))
         stage("preview", "preview", lambda: write_previews(wd))
         stage("report", "report/visual_check.png", lambda: str(report(wd)))  # 修補優先順序、三格對照、視覺驗收總覽
     except NeedsInput as e:
         return {"status": "needs_input", "workdir": str(wd), "stopped_after": list(steps), "message": str(e), "steps": steps}
+    if quality != "high":  # 增量紀錄：生成後第一次調參不重做補圖。High 不寫，因為增量更新的 expose 走 Standard
+        motions = incremental._motions(wd, None)
+        save_json(wd / incremental.RECORD, {**incremental._doc(wd), "stages": {
+            s: incremental._components(wd, s, motions) for s in incremental.STAGES}})
     if viewer:  # 不是階段：每次都要讓 Viewer 顯示最新結果，不跳過
         steps["viewer"] = _open_viewer(wd)
     # 圖層純度（foreign／overfill／review）在 refine 最後的唯讀檢查裡，validate 不看它：有缺陷時整體狀態是 FAIL（tasks 2.5）
@@ -194,13 +205,15 @@ def _refusal(wd, image, why):
 
 def backup(wd):
     """--regenerate 前把交易範圍內的檔案（與失敗還原同一個範圍）複製到 backups/<時間>/，回傳相對路徑。"""
-    from .workdir_snapshot import in_scope
+    from .workdir_snapshot import in_scope, outside_overrides
     wd = Path(wd)
     out = wd / "backups" / time.strftime("%Y%m%d-%H%M%S")
+    odir = outside_overrides(wd)
     for f in in_scope(wd):
-        if f.is_relative_to(wd):  # 圖片旁的 overrides/ 是輸入，重新生成不會改它
-            (out / f.relative_to(wd)).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(f, out / f.relative_to(wd))
+        # 圖片旁的 overrides 也會被重新生成改寫（撤回採用、provenance）：放進 _overrides/
+        rel = Path("_overrides") / f.relative_to(odir) if odir and f.is_relative_to(odir) else f.relative_to(wd)
+        (out / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, out / rel)
     return out.relative_to(wd).as_posix()
 
 

@@ -158,6 +158,48 @@ def test_single_part_redo_leaves_other_layers_untouched(scene):
     assert all(after[n] == before[n] for n in before if n != "body.png")
 
 
+def _finished(wd):
+    """做到已完成的專案（裁過露出圈），回傳 (其他部件的圖層雜湊, See-through 候選紀錄) 的讀取函式。"""
+    from character_to_spine.animation_builder import build_animations
+    from character_to_spine.exposure import expose
+    from character_to_spine.rig_builder import build_rig
+    prepare(wd)
+    build_rig(wd)
+    build_animations(wd, "happy")
+    expose(wd)
+    return lambda: ({p.name: p.read_bytes() for p in (wd / "layers").glob("*.png") if p.stem != "arm_l"},
+                    {n: r for n, r in load_json(wd / "metadata.json")["seethrough"]["parts"].items() if n != "arm_l"})
+
+
+def test_replace_on_a_finished_project_does_not_refuse_the_other_parts(scene, monkeypatch):
+    """spec partial-repair-isolation：替換一個部件時不重做其他部件的候選融合，它們的圖層與補圖來源紀錄不變。"""
+    from character_to_spine.image_processor import finished
+    _, wd = scene
+    others = _finished(wd)
+    before = others()
+    assert finished(wd) and "body" in before[1]
+    arm = _canvas(wd, "arm_l")
+    arm[..., :3] = np.where(arm[..., 3:] > 0, (10, 200, 10), arm[..., :3])
+    Image.fromarray(arm).save(wd / "manual_arm.png")
+    calls = []
+    real = gen_repair.fuse
+    monkeypatch.setattr(gen_repair, "fuse", lambda *a: calls.append(1) or real(*a))
+    prepare(wd, replace={"arm_l": wd / "manual_arm.png"})
+    assert calls == [] and others() == before
+    assert _status(wd)["arm_l"] == "replaced"
+
+
+def test_single_part_resplit_keeps_the_other_parts_candidate_records(scene):
+    """APP 的重新拆圖（only＋_only_these）：其他部件的 See-through 候選紀錄不能從 metadata 消失，否則露出圈補圖與純度檢查找不到候選。"""
+    from character_to_spine.image_processor import _only_these
+    _, wd = scene
+    others = _finished(wd)
+    before = others()
+    with _only_these(wd, {"arm_l"}):
+        prepare(wd, only="arm_l")
+    assert others()[1] == before[1]
+
+
 def test_engine_seethrough_without_result_is_an_error(tmp_path):
     img = make_custom(tmp_path, "g", SIZE, PARTS)
     wd = tmp_path / "w"
@@ -183,24 +225,6 @@ def test_review_follows_the_fused_layer_not_the_polygon(scene):
         assert body["status"] == "st_repaired" and body["review"]["verdict"] == "pass"
     else:
         assert body.get("review") is None
-
-
-def test_review_does_not_carry_over_when_the_part_range_changes(scene, monkeypatch):
-    """舊路徑（v1.3.0 的多邊形分界校正）：多邊形決定範圍，範圍變了、融合出不同的圖，先前的判定不沿用。"""
-    monkeypatch.setenv("C2S_OWNERSHIP", "0")
-    _, wd = scene
-    prepare(wd)
-    gen_repair.review(wd, "body", "pass", "條紋接得上，沒有吉他殘留", "test")
-    prepare(wd)
-    body = next(e for e in load_json(wd / "metadata.json")["parts"] if e["name"] == "body")
-    assert body["status"] == "st_repaired" and body["review"]["verdict"] == "pass"  # 範圍沒變：判定沿用
-    doc = load_json(wd / "parts.json")
-    b = next(p for p in doc["parts"] if p["name"] == "body")
-    b["polygon"] = rect(60, 60, 140, 150)  # 身體下緣大幅上移：部件範圍變了，融合出來的圖層不同
-    save_json(wd / "parts.json", doc)
-    prepare(wd)
-    body = next(e for e in load_json(wd / "metadata.json")["parts"] if e["name"] == "body")
-    assert body["status"] == "st_repaired" and body.get("review") is None
 
 
 def test_failed_local_attempts_never_make_a_part_worse_than_legacy(tmp_path):

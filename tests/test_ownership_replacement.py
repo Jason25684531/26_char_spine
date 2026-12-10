@@ -1,5 +1,5 @@
 """取代證明（tasks 3.4）：v1.3.0 的 reassign／owners／extend 每個回歸情境，改用 ownership.build 執行，結果相同或更好。
-情境與輸入照抄 tests/test_seethrough.py；舊函式的測試仍保留在那裡，兩條路徑各跑一次。"""
+情境與輸入取自 v1.3.0 的 tests/test_seethrough.py；舊函式與它們的測試已刪除，_scene 仍在那裡。"""
 import numpy as np
 
 from character_to_spine import ownership

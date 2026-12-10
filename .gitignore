@@ -1,5 +1,5 @@
 # Character-to-Spine AI
-# (舊版 .gitignore 是從其他專案複製來的，會忽略 openspec/ 與 docs/，已於 2026-11-23 改寫，見 docs/DECISIONS.md D-16)
+# docs/ 只追蹤根目錄的現行文件（*.md）與圖片資料夾；驗收證據、PDF 與大型產物不進版控（見 docs/DECISIONS.md D-96）
 
 # 產出物（可由 c2s 重新產生）
 output/
@@ -47,6 +47,7 @@ openspec/**/*.zip
 openspec/**/*.gif
 openspec/**/*.mp4
 docs/*
+!docs/*.md
 examples/*
 # README 用圖要進版控，否則 GitHub 上看不到
 !docs/img/

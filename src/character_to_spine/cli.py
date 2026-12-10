@@ -114,9 +114,9 @@ def _parser():
     s.add_argument("--max-seconds", type=float, default=600, help="allowed：同一個問題最多花幾秒（預設 600）")
 
     sub.add_parser("doctor", help="檢查 Python、套件、Codex、image_gen、Spine 與 Skill 安裝位置")
-    s = sub.add_parser("imagegen", help="用 Codex 內建 image_gen 補單一部件：prepare 建隔離資料夾、run 呼叫 codex、apply 本機對位後替換")
-    s.add_argument("action", choices=["prepare", "run", "apply"])
-    s.add_argument("target", help="prepare／apply：專案（工作目錄）；run：prepare 給的代號或隔離資料夾")
+    s = sub.add_parser("imagegen", help="用 Codex 內建 image_gen 補單一部件：plan 列出要產圖的部件、prepare 建隔離資料夾、run 呼叫 codex、apply 本機對位後替換")
+    s.add_argument("action", choices=["plan", "prepare", "run", "apply"])
+    s.add_argument("target", help="plan／prepare／apply：專案（工作目錄）；run：prepare 給的代號或隔離資料夾")
     s.add_argument("--part", help="prepare／apply：部件名稱")
     s.add_argument("--image", help="apply：產出的圖")
     s = cmd("spine", "Spine Editor 橋接：import 匯入成新版本專案、open 開啟最新專案、sync 熱更新單一部件圖片")
@@ -290,6 +290,8 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
     a = _parser().parse_args(argv)
+    if a.command == "prepare" and a.quality != "standard" and not a.replace:  # 只有局部替換讀 --quality：不默默跑成 Standard
+        _parser().error("prepare 的 --quality 只作用在 --replace 換上的部件；整個角色要 High Quality 請用 c2s run <圖片> --quality high")
     if a.command == "doctor":  # 不需要工作目錄；給人看的逐行結果
         checks = doctor()
         for c in checks:
@@ -350,18 +352,29 @@ def _imagegen(a):
     """prepare、run 不改專案圖層；apply 融合後走 prepare --replace 同一條替換與發布關卡。"""
     from . import imagegen
     try:
-        if a.action != "run" and not a.part or a.action == "apply" and not a.image:
+        if a.action in ("prepare", "apply") and not a.part or a.action == "apply" and not a.image:
             raise C2SError("prepare 需要 --part；apply 需要 --part 與 --image")
-        if a.action == "apply":
-            png, stats = imagegen.apply_fused(a.target, a.part, a.image)
-            print(json.dumps({"fuse": stats}, ensure_ascii=False), file=sys.stderr)
-            return main(["prepare", "-w", a.target, "--replace", f"{a.part}={png}"])
-        out = imagegen.prepare(a.target, a.part) if a.action == "prepare" else imagegen.run(a.target)
+        if a.action == "plan":
+            out = imagegen.plan(a.target)
+        elif a.action == "run":  # 不取鎖：只在隔離資料夾工作，而且可能跑幾分鐘
+            out = imagegen.run(a.target)
+        else:
+            with project_lock(a.target, f"c2s imagegen {a.action}"):  # 同一執行緒可重入：apply 內層的 prepare --replace 不會卡住
+                if a.action == "prepare":
+                    out = imagegen.prepare(a.target, a.part)
+                else:
+                    png, stats = imagegen.apply_fused(a.target, a.part, a.image)
+                    print(json.dumps({"fuse": stats}, ensure_ascii=False), file=sys.stderr)
+                    return main(["prepare", "-w", a.target, "--replace", f"{a.part}={png}"])
+    except ProjectBusy as e:
+        print(json.dumps({"status": "BLOCKED", "workdir": str(a.target), "message": str(e), "next": "等目前的工作完成後再執行"},
+                         ensure_ascii=False, indent=2))
+        return 4
     except C2SError as e:
         print(json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False, indent=2), file=sys.stderr)
         return 1
     print(json.dumps(out, ensure_ascii=False, indent=2))
-    return 0
+    return 2 if out["status"] == "NOT_TESTED" else 0
 
 
 def _write_log(wd, argv, body):

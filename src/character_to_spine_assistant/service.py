@@ -1,4 +1,5 @@
 """Assistant 服務層：UI 與核心之間唯一的一層（不含 Qt）。介面見 API.md。每個函式回傳 dict，不把例外丟給 UI。"""
+import filecmp
 import functools
 import hashlib
 import json
@@ -284,15 +285,25 @@ def new_project(image, out_root=None):
     image = Path(image)
     if not image.is_file():
         return {"status": "FAIL", "message": f"找不到圖片：{image}", "next": "選擇 PNG 或 JPG 角色圖"}
-    wd = Path(out_root or _output_root()).resolve() / image.stem
+    root = Path(out_root or _output_root()).resolve()
+    wd, n = root / image.stem, 2
+    # 同檔名的另一張圖（美術常用 hero.png）：舊資料夾是別的角色，改用 hero-2、hero-3…，不覆蓋它。
+    # 舊專案的原圖被搬走時認不出是哪張圖，也不沿用
+    while wd.is_dir() and any(wd.iterdir()) and not ((old := _image(wd)) and filecmp.cmp(old, image, shallow=False)):
+        wd, n = root / f"{image.stem}-{n}", n + 1
     wd.mkdir(parents=True, exist_ok=True)
     remember(wd, image.resolve())
     return {"status": "ok", "message": f"工作目錄：{wd}", "workdir": str(wd), "image": str(image.resolve())}
 
 
 def stages(workdir):
-    wd = Path(workdir)
-    return {s: (wd / OUTPUTS[s]).exists() for s in STAGES}
+    return {s: stage_output(workdir, s) is not None for s in STAGES}
+
+
+def stage_output(workdir, stage):
+    """階段的完成標記（不存在時 None）。High Quality 發佈時刪掉 expose/state.json，改認 hq/report.json。"""
+    names = (OUTPUTS[stage], "hq/report.json") if stage == "expose" else (OUTPUTS[stage],)
+    return next((Path(workdir) / n for n in names if (Path(workdir) / n).exists()), None)
 
 
 def can_run(workdir, stage):
@@ -646,7 +657,12 @@ def resplit_part(workdir, part, progress=None, cancelled=None, expand=False, qua
 def repair_part(workdir, part, progress=None, cancelled=None, expand=False, quality="standard"):
     """重新補圖（本機來源）：只重算這個部件的露出圈補圖，再匯出、同步。"""
     wd = Path(workdir)
-    return _part_job(wd, part, [], f"已重新補圖 {part}", progress, cancelled, expand, quality)
+    layer = wd / "layers" / f"{part}.png"
+    before = layer.read_bytes() if layer.is_file() else None
+    r = _part_job(wd, part, [], f"已重新補圖 {part}", progress, cancelled, expand, quality)
+    if r["status"] == "ok" and before is not None and layer.is_file() and layer.read_bytes() == before:
+        r.update(status="unchanged", message=f"重新補圖的結果與目前相同：{part_label(part)}沒有變化")
+    return r
 
 
 def check_candidate(workdir, part, png):
@@ -760,7 +776,8 @@ def export_assets(workdir, dest):
     wd = Path(workdir)
     if not (wd / "spine" / "character.json").exists():
         return {"status": "FAIL", "message": "還沒有輸出", "next": "先執行一鍵生成"}
-    r = deliver(wd, Path(dest) / wd.name)  # 與 c2s export --to、c2s run 同一個交付匯出
+    with _lock(wd):  # c2s 正在改寫 spine/ 時匯出會拿到新 JSON 配舊 Atlas
+        r = deliver(wd, Path(dest) / wd.name)  # 與 c2s export --to、c2s run 同一個交付匯出
     kept = r.get("kept") or []  # 交付資料夾裡美術自己放、沒被動的檔案（較舊的核心沒有這個鍵）
     note = r.get("message") or (f"資料夾裡原本就有、不是交付產生的 {len(kept)} 個檔案沒有動：{'、'.join(kept)}" if kept else "")
     return {"status": "ok", "message": f"已匯出到 {r['path']}" + (f"；{note}" if note else ""), "path": r["path"],
@@ -833,7 +850,7 @@ def part_image(workdir, part):
 # 品質檢查缺陷（quality.check 的 defects）→ 給美術看的說明；工程欄位（kind、px、bbox、from、basis）只放進階區
 DEFECT_TEXT = {"foreign": "這個部件裡混進了別的部件的畫面", "overfill": "補上的畫面超出了這個部件應有的範圍",
                "review": "疑似混進了別的部件的畫面，需要人工確認", "uncovered": "動畫時會露出沒有畫面的空白",
-               "fragment": "有零碎的浮空小點", "residue": "邊緣有半透明的殘影",
+               "fragment": "有沒連到主體的區塊", "residue": "邊緣有半透明的殘影",
                "protected": "原圖看得見的地方被改動了", "intrudes": "補上的畫面蓋到了別的部件"}
 
 
@@ -864,7 +881,6 @@ def explain_defect(d):
 APP_FIX = {"Java": "按「下載並安裝 Viewer／Java」，或按「指定既有 Java…」選 java.exe／javaw.exe",
            "Skeleton Viewer": "按「下載並安裝 Viewer／Java」，或按「指定既有 Viewer…」選官方 skeletonViewer-3.8.99.jar",
            "Python": "重新安裝 Character-to-Spine Assistant", "套件": "重新安裝 Character-to-Spine Assistant",
-           "執行環境": "重新安裝 Character-to-Spine Assistant",
            "Codex": "需要時安裝並登入 Codex，再回到這裡按「重新檢查」；不影響拆圖、骨架、動畫",
            "image_generation": "需要時安裝並登入 Codex，再回到這裡按「重新檢查」",
            "Skill 安裝位置": "Assistant 不需要這一項；只有在 Claude Code／Codex 裡直接使用 Skill 時才需要",

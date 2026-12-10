@@ -5,14 +5,12 @@
 
 量測對象是 --src 指向的程式（PYTHONPATH 由本腳本設定），不修改它：計時以替換模組函式（包一層 perf_counter）完成。
 每個角色在獨立子程序執行（行程冷啟動＝第一次執行、每個角色各自的峰值記憶體），並只操作 --work 下的副本：
-output/v1.5.0/acceptance/<角色> 複製到 <work>/<label>/<角色>，output/v1.4.1/src 的原圖、parts.json、.overrides
-複製到 <work>/<label>/_src/<角色>/，副本內 JSON 的絕對路徑改指向副本（否則 replace_part 會寫進 v1.4.1 的 .overrides）。
+output/v1.5.2/characters/<組>/<角色> 複製到 <work>/<label>/<角色>，角色 src/ 裡的原圖、parts.json、.overrides
+複製到 <work>/<label>/_src/<角色>/，副本內 JSON 的絕對路徑改指向副本（否則 replace_part 會寫進原角色的 .overrides）。
 不開 Skeleton Viewer、不呼叫 AI Agent；Viewer 同步走「發佈到資料夾、沒有開著的 Viewer」路徑。
 可續跑：輸出 JSON 已有的角色跳過（--force 重跑）。
 
-同一組效能工具：perf_ab.py（優化前後對照）→ perf_final.py（PERFORMANCE_FINAL.json）→ perf_report.py（報告，敘述在
-perf_report_template.md）與 perf_charts.py（圖）；增量與完整重做的逐位元一致性 Gate 是 incremental_gate.py；
-報告引用的 3.8 關鍵格簡化原型是 keyframe_prototype.py。
+增量與完整重做的逐位元一致性 Gate 是 incremental_gate.py。
 """
 import argparse
 import cProfile
@@ -33,8 +31,13 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(os.environ.get("C2S_PERF_ROOT") or Path(__file__).resolve().parents[2])  # 工作樹沒有 output/：指向主檢出
-ACCEPT = ROOT / "output" / "v1.5.0" / "acceptance"
-ORIG_SRC = ROOT / "output" / "v1.4.1" / "src"
+CHAR_ROOT = ROOT / "output" / "v1.5.2" / "characters"  # <組>/<角色>；原圖、部件清單與人工修補資料夾在角色的 src/
+
+
+def char_dir(name):
+    return next(CHAR_ROOT.glob(f"*/{name}"))
+
+
 CHARS = ("人", "人物 拷贝", "转场2", "预中奖", "01_magician", "02_cat_girl", "03_cyber_gambler")
 PROFILE_CHARS = ("01_magician", "人物 拷贝")
 SLOW = 60.0  # 第一次超過這麼多秒的情境改為最多 5 次
@@ -226,16 +229,14 @@ def make_copy(name, dest, srcdir, sidecar_from_workdir=False):
     """dest＝角色工作目錄副本；srcdir＝原圖、parts.json、.overrides 的副本。回傳 (原圖副本, 工作目錄副本)。"""
     for d in (dest, srcdir):
         shutil.rmtree(d, ignore_errors=True)
-    shutil.copytree(ACCEPT / name, dest)
-    srcdir.mkdir(parents=True)
-    stem = json.loads((ACCEPT / name / "parts.json").read_text(encoding="utf-8"))["image"].rsplit(".", 1)[0]
-    for f in ORIG_SRC.glob(f"{stem}.*"):
-        (shutil.copytree if f.is_dir() else shutil.copy2)(f, srcdir / f.name)
-    pairs = [(str(ORIG_SRC), str(srcdir)), (str(ACCEPT / name), str(dest)),
-             (str(ROOT / "output" / "v1.4.1" / "acceptance" / name), str(dest))]
+    char = char_dir(name)
+    shutil.copytree(char, dest, ignore=shutil.ignore_patterns("src"))
+    shutil.copytree(char / "src", srcdir)
+    stem = json.loads((char / "parts.json").read_text(encoding="utf-8"))["image"].rsplit(".", 1)[0]
+    pairs = [(str(char / "src"), str(srcdir)), (str(char), str(dest))]  # src 在角色資料夾底下，要先比對
     sidecar = srcdir / f"{stem}.parts.json"
     if sidecar_from_workdir:  # 完整流程：以工作目錄現有的 parts.json 當正式來源
-        sidecar.write_text((ACCEPT / name / "parts.json").read_text(encoding="utf-8"), encoding="utf-8")
+        sidecar.write_text((char / "parts.json").read_text(encoding="utf-8"), encoding="utf-8")
     sidecar.write_text(json.dumps(_rewrite(json.loads(sidecar.read_text(encoding="utf-8")), pairs), ensure_ascii=False, indent=2),
                        encoding="utf-8")
     old = time.time() - 60
@@ -251,7 +252,7 @@ def make_copy(name, dest, srcdir, sidecar_from_workdir=False):
 
 
 def tree_sig(*paths):
-    """大小＋修改時間的清單雜湊：確認 output/v1.5.0、output/v1.4.1 沒被寫到。"""
+    """大小＋修改時間的清單雜湊：確認原角色資料夾沒被寫到。"""
     h = hashlib.sha256()
     for p in paths:
         for f in sorted(Path(p).rglob("*")) if Path(p).is_dir() else [Path(p)]:
@@ -591,10 +592,10 @@ def run_child(a, mode, name, part):
     load = {"cpu_load_pct": hw.get("cpu_load_pct"), "free_ram_gb": hw.get("free_ram_gb"), "top_processes": hw.get("top_processes")}
     part.unlink(missing_ok=True)
     t = time.perf_counter()
-    sig = tree_sig(ACCEPT / name, ORIG_SRC)
+    sig = tree_sig(char_dir(name))
     r = subprocess.run(cmd, cwd=a.work, env=env)  # cwd＝副本根目錄：pipeline 會寫 ./output/.current
     wall = round(time.perf_counter() - t, 1)
-    untouched = tree_sig(ACCEPT / name, ORIG_SRC) == sig
+    untouched = tree_sig(char_dir(name)) == sig
     if r.returncode or not part.exists():
         return {"error": f"子程序 exit {r.returncode}", "wall_s": wall, "source_untouched": untouched, "load_before": load}
     return {**json.loads(part.read_text(encoding="utf-8")), "wall_s": wall, "source_untouched": untouched, "load_before": load}

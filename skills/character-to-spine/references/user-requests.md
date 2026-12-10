@@ -43,7 +43,7 @@
 2. 依破圖原因擇一，只動 `hair_back`：
    - 有修好的圖：`c2s prepare --replace hair_back=<修好的.png>`。只改寫 `hair_back`，接著重算它的露出圈並重新輸出。
    - 範圍或 z 錯：改 `hero.parts.json` 中 `hair_back` 那一筆，`c2s run hero.png --resume --regenerate --viewer`。
-   - 露出圈要用雲端生圖重補：照 `references/generative-repair.md` 只對 `hair_back` 走一次（使用者同意時）。
+   - 露出圈要用雲端生圖重補：只限 `c2s imagegen plan` 列出的部件。照 `references/generative-repair.md` 開頭一節只對 `hair_back` 走一次；使用者說不要上傳時不做。
 3. 看結果：
    - `affected` 是空的：只有 `hair_back` 變了。
    - `affected` 列出相鄰部件、狀態 OK：替換已完成，那些部件的補圖圈沒更新。告訴使用者，需要時再跑一次並加 `--expand`。

@@ -413,7 +413,7 @@ def test_override_backup(tmp_path):
         Image.new("RGBA", Image.open(wd / "layers" / "head.png").size, color).save(p)
         prepare(wd, replace={"head": p})
     odir = tmp_path / "src" / "synth_a.overrides"
-    assert Image.open(odir / "head.png.bak").getpixel((0, 0)) == (1, 2, 3, 255)
+    assert [Image.open(p).getpixel((0, 0)) for p in odir.glob("head.*.png.bak")] == [(1, 2, 3, 255)]
     assert Image.open(odir / "head.png").getpixel((0, 0)) == (9, 9, 9, 255)
 
 def test_prop_carries_hugging_arms(tmp_path):

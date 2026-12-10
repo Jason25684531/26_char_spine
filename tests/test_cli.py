@@ -197,8 +197,17 @@ def test_quality_option_on_run_and_prepare_defaults_to_standard_and_is_passed_on
     monkeypatch.setattr(cli, "prepare", lambda *a, **k: inspect.signature(real).bind(*a, **k) and {"status": "ok"})
     for extra in ([], ["--quality", "high"]):
         assert cli.main(["run", "x.png", "-w", str(tmp_path / "w"), *extra]) == 0
-        assert cli.main(["prepare", "-w", str(tmp_path / "w"), *extra]) == 0
+    assert cli.main(["prepare", "-w", str(tmp_path / "w")]) == 0
     assert seen == ["standard", "high"]
+
+
+def test_prepare_quality_without_replace_is_refused_and_changes_nothing(workcopy, tmp_path):
+    """prepare 只有 --replace 會讀 --quality：單獨帶時以結束碼 2 回報，不默默跑成 Standard，工作目錄不變。"""
+    wd = workcopy("synth_a")
+    before = _tree(wd)
+    code, out, err = c2s("prepare", "-w", wd, "--quality", "high", cwd=tmp_path)
+    assert code == 2 and "c2s run" in err and "--quality high" in err, (out, err)
+    assert _tree(wd) == before
 
 
 ROUTES = ("c2s update", "c2s prepare", "--replace", "c2s check", "c2s viewer sync --restore", "c2s export", "c2s mesh",
@@ -266,6 +275,25 @@ def test_regenerate_backs_up_the_finished_project_first(synth, tmp_path, monkeyp
     assert cli.main(["run", str(img), "-w", str(wd), "--resume", "--regenerate", "--motion", "happy,shake"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["skipped"] == ["analyze", "prepare", "rig"] and (wd / out["backup"] / "spine" / "character.json").exists()
+
+
+def test_regenerate_backup_includes_the_overrides_next_to_the_image(synth, tmp_path, monkeypatch, capsys):
+    """重新生成會改圖片旁的 <圖名>.overrides/（撤回採用、改 provenance）：備份要包含它，還原後才和圖層一致。"""
+    monkeypatch.chdir(tmp_path)
+    src = synth("synth_a")[0]
+    img = tmp_path / "art" / src.name
+    shutil.copytree(src.parent, img.parent)  # 圖片旁的 overrides 不能寫進共用的合成角色資料夾
+    odir = img.with_name(f"{img.stem}.overrides")
+    (odir / "generated").mkdir(parents=True)
+    (odir / "provenance.json").write_text(json.dumps({"parts": {}}), encoding="utf-8")
+    (odir / "generated" / "kept.bin").write_bytes(b"adopted before regenerate")
+    wd = tmp_path / "w"
+    cli.pipeline.run(img, "happy", workdir=wd)
+    capsys.readouterr()
+    before = {f.relative_to(odir): f.read_bytes() for f in odir.rglob("*") if f.is_file()}
+    assert cli.main(["run", str(img), "-w", str(wd), "--regenerate"]) == 0
+    kept = wd / json.loads(capsys.readouterr().out)["backup"] / "_overrides"
+    assert {f.relative_to(kept): f.read_bytes() for f in kept.rglob("*") if f.is_file()} == before
 
 
 def _fake_mesh(monkeypatch):

@@ -21,7 +21,7 @@ Grill Me 結果（2026-11-23）。正式規格以 `openspec/changes/archive/2026
 | R9 | Skill 呼叫同一套 Python 核心，Claude 與 Codex 共用 | 兩邊的 Skill 都只呼叫 `c2s` |
 | R10 | 圖層不齊時不假裝能綁定：列出缺少的部件與接續步驟 | 自動測試（結束碼 2） |
 | R11 | 至少兩組不同的真實角色跑同一套流程 | `人.png` 與 `转场2.png` |
-| R12 | 每個驗收項目的狀態只用 PASS／FAIL／BLOCKED／NOT_TESTED，並附證據 | `validation_report.json`、`docs/TEST_RESULTS.md` |
+| R12 | 每個驗收項目的狀態只用 PASS／FAIL／BLOCKED／NOT_TESTED，並附證據 | `validation_report.json` |
 | R13 | 交付打包（分層素材、Spine 專案、預覽、簡報、原始碼、測試報告） | 打包腳本與目錄檢查 |
 
 ## 不在第一版範圍

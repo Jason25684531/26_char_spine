@@ -46,14 +46,59 @@ def test_absorb_islands_gives_specks_to_the_nearest_other_part():
     assert cleanliness.absorb_islands(masks, ["arm", "guitar"]) == {}  # 再跑一次不會再動
 
 
-def test_absorb_islands_keeps_large_separate_pieces():
+HAIR, SKIN = (70, 40, 20), (240, 200, 170)
+
+
+def _rgb(*painted):
+    """[(遮罩, 顏色)] 依序塗上的原圖 RGB。"""
+    rgb = np.zeros(painted[0][0].shape + (3,), np.uint8)
+    for m, c in painted:
+        rgb[m] = c
+    return rgb
+
+
+def test_absorb_islands_moves_a_large_piece_only_when_it_touches_a_part_it_looks_like():
+    """spec（v152v2-art-layer-quality）：頭髮圖層的大離體塊緊貼著頭、顏色是膚色（像頭不像頭髮）：歸頭。
+    遠離所有部件的膚色大塊不搬（只列報告）。"""
+    hair, head = np.zeros((80, 200), bool), np.zeros((80, 200), bool)
+    hair[20:60, 10:60] = True
+    hair[20:60, 100:140] = True
+    hair[20:60, 170:195] = True
+    head[10:70, 60:100] = True
+    skin = np.zeros_like(hair)
+    skin[20:60, 100:140] = skin[20:60, 170:195] = True
+    rgb = _rgb((hair, HAIR), (head, SKIN), (skin, SKIN))
+    masks = {"hair": hair.copy(), "head": head.copy()}
+    touching = np.zeros_like(hair)
+    touching[20:60, 100:140] = True
+    assert cleanliness.absorb_islands(masks, ["hair", "head"], rgb=rgb) == {"hair": int(touching.sum())}
+    assert (masks["hair"] == hair & ~touching).all() and (masks["head"] == head | touching).all()
+
+
+def test_back_hair_split_by_the_head_keeps_both_pieces():
+    """spec（v152v2-art-layer-quality）：後髮被頭隔成左右兩大塊，兩塊都像後髮：都留在後髮。"""
     hair, head = np.zeros((80, 160), bool), np.zeros((80, 160), bool)
     hair[20:60, 10:60] = True
     hair[20:60, 100:150] = True
     head[10:70, 60:100] = True
     masks = {"hair": hair.copy(), "head": head.copy()}
-    assert cleanliness.absorb_islands(masks, ["hair", "head"]) == {}
+    assert cleanliness.absorb_islands(masks, ["hair", "head"], rgb=_rgb((hair, HAIR), (head, SKIN))) == {}
     assert (masks["hair"] == hair).all()
+
+
+def test_hair_ring_around_the_face_goes_to_the_hair():
+    """spec（v152v2-art-layer-quality）：頭的範圍外圍有一圈頭髮色、被瀏海隔開、緊貼頭髮的大塊：歸頭髮，像素一個都沒少。"""
+    head = np.zeros((80, 80), bool)
+    head[10:70, 20:60] = True
+    bangs = np.zeros((80, 80), bool)
+    bangs[24:30, 10:70] = True  # 頭髮在前，把頭的範圍切成上下兩塊
+    ring = head.copy()
+    ring[24:] = False
+    rgb = _rgb((head, SKIN), (bangs, HAIR), (ring, HAIR))
+    masks = {"head": head.copy(), "hair": bangs.copy()}
+    assert cleanliness.absorb_islands(masks, ["head", "hair"], rgb=rgb) == {"head": int(ring.sum())}
+    assert masks["hair"][ring].all() and not masks["head"][ring].any()
+    assert ((masks["head"] | masks["hair"]) == (head | bangs)).all()
 
 
 def test_debleed_recolours_edge_pixels_that_took_the_neighbours_colour():
@@ -198,6 +243,22 @@ def test_fill_pinholes_only_where_allowed():
     assert (out[30:32, 30:32, 3] == 255).all() and np.abs(out[30:32, 30:32, :3].astype(int) - (200, 60, 60)).max() <= 2
     assert (out[45:47, 45:47, 3] == 0).all()
     assert cleanliness.fill_pinholes(layer, np.zeros(mask.shape, bool)) is layer
+
+
+def test_validate_fails_an_existing_project_with_an_empty_layer(workcopy):
+    """spec（v152v2-art-layer-quality）：既有專案的圖層只剩兩個幾乎透明的像素，驗收不通過並指出部件與「空圖層」。"""
+    from PIL import Image
+    from character_to_spine import load_json
+    from character_to_spine.validator import validate
+    wd = workcopy("synth_a")
+    skin = load_json(wd / "spine" / "character.json")["skins"][0]["attachments"]
+    slot, att = next((s, a) for s, atts in skin.items() for a in atts.values())
+    path = wd / "spine" / "images" / f"{att.get('path', slot)}.png"
+    faint = np.zeros((att["height"], att["width"], 4), np.uint8)
+    faint[0, :2] = (255, 255, 255, 9)
+    Image.fromarray(faint).save(path)
+    check = next(c for c in validate(wd, save=False)["checks"] if c["check"] == "image_references")
+    assert check["status"] == "FAIL" and f"{slot} 空圖層" in check["detail"]
 
 
 def test_close_holes_does_not_cover_what_shows_through_from_behind():

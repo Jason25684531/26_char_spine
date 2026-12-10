@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts" / "release"))
-import assemble_v151  # noqa: E402
+import assemble  # noqa: E402
 import deliver  # noqa: E402
 
 C_OLD, C_NEW = "4c63ecb" + "0" * 33, "f1a9672" + "0" * 33
@@ -41,7 +41,7 @@ def _deliverables(root, commit, app=b"app-new", skill="1.5.2"):
     _w(dm / "Interview-Presentation" / "Interview-Presentation.pdf", b"slides")
     _w(itv / "Presentation" / "Interview-Presentation.pdf", b"slides")
     for n in deliver.NAMES:
-        assemble_v151.write_sums(root / n)
+        assemble.write_sums(root / n)
     return root
 
 
@@ -65,7 +65,7 @@ def test_check_catches_stale_commit_markers(tmp_path):
     dm = actual / deliver.NAMES[1]
     _w(dm / "BUILD_MANIFEST.json", f'{{"release_commit": "{C_OLD}"}}')
     _w(dm / "Source" / "COMMIT.txt", C_OLD + "\n")
-    deliver.write_sums(dm)
+    assemble.write_sums(dm)
     problems = "\n".join(deliver.check(actual, C_NEW))
     assert "BUILD_MANIFEST" in problems and "COMMIT.txt" in problems and "4c63ecb" in problems
 
@@ -84,14 +84,14 @@ def test_check_catches_same_file_differing_between_deliverables(tmp_path):
     actual = _deliverables(tmp_path / "actual", C_NEW)
     itv = actual / deliver.NAMES[2]
     _w(itv / "Presentation" / "Interview-Presentation.pdf", b"old slides")
-    deliver.write_sums(itv)
+    assemble.write_sums(itv)
     assert any("Interview-Presentation" in p for p in deliver.check(actual, C_NEW))
 
 
 def test_write_sums_never_lists_itself(tmp_path):
     d = _deliverables(tmp_path / "a", C_NEW) / deliver.NAMES[0]
-    deliver.write_sums(d)
-    deliver.write_sums(d)
+    assemble.write_sums(d)
+    assemble.write_sums(d)
     assert deliver.SUMS not in (d / deliver.SUMS).read_text(encoding="utf-8")
     assert deliver.sums_problems(d) == []
 
@@ -130,7 +130,7 @@ def _scanned(monkeypatch, busy):
         if len(calls) <= busy:
             raise PermissionError(5, "存取被拒。", str(src))
         return real(src, dst)
-    monkeypatch.setattr(deliver.os, "rename", rename)
+    monkeypatch.setattr(assemble.os, "rename", rename)
     monkeypatch.setattr(time, "sleep", lambda s: None)
     return calls
 
@@ -149,8 +149,43 @@ def test_rename_gives_up_after_time_limit_with_original_error(tmp_path, monkeypa
     clock = iter(range(0, 10 ** 6, 30))
     monkeypatch.setattr(time, "monotonic", lambda: next(clock))
     with pytest.raises(PermissionError, match="存取被拒"):
-        deliver.v152.rename(src, tmp_path / "b")
+        assemble.rename(src, tmp_path / "b")
     assert src.is_dir()
+
+
+def test_install_stops_on_file_not_in_old_sums_and_keeps_it(tmp_path):
+    """使用者直接把筆記放進舊交付資料夾：停下來列出路徑，不刪、不換。"""
+    out = _deliverables(tmp_path / "out", C_OLD, app=b"app-old")
+    note = out / deliver.NAMES[0] / "筆記" / "給主管.txt"
+    _w(note, "別刪我")
+    before = deliver.tree(out)
+    with pytest.raises(SystemExit, match="筆記/給主管.txt"):
+        deliver.install(_deliverables(tmp_path / "s1", C_NEW), out, tmp_path / "work", C_NEW)
+    assert note.read_text(encoding="utf-8") == "別刪我" and deliver.tree(out) == before
+    assert not (tmp_path / "work").exists()
+
+
+def _with_extras(root):
+    """PoC 帶使用者附加的內容：雜湊另列在 SHA256SUMS-extras.txt。"""
+    poc = root / deliver.NAMES[0]
+    _w(poc / "video" / "demo.mp4", b"mp4")
+    _w(poc / "回信.txt", "謝謝")
+    assemble.write_sums(poc, extras={"video", "回信.txt"})
+    return root
+
+
+def test_check_accepts_poc_with_extras(tmp_path):
+    expected = _with_extras(_deliverables(tmp_path / "expected", C_NEW))
+    actual = _with_extras(_deliverables(tmp_path / "actual", C_NEW))
+    assert deliver.check(actual, C_NEW, expected) == []
+
+
+def test_install_keeps_going_when_extra_files_are_listed_or_in_extras_folder(tmp_path):
+    out = _with_extras(_deliverables(tmp_path / "out", C_OLD, app=b"app-old"))
+    _w(out / deliver.NAMES[0] / "Pre-ren_Characters" / "a.png", b"png")  # 不在清單，但附加資料夾裡有同一個位置的檔案
+    _w(out / "PoC-extras" / "Pre-ren_Characters" / "a.png", b"png2")
+    deliver.install(_deliverables(tmp_path / "s1", C_NEW), out, tmp_path / "work", C_NEW)
+    assert deliver.check(out, C_NEW) == []
 
 
 def test_install_swaps_and_keeps_old_app_once(tmp_path):

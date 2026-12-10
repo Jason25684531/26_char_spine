@@ -27,10 +27,12 @@ def test_enclosed_region_owned_by_a_part_behind_is_only_warned(tmp_path):
     head = Image.open(masks / "head.png")
     ImageDraw.Draw(head).ellipse([124, 109, 136, 121], fill=0)  # 左眼歸給後髮
     head.save(masks / "head.png")
-    body = Image.open(masks / "body.png")
-    for x in (120, 132, 164, 172):  # 身體下緣蓋在腿上的地方挖鏤空孔
-        ImageDraw.Draw(body).rectangle([x, 288, x + 5, 293], fill=0)
+    body, im = Image.open(masks / "body.png"), Image.open(img)
+    for x, leg in ((120, (60, 80, 160)), (132, (60, 80, 160)), (164, (70, 90, 175)), (172, (70, 90, 175))):
+        ImageDraw.Draw(body).rectangle([x, 288, x + 5, 293], fill=0)  # 身體下緣蓋在腿上的地方挖鏤空孔
+        ImageDraw.Draw(im).rectangle([x, 288, x + 5, 293], fill=(*leg, 255))  # 孔裡看得到的是腿
     body.save(masks / "body.png")
+    im.save(img)
     doc = json.loads(img.with_suffix(".parts.json").read_text(encoding="utf-8"))
     doc["parts"].append({"name": "hair_back", "z": 0, "mask": "synth_a_masks/hair_back.png", "parent": "head", "role": "hair"})
     img.with_suffix(".parts.json").write_text(json.dumps(doc), encoding="utf-8")
@@ -298,3 +300,126 @@ def test_effects_edges_and_mixed_cuts_settle_by_pixels(tmp_path):
     assert fx[17, 17] and fx[310, 212], "特效與金幣都留在 fx 圖層"
     assert not fx[55, 149], "髮絲不是特效"
     assert meta["recompose_mae"] < 0.01, "重組後與原圖一致：沒有任何前景消失"
+
+
+def _figure(tmp_path, name):
+    from synthetic import make_custom
+    r = lambda x0, y0, x1, y1: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    return make_custom(tmp_path, name, (300, 420), [
+        ("leg_l", r(115, 280, 143, 390), (60, 80, 160), 1, {}),
+        ("leg_r", r(157, 280, 185, 390), (70, 90, 175), 2, {}),
+        ("body", r(105, 175, 195, 300), (220, 80, 80), 3, {}),
+        ("head", r(100, 60, 200, 178), (250, 220, 190), 4, {}),
+        ("arm_l", r(72, 180, 110, 280), (235, 185, 145), 5, {}),
+        ("arm_r", r(190, 180, 228, 280), (240, 195, 155), 6, {}),
+    ])
+
+
+def test_hair_coloured_piece_of_the_head_cut_off_by_bangs_goes_to_the_hair(tmp_path):
+    """spec（v152v2-art-layer-quality）：頭的多邊形頂端多包了一段頭髮，被瀏海隔開而與臉不相連：整段歸頭髮，各圖層重組仍與原圖一致。"""
+    from synthetic import make_custom
+    r = lambda x0, y0, x1, y1: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    hair = (70, 40, 20)
+    img = make_custom(tmp_path, "bangs", (300, 420), [
+        ("leg_l", r(115, 280, 143, 390), (60, 80, 160), 1, {}),
+        ("leg_r", r(157, 280, 185, 390), (70, 90, 175), 2, {}),
+        ("body", r(105, 175, 195, 300), (220, 80, 80), 3, {}),
+        ("head", r(100, 60, 200, 178), (250, 220, 190), 4, {}),
+        ("arm_l", r(72, 180, 110, 280), (235, 185, 145), 5, {}),
+        ("arm_r", r(190, 180, 228, 280), (240, 195, 155), 6, {}),
+        ("hair", r(95, 82, 205, 96), hair, 7, {"role": "hair", "parent": "head"}),
+    ])
+    im = Image.open(img)
+    ImageDraw.Draw(im).rectangle([100, 60, 200, 81], fill=(*hair, 255))  # 頭頂那段是頭髮
+    im.save(img)
+    wd = tmp_path / "w"
+    analyze(img, wd)
+    prepare(wd)
+    meta = load_json(wd / "metadata.json")
+    parts = {e["name"]: e for e in meta["parts"]}
+
+    def canvas(name):
+        m = np.zeros((420, 300), bool)
+        a = np.array(Image.open(wd / parts[name]["file"]))[..., 3] > 0
+        m[parts[name]["y"]:parts[name]["y"] + a.shape[0], parts[name]["x"]:parts[name]["x"] + a.shape[1]] = a
+        return m
+    top = np.s_[62:80, 103:198]
+    assert canvas("hair")[top].all() and not canvas("head")[top].any()
+    assert meta["recompose_mae"] < 0.01
+
+
+def test_effects_without_visible_content_make_no_layer_or_slot(tmp_path):
+    """spec（v152v2-art-layer-quality）layer-cleanliness：特效框裡只有兩個幾乎看不見的像素時，不產生 fx 圖層，也沒有插槽。"""
+    from character_to_spine.animation_builder import build_animations
+    from character_to_spine.rig_builder import build_rig
+    from character_to_spine.spine_exporter import build_skeleton
+    img = _figure(tmp_path, "faint")
+    im = np.array(Image.open(img))
+    im[10, 10:12] = (255, 255, 255, 9)  # 遠離角色、alpha 約 9 的兩個像素
+    Image.fromarray(im).save(img)
+    wd = tmp_path / "w"
+    analyze(img, wd)
+    prepare(wd)
+    assert "fx" not in meta_parts(wd) and not (wd / "layers" / "fx.png").exists()
+    build_rig(wd)
+    build_animations(wd, "idle")
+    assert "fx" not in {s["name"] for s in build_skeleton(wd)["slots"]}
+
+
+@pytest.mark.parametrize("op", ["replace", "resplit"])
+def test_partial_operation_leaves_an_existing_empty_effect_consistent(tmp_path, monkeypatch, op):
+    """舊版留下的空 fx：替換或重拆另一個部件時，fx 的圖層檔、metadata 與骨架插槽維持原狀、三者一致。"""
+    from character_to_spine import cleanliness
+    from character_to_spine.animation_builder import build_animations
+    from character_to_spine.exposure import expose
+    from character_to_spine.image_processor import _only_these
+    from character_to_spine.imagegen import _layer_canvas
+    from character_to_spine.rig_builder import build_rig
+    img, wd = _figure(tmp_path, "old"), tmp_path / "w"
+    im = np.array(Image.open(img))
+    im[10, 10:70:10] = (255, 255, 255, 10)
+    Image.fromarray(im).save(img)
+    analyze(img, wd)
+    with monkeypatch.context() as m:
+        m.setattr(cleanliness, "empty", lambda alpha: False)  # 舊版不移除空的 fx
+        prepare(wd)
+    build_rig(wd)
+    build_animations(wd, "happy")
+    expose(wd)
+    assert (wd / "layers" / "fx.png").exists()
+    if op == "replace":
+        Image.fromarray(_layer_canvas(wd, "arm_l")).save(tmp_path / "arm_l.png")
+        prepare(wd, replace={"arm_l": tmp_path / "arm_l.png"})
+    else:
+        with _only_these(wd, {"arm_l"}):
+            prepare(wd, only="arm_l")
+    has = [(wd / "layers" / "fx.png").exists(), "fx" in meta_parts(wd), "fx" in {s["name"] for s in load_json(wd / "rig.json")["slots"]}]
+    assert has == [True, True, True]
+
+
+def test_effect_left_with_only_dust_is_removed_from_an_existing_project(tmp_path):
+    """特效框裡六個互不相連、幾乎看不見的點：去掉碎屑後只剩一點。既有專案帶著 fx 時，重新生成後
+    圖層檔、metadata、插槽與匯出檔都不再有它。"""
+    from character_to_spine.animation_builder import build_animations
+    from character_to_spine.rig_builder import build_rig
+    from character_to_spine.spine_exporter import export
+
+    def build(im):
+        Image.fromarray(im).save(img)
+        analyze(img, wd)
+        prepare(wd)
+        build_rig(wd)
+        build_animations(wd, "idle")
+        export(wd, spine_exe=str(tmp_path / "NoSuchSpine.com"))
+
+    img, wd = _figure(tmp_path, "dust"), tmp_path / "w"
+    faint = np.array(Image.open(img))
+    faint[10, 10:70:10] = (255, 255, 255, 10)
+    first = faint.copy()
+    first[20:40, 10:30] = (255, 255, 255, 255)  # 第一次有看得見的特效：既有專案帶著 fx
+    build(first)
+    assert (wd / "layers" / "fx.png").exists()
+    build(faint)
+    skeleton = load_json(wd / "spine" / "character.json")
+    assert not (wd / "layers" / "fx.png").exists() and "fx" not in meta_parts(wd)
+    assert "fx" not in {s["name"] for s in skeleton["slots"]} and not (wd / "spine" / "images" / "fx.png").exists()

@@ -566,6 +566,10 @@ def reconstruct(workdir, imports=None):
         keep = vis[n] & ~vis0[n] if human else vis[n]
         layer[keep] = rgba[keep]
         layer = np.where(vis[n][..., None], layer, cleanliness.drop_dust(layer))  # 碎屑只清補圖與舊內容，不動 kept
+        if (b := _bbox(layer[..., 3] > 0)) is not None:  # expose 量的是重建前的圖層：雜訊以交付的圖層重量（算法同 expose）
+            sl = np.s_[b[1]:b[1] + b[3], b[0]:b[0] + b[2]]
+            behind = np.any([vis[o] for o in names if z[o] < z[n]] or [np.zeros(fg.shape, bool)], axis=0)
+            e["noise"] = cleanliness.measure(layer[sl], e.get("bleed", 0.0), (fg & ~behind)[sl])
         out_layers[n], contours[n], fills[n] = layer, out, (r["required"], r["speculative"])
     report["manual"] = [n for n, r in report["parts"].items() if r["status"] == "failed"]
     report["review"] = [n for n, r in report["parts"].items() if r["status"] == "review"]

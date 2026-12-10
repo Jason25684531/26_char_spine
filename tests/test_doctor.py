@@ -40,7 +40,7 @@ def fake_run(features):
 
 def test_every_check_has_chinese_detail_and_valid_status():
     checks = doctor(run=fake_run("image_generation  stable  true"), which=lambda n: "C:/bin/codex.cmd", spine=FULL)
-    assert {c["name"] for c in checks} >= {"Python", "套件", "Codex", "image_generation", "Spine", "Skill 安裝位置", "執行環境"}
+    assert {c["name"] for c in checks} >= {"Python", "套件", "Codex", "image_generation", "Spine", "Skill 安裝位置"}
     assert all(c["status"] in ("PASS", "FAIL", "BLOCKED", "NOT_TESTED") and c["detail"] for c in checks)
     c = by_name(checks)
     assert c["Python"]["status"] == c["套件"]["status"] == "PASS"

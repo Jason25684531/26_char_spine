@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from . import C2SError, load_json, save_json
+from . import C2SError, NeedsInput, load_json, save_json
 from .rig_builder import BUST, DEFAULT_PRESET, NEVER_ABSENT, PRESETS, RESERVED_BONES, ROLES, required_parts
 
 ALPHA_MIN = 8  # alpha 低於此值視為背景
@@ -220,16 +220,22 @@ def _parts_without_layers(rgba, layers, parts):
 
 def _seethrough(wd, fg, engine, parts=None):
     """在本機執行 See-through 分解（有快取），回傳 (紀錄, 構圖)。auto 時沒有安裝或硬體不足只記錄原因，流程照常。"""
+    import hashlib
+    import json
     from . import seethrough
+    from .pipeline import CODE_ID
     if engine == "legacy":
         return {"status": "skipped", "reason": "--engine legacy"}, None
     h, w = fg.shape
     rgba = np.array(Image.open(wd / "source_rgba.png").convert("RGBA"))
     runs, errors = [], []
     second = None
+    # 兩個 seed 共用；commit 每次 analyze 查一次（APP 長駐，不能記在行程裡：更新 See-through 後要看得到）
+    cleared, commit = seethrough._cleared_png(wd / "source_rgba.png"), seethrough.repo_commit(seethrough.home())
+    image_sha = hashlib.sha256((wd / "source_rgba.png").read_bytes()).hexdigest()
     for seed in seethrough.SEEDS:  # 一次一個子程序，跑完才換下一個
         try:
-            r = seethrough.decompose(wd / "source_rgba.png", seethrough.home() / "cache", seed=seed)
+            r = seethrough.decompose(wd / "source_rgba.png", seethrough.home() / "cache", seed=seed, cleared=cleared, commit=commit)
         except seethrough.ResourceShort as e:
             if not runs:
                 raise  # 暫時的：不能當成「沒有 See-through」繼續，否則這張圖會被當成做完了
@@ -248,10 +254,21 @@ def _seethrough(wd, fg, engine, parts=None):
             continue
         layers = seethrough.load_layers(r["dir"], (w, h))
         run = r["run"]
+        keydir = Path(r["dir"]).parent
+        memo = keydir.with_name(keydir.name + ".checks.json")  # 衍生檢查的結果，放在分解快取旁
+        key = hashlib.sha256(json.dumps([image_sha, keydir.name, parts, CODE_ID], sort_keys=True).encode()).hexdigest()
+        try:
+            checks = load_json(memo) if memo.is_file() else {}
+        except (OSError, ValueError):
+            checks = {}
+        if checks.get("key") != key:
+            checks = {"key": key, "recompose_mae": seethrough.recompose_mae(rgba, layers),
+                      "parts_without_layers": _parts_without_layers(rgba, layers, parts)}
+            save_json(memo, checks)
         runs.append({"seed": seed, "dir": str(r["dir"]), "cached": r["cached"], "config": r["config"], "commit": run.get("commit"),
                      "stats": run.get("stats", {}), "attempts": run.get("attempts", []),
-                     "recompose_mae": seethrough.recompose_mae(rgba, layers), "_layers": layers})
-        missing = _parts_without_layers(rgba, layers, parts)
+                     "recompose_mae": checks["recompose_mae"], "_layers": layers})
+        missing = checks["parts_without_layers"]
         if not missing:  # 這個 seed 已涵蓋所有部件：不跑下一個（省約 10 分鐘 GPU 與記憶體）
             break
         second = {"after_seed": seed, "parts_without_layers": missing}
@@ -326,10 +343,20 @@ def analyze(image, workdir, parts_path=None, preset=None, composition=None, engi
             unsupported = doc["unsupported"].strip()
         else:
             absent = [a for a in doc.get("absent", []) if preset != BUST or a not in LEGS]  # 半身 preset 本來就沒有腿
+            # Mesh 設定與 Assistant 調的動畫參數只寫在工作目錄這份：重寫時帶過去，參數兩邊不同用 c2s update 的三方合併
+            from .incremental import RECORD, _doc, _merge
+            old = load_json(wd / "parts.json") if (wd / "parts.json").is_file() else {}
+            ov, mine = doc.get("motion_overrides", {}), old.get("motion_overrides", {})
+            merged, conflicts = _merge(ov, mine, _doc(wd).get("source_overrides"), None,
+                                       {(m, k) for d in (ov, mine) for m, t in d.items() for k in t})
+            if conflicts:
+                raise NeedsInput(f"動畫參數 {'、'.join(f'{m}.{k}' for m, k in conflicts)} 在 {found} 與工作目錄的值不同，"
+                                 f"重新分析會蓋掉其中一邊。請先執行 c2s update -w \"{wd}\" 加 --keep-workdir 或 --from-source 選定，再重新分析")
             save_json(wd / "parts.json", {"version": 1, "image": image.name, "preset": preset, "absent": absent,
-                                          "motion_overrides": doc.get("motion_overrides", {}),
+                                          "motion_overrides": merged, **({"mesh": old["mesh"]} if "mesh" in old else {}),
                                           "source": str(found.resolve()), "parts": parts},
                       force=True)  # prepare 用修改時間判斷複本是否比來源舊：內容相同也要重寫
+            save_json(wd / RECORD, {**_doc(wd), "source_overrides": ov})  # 這次帶進來的正式檔值是下次三方合併的基準
     if unsupported:
         _invalidate(wd, unsupported)
         result.update(parts_file=str(found), parts=names, parts_errors=[], status="unsupported", reason=unsupported)

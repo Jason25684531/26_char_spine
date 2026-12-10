@@ -5,6 +5,7 @@ import pytest
 from PIL import Image
 
 from character_to_spine import incremental, load_json, mesh, pipeline, save_json, spine_exporter, validator
+from character_to_spine.analyzer import analyze
 from character_to_spine_assistant import service
 
 ON = {"enabled": True, "target": 2000, "mode": "adaptive", "per_part": {}}
@@ -21,16 +22,24 @@ def _meshed(wd):
 @pytest.mark.parametrize("name", ["synth_a", "synth_b"])
 def test_full_run_with_mesh_on_passes_the_mesh_check(name, synth, tmp_path):
     wd = tmp_path / "wd"
-
-    def hook(stage):  # analyze 寫出 parts.json 之後、rig 之前開啟 Mesh：等同已開 Mesh 的專案重新生成
-        if stage == "rig":
-            save_json(wd / "parts.json", {**load_json(wd / "parts.json"), "mesh": ON})
-    r = pipeline.run(synth(name)[0], "happy", workdir=wd, before_stage=hook, engine="legacy")
+    analyze(synth(name)[0], wd)
+    save_json(wd / "parts.json", {**load_json(wd / "parts.json"), "mesh": ON})  # 已開 Mesh 的專案整個重新生成（analyze 會重跑）
+    r = pipeline.run(synth(name)[0], "happy", workdir=wd, engine="legacy")
     checks = {c["check"]: c for c in r["steps"]["validate"]["checks"]}
     assert _meshed(wd)
     assert checks["mesh"]["status"] == "PASS", checks["mesh"]
     assert checks["exposure_scope"]["status"] == "PASS", checks["exposure_scope"]
     assert _problems(wd) == []
+
+
+def test_reanalyze_keeps_the_mesh_settings(synth, tmp_path):
+    """Mesh 設定只存在工作目錄的 parts.json：重新分析不能把它丟回預設值。"""
+    wd = tmp_path / "wd"
+    analyze(synth("synth_a")[0], wd)
+    mine = {**ON, "target": 1500}
+    save_json(wd / "parts.json", {**load_json(wd / "parts.json"), "mesh": mine})
+    analyze(synth("synth_a")[0], wd)
+    assert load_json(wd / "parts.json")["mesh"] == mine
 
 
 @pytest.fixture
@@ -64,6 +73,20 @@ def test_layer_changed_while_mesh_is_on_rebuilds_the_mesh(workcopy):
     Image.fromarray(img).save(p)
     spine_exporter.export(wd)
     assert "leg_l" in _meshed(wd) and _problems(wd) == []
+
+
+def test_unchanged_inputs_do_not_rebuild_the_mesh(workcopy, monkeypatch):
+    """spec mesh-attachment：Mesh 開著、輸入沒變時再匯出一次不重建網格，骨架檔不重寫（圖層變了要重建見上一條）。"""
+    from character_to_spine import exposure
+    wd = workcopy("synth_b")
+    mesh.configure(wd, **ON)
+    built = []
+    real_attach, real_gaps = mesh.attach, exposure.mesh_gaps
+    monkeypatch.setattr(mesh, "attach", lambda *a: built.append("attach") or real_attach(*a))
+    monkeypatch.setattr(exposure, "mesh_gaps", lambda *a: built.append("gaps") or real_gaps(*a))
+    rig = (wd / "rig.json").stat().st_mtime_ns
+    spine_exporter.export(wd)
+    assert built == [] and (wd / "rig.json").stat().st_mtime_ns == rig
 
 
 def test_second_update_with_mesh_on_reuses_every_stage(workcopy):

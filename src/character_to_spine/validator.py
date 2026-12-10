@@ -80,7 +80,7 @@ def validate(workdir, save=True):
     add("slots", p, f"{len(slots)} 個插槽都對應到骨頭與附件")
 
     p = []
-    for atts in skin.values():
+    for slot, atts in skin.items():
         for att_name, att in atts.items():
             img_path = wd / "spine" / "images" / f"{att.get('path', att_name)}.png"
             if not img_path.exists():
@@ -89,9 +89,9 @@ def validate(workdir, save=True):
             img = Image.open(img_path).convert("RGBA")
             if img.size != (att["width"], att["height"]):
                 p.append(f"{img_path.name} 實際尺寸 {img.size} 與附件 {att['width']}x{att['height']} 不符")
-            if np.array(img)[..., 3].max() == 0:
-                p.append(f"{img_path.name} 是全透明的")
-    add("image_references", p, "所有附件圖片存在、尺寸相符且不是空白")
+            if cleanliness.empty(np.array(img)[..., 3]):  # 所有角色類別都查，含特效與影子
+                p.append(f"{slot} 空圖層（{img_path.name} 看得見的像素不超過 {cleanliness.DUST_PX} 個）")
+    add("image_references", p, "所有附件圖片存在、尺寸相符且不是空圖層")
     meshes = [n for atts in skin.values() for n, a in atts.items() if a.get("type") == "mesh"]
     if meshes and not p:
         from . import mesh
